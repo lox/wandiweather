@@ -76,16 +76,6 @@ public struct WidgetPalette: Codable, Sendable, Equatable {
         accent: "#1d63b8",
         accentAlt: "#c2562d"
     )
-
-    public static let alpineNight = WidgetPalette(
-        background: "#0c111b",
-        card: "#131b29",
-        cardBorder: "#233046",
-        text: "#ebf1f8",
-        textMuted: "#8ea2bc",
-        accent: "#6ca5e8",
-        accentAlt: "#e88a68"
-    )
 }
 
 public struct WidgetCurrent: Codable, Sendable, Equatable {
@@ -357,6 +347,82 @@ public struct RainWindowSummary: Identifiable, Sendable, Equatable {
     }
 }
 
+public struct ElevationTierSummary: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let title: String
+    public let shortTitle: String
+    public let elevationLabel: String?
+    public let temp: Double
+    public let isInversionEndpoint: Bool
+}
+
+public extension WidgetInversion {
+    private func preferredStations(tiers: Set<String>) -> [WidgetStation] {
+        let matching = (stations ?? []).filter { tiers.contains($0.tier) }
+        let reporting = matching.filter { $0.temp != nil }
+        return reporting.isEmpty ? matching : reporting
+    }
+
+    private static func elevationLabel(for stations: [WidgetStation]) -> String? {
+        let elevations = stations.map(\.elevation).filter { $0 > 0 }
+        guard let minElev = elevations.min(), let maxElev = elevations.max() else { return nil }
+        if minElev == maxElev {
+            return "\(Int(minElev.rounded()))m"
+        }
+        let avg = elevations.reduce(0, +) / Double(elevations.count)
+        return "~\(Int(avg.rounded()))m"
+    }
+
+    var upperLabel: String {
+        let upper = preferredStations(tiers: ["upper"])
+        if upper.count == 1 {
+            let trimmed = upper[0].name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return "Upper"
+    }
+
+    var elevationTiers: [ElevationTierSummary] {
+        let valleyStations = preferredStations(tiers: ["valley_floor", "local"])
+        let midStations = (stations ?? []).filter { $0.tier == "mid_slope" && $0.temp != nil }
+        let upperStations = preferredStations(tiers: ["upper"])
+
+        var tiers = [
+            ElevationTierSummary(
+                id: "valley_floor",
+                title: "Valley Floor",
+                shortTitle: "Valley",
+                elevationLabel: Self.elevationLabel(for: valleyStations),
+                temp: valleyAvg,
+                isInversionEndpoint: true
+            )
+        ]
+
+        if !midStations.isEmpty {
+            tiers.append(ElevationTierSummary(
+                id: "mid_slope",
+                title: "Mid-Slope",
+                shortTitle: "Mid-Slope",
+                elevationLabel: Self.elevationLabel(for: midStations),
+                temp: midAvg,
+                isInversionEndpoint: false
+            ))
+        }
+
+        let upperTitle = upperLabel
+        tiers.append(ElevationTierSummary(
+            id: "upper",
+            title: upperTitle,
+            shortTitle: upperTitle,
+            elevationLabel: Self.elevationLabel(for: upperStations),
+            temp: upperAvg,
+            isInversionEndpoint: true
+        ))
+
+        return tiers
+    }
+}
+
 public extension WidgetResponse {
     var formattedTemp: String {
         guard let t = current.displayTemp else { return "--°" }
@@ -384,18 +450,34 @@ public extension WidgetResponse {
 
     var rainWindows: [RainWindowSummary] {
         var result: [RainWindowSummary] = []
-        var seen: Set<String> = []
+        var indexByEpoch: [Int: Int] = [:]
         for point in hourly {
             let end = point.precipWindowEnd ?? point.time.addingTimeInterval(3600)
-            let key = "\(Int(end.timeIntervalSince1970))"
-            guard !seen.contains(key) else { continue }
-            seen.insert(key)
-            let windowPoints = hourly.filter { ($0.precipWindowEnd ?? $0.time.addingTimeInterval(3600)) == end }
-            let start = windowPoints.map(\.time).min() ?? point.time
-            let chance = windowPoints.compactMap(\.precipChance).max() ?? 0
-            let minMM = windowPoints.compactMap(\.precipMin).max() ?? 0
-            let maxMM = windowPoints.compactMap(\.precipMax).max() ?? 0
-            result.append(RainWindowSummary(id: key, start: start, end: end, chance: chance, minMM: minMM, maxMM: maxMM))
+            let epoch = Int(end.timeIntervalSince1970)
+            let chance = point.precipChance ?? 0
+            let minMM = point.precipMin ?? 0
+            let maxMM = point.precipMax ?? 0
+            if let idx = indexByEpoch[epoch] {
+                let existing = result[idx]
+                result[idx] = RainWindowSummary(
+                    id: existing.id,
+                    start: min(existing.start, point.time),
+                    end: existing.end,
+                    chance: max(existing.chance, chance),
+                    minMM: max(existing.minMM, minMM),
+                    maxMM: max(existing.maxMM, maxMM)
+                )
+            } else {
+                indexByEpoch[epoch] = result.count
+                result.append(RainWindowSummary(
+                    id: "\(epoch)",
+                    start: point.time,
+                    end: end,
+                    chance: chance,
+                    minMM: minMM,
+                    maxMM: maxMM
+                ))
+            }
         }
         return result
     }
@@ -535,15 +617,15 @@ public extension WidgetResponse {
             ),
             inversion: WidgetInversion(
                 active: true,
-                strength: 3.8,
+                strength: 4.0,
                 valleyAvg: 8.5,
-                midAvg: 11.1,
-                upperAvg: 14.1,
+                midAvg: 0,
+                upperAvg: 11.8,
                 stations: [
-                    WidgetStation(id: "IWANDI23", name: "Wandiligong", elevation: 380, tier: "valley_floor", temp: 8.4),
-                    WidgetStation(id: "IBRIGH14", name: "Bright Valley", elevation: 320, tier: "valley_floor", temp: 8.7),
-                    WidgetStation(id: "IWANDI9", name: "Morses Creek Mid", elevation: 520, tier: "mid_slope", temp: 11.1),
-                    WidgetStation(id: "IHARRI6", name: "Harrietville Upper", elevation: 710, tier: "upper", temp: 14.1)
+                    WidgetStation(id: "IWANDI23", name: "Wandiligong (Primary)", elevation: 386, tier: "valley_floor", temp: 8.4),
+                    WidgetStation(id: "IWANDI25", name: "Wandiligong (Shade)", elevation: 386, tier: "valley_floor", temp: 8.6),
+                    WidgetStation(id: "IBRIGH180", name: "Bright", elevation: 313, tier: "valley_floor", temp: 8.5),
+                    WidgetStation(id: "ISMOKO2", name: "Smoko", elevation: 464, tier: "upper", temp: 11.8)
                 ]
             ),
             airQuality: WidgetAirQuality(
