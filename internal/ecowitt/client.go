@@ -98,6 +98,9 @@ func NewClient(appKey, apiKey, mac string) (*Client, error) {
 // CurrentAirQuality returns the latest WH41 reading, using a short cache to avoid
 // duplicate cloud requests during page renders and HTMX refreshes.
 func (c *Client) CurrentAirQuality() (*AirQualityReading, error) {
+	if c == nil {
+		return nil, nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
