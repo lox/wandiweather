@@ -371,4 +371,4 @@ These assumptions remain intentionally unchanged because the source names are st
 
 ## Legacy FTP Retirement
 
-The legacy BOM FTP client (`BOMClient`), XML parser, scheduler fan-out, and `github.com/jlaffaye/ftp` dependency were removed once `bom_daily_api` had months of verified production coverage. All live reads, `/api/forecast` verification stats, and `/accuracy` queries now read `bom_daily_api` directly (displaying it as `BOM`).
+The legacy BOM FTP client (`BOMClient`), XML parser, scheduler fan-out, and `github.com/jlaffaye/ftp` dependency were removed once `bom_daily_api` had months of verified production coverage. All live reads, `/api/forecast` verification stats, and `/accuracy` queries now read `bom_daily_api` directly (displaying it as `BOM`), and `/accuracy` compares both WU and BOM at `D+1`.

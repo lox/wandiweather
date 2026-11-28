@@ -292,7 +292,7 @@ type VerificationWithRegime struct {
 	Regime string // "heatwave", "inversion", "clear_calm", or ""
 }
 
-// GetBestLeadVerificationWithRegime returns verification history joined with daily_summaries
+// GetBestLeadVerificationWithRegime returns day-1 verification history joined with daily_summaries
 // to get regime classification for each day.
 func (s *Store) GetBestLeadVerificationWithRegime(limit int) ([]VerificationWithRegime, error) {
 	rows, err := s.db.Query(`
@@ -305,7 +305,8 @@ func (s *Store) GetBestLeadVerificationWithRegime(limit int) ([]VerificationWith
 		LEFT JOIN daily_summaries ds ON SUBSTR(v.valid_date, 1, 10) = SUBSTR(ds.date, 1, 10)
 		LEFT JOIN stations st ON ds.station_id = st.station_id AND st.is_primary = 1
 		WHERE v.bias_temp_max IS NOT NULL 
-		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = '` + bomDailyAPISource + `' AND f.day_of_forecast = 2))
+		  AND f.source IN ('wu', '` + bomDailyAPISource + `')
+		  AND f.day_of_forecast = 1
 		  AND (ds.station_id IS NULL OR st.station_id IS NOT NULL)
 		ORDER BY v.valid_date DESC, f.source
 		LIMIT ?
@@ -360,7 +361,7 @@ type RegimeStats struct {
 	BOMDays   int
 }
 
-// GetRegimeVerificationStats returns MAE grouped by regime and source (best lead: WU D+1, BOM D+2).
+// GetRegimeVerificationStats returns D+1 MAE grouped by regime and source.
 func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error) {
 	cutoff := time.Now().AddDate(0, 0, -windowDays).Format("2006-01-02")
 	rows, err := s.db.Query(`
@@ -381,7 +382,8 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 		LEFT JOIN stations st ON ds.station_id = st.station_id AND st.is_primary = 1
 		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 		  AND v.bias_temp_max IS NOT NULL
-		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = '` + bomDailyAPISource + `' AND f.day_of_forecast = 2))
+		  AND f.source IN ('wu', '` + bomDailyAPISource + `')
+		  AND f.day_of_forecast = 1
 		  AND (ds.station_id IS NULL OR st.station_id IS NOT NULL)
 		GROUP BY regime, f.source
 		ORDER BY 
@@ -449,7 +451,8 @@ func (s *Store) GetRainVerificationStats(windowDays int) ([]RainVerificationStat
 		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 		  AND v.forecast_precip IS NOT NULL
 		  AND v.actual_precip IS NOT NULL
-		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = '` + bomDailyAPISource + `' AND f.day_of_forecast = 2))
+		  AND f.source IN ('wu', '` + bomDailyAPISource + `')
+		  AND f.day_of_forecast = 1
 		GROUP BY f.source
 		ORDER BY f.source
 	`, cutoff)

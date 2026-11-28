@@ -1,14 +1,12 @@
 package api
 
 import (
-	"database/sql"
 	"fmt"
 	"log"
 	"net/http"
 	"time"
 
 	"github.com/lox/wandiweather/internal/forecast"
-	"github.com/lox/wandiweather/internal/models"
 )
 
 func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) {
@@ -156,7 +154,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		Palette: s.resolvePalette(r),
 	}
 
-	// Get day-1 stats for WU, day-2 for BOM (BOM doesn't have reliable day-1 data)
+	// Get day-1 (next-day) stats for WU and BOM
 	day1Stats, err := s.store.GetDay1VerificationStats()
 	if err != nil {
 		log.Printf("get day1 verification stats: %v", err)
@@ -164,22 +162,8 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	if wuStats, ok := day1Stats["wu"]; ok {
 		data.WUStats = &wuStats
 	}
-	// For BOM, use day-2 stats since they don't reliably have day-1 forecasts before cutoff
-	biasStats, err := s.store.GetBiasStatsFromVerification(30)
-	if err != nil {
-		log.Printf("get bias stats: %v", err)
-	}
-	for _, b := range biasStats {
-		if b.Source == liveBOMForecastSource && b.DayOfForecast == 2 && b.CountMax > 0 {
-			data.BOMStats = &models.VerificationStats{
-				Count:      b.CountMax,
-				AvgMaxBias: sql.NullFloat64{Float64: b.AvgBiasMax, Valid: true},
-				AvgMinBias: sql.NullFloat64{Float64: b.AvgBiasMin, Valid: true},
-				MAEMax:     sql.NullFloat64{Float64: b.MAEMax, Valid: true},
-				MAEMin:     sql.NullFloat64{Float64: b.MAEMin, Valid: true},
-			}
-			break
-		}
+	if bomStats, ok := day1Stats[liveBOMForecastSource]; ok {
+		data.BOMStats = &bomStats
 	}
 
 	// Get corrected forecast accuracy stats
@@ -192,7 +176,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Get best-lead history with regime data for chart and table (WU D+1, BOM D+2)
+	// Get day-1 history with regime data for chart and table (WU and BOM D+1)
 	history, err := s.store.GetBestLeadVerificationWithRegime(30)
 	if err != nil {
 		log.Printf("get verification history with regime: %v", err)
@@ -274,7 +258,11 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	}
 	data.UniqueDays = len(dates)
 
-	// Get lead time breakdown (reuse biasStats from earlier)
+	// Get lead time breakdown (30-day rolling window)
+	biasStats, err := s.store.GetBiasStatsFromVerification(30)
+	if err != nil {
+		log.Printf("get bias stats: %v", err)
+	}
 	leadMap := make(map[int]*LeadTimeRow)
 	for _, b := range biasStats {
 		if _, ok := leadMap[b.DayOfForecast]; !ok {

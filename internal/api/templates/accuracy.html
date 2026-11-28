@@ -226,7 +226,7 @@
                 
                 {{if .BOMStats}}
                 <div class="source-box">
-                    <div class="source-label bom">BOM (D+2)</div>
+                    <div class="source-label bom">BOM (D+1)</div>
                     <div class="stat-value {{if le .BOMStats.MAEMax.Float64 3.0}}warn{{else}}bad{{end}}">±{{printf "%.1f" .BOMStats.MAEMax.Float64}}°</div>
                     <div class="stat-label">Max temp error</div>
                     <div class="stat-sublabel">avg {{printf "%+.1f" .BOMStats.AvgMaxBias.Float64}}° bias</div>
@@ -239,7 +239,7 @@
                 </div>
                 {{else}}
                 <div class="source-box">
-                    <div class="source-label bom">BOM (D+2)</div>
+                    <div class="source-label bom">BOM (D+1)</div>
                     <div class="no-data">No data</div>
                 </div>
                 {{end}}
@@ -335,7 +335,7 @@
             <div class="source-compare">
                 {{range .RainStats}}
                 <div class="source-box">
-                    <div class="source-label {{.Source}}">{{if eq .Source "wu"}}WU (D+1){{else}}BOM (D+2){{end}}</div>
+                    <div class="source-label {{.Source}}">{{if eq .Source "wu"}}WU (D+1){{else}}BOM (D+1){{end}}</div>
                     <div class="stat-value {{.DetectionClass}}">{{printf "%.0f" .DetectionPct}}%</div>
                     <div class="stat-label">rain days detected</div>
                     <div class="stat-row">
