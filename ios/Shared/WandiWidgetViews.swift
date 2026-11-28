@@ -558,9 +558,9 @@ public struct CompactInversionLadderView: View {
                         .foregroundStyle(.white.opacity(0.65))
                 }
                 HStack(spacing: 8) {
-                    tierMetric(title: "Valley", elev: "380m", temp: inv.valleyAvg)
-                    tierMetric(title: "Mid-Slope", elev: "520m", temp: inv.midAvg > 0 ? inv.midAvg : (inv.valleyAvg + inv.upperAvg) / 2)
-                    tierMetric(title: "Upper", elev: "710m", temp: inv.upperAvg)
+                    ForEach(inv.elevationTiers) { tier in
+                        tierMetric(title: tier.shortTitle, elev: tier.elevationLabel, temp: tier.temp)
+                    }
                 }
             }
         } else {
@@ -579,7 +579,7 @@ public struct CompactInversionLadderView: View {
         }
     }
 
-    private func tierMetric(title: String, elev: String, temp: Double) -> some View {
+    private func tierMetric(title: String, elev: String?, temp: Double) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(.system(size: 9, weight: .semibold))
@@ -588,9 +588,11 @@ public struct CompactInversionLadderView: View {
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.white)
-            Text(elev)
-                .font(.system(size: 8.5))
-                .foregroundStyle(.white.opacity(0.55))
+            if let elev {
+                Text(elev)
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

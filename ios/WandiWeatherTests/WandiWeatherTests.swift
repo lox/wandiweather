@@ -43,11 +43,11 @@ final class WandiWeatherTests: XCTestCase {
             "active": true,
             "strength": 3.4,
             "valley_avg": 12.5,
-            "mid_avg": 14.0,
-            "upper_avg": 17.8,
+            "mid_avg": 0,
+            "upper_avg": 15.4,
             "stations": [
-              { "id": "IWANDI23", "name": "Wandiligong", "elevation": 380, "tier": "valley_floor", "temp": 12.4 },
-              { "id": "IHARRI6", "name": "Harrietville Upper", "elevation": 710, "tier": "upper", "temp": 17.8 }
+              { "id": "IWANDI23", "name": "Wandiligong (Primary)", "elevation": 386, "tier": "valley_floor", "temp": 12.5 },
+              { "id": "ISMOKO2", "name": "Smoko", "elevation": 464, "tier": "upper", "temp": 15.4 }
             ]
           },
           "air_quality": {
@@ -120,6 +120,13 @@ final class WandiWeatherTests: XCTestCase {
         let (_, rainState) = decoded.liveActivityPayload(for: .rain)
         XCTAssertTrue(rainState.headline.contains("2.2 mm/h"))
         XCTAssertEqual(rainState.secondaryMetricValue, "6.4mm")
+
+        let (_, invState) = decoded.liveActivityPayload(for: .inversion)
+        XCTAssertEqual(invState.subtitle, "Valley 12.5° vs Smoko 15.4°")
+        XCTAssertEqual(decoded.inversion?.elevationTiers.map(\.id), ["valley_floor", "upper"])
+        XCTAssertEqual(decoded.inversion?.elevationTiers.first?.elevationLabel, "386m")
+        XCTAssertEqual(decoded.inversion?.elevationTiers.last?.title, "Smoko")
+        XCTAssertEqual(decoded.inversion?.elevationTiers.last?.elevationLabel, "464m")
     }
 
     func testSampleWidgetHasExpectedRainWindowsAndInversion() {
@@ -128,5 +135,205 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(sample.nextWetWindow?.chance, 65)
         XCTAssertEqual(sample.recommendedLiveActivityKind, .rain)
         XCTAssertTrue(sample.statusPills.contains(where: { $0.tone == .inversion }))
+        XCTAssertEqual(sample.inversion?.elevationTiers.map(\.id), ["valley_floor", "upper"])
+        XCTAssertEqual(sample.inversion?.elevationTiers.first?.elevationLabel, "~362m")
+        XCTAssertEqual(sample.inversion?.elevationTiers.last?.title, "Smoko")
+        XCTAssertEqual(sample.inversion?.elevationTiers.last?.elevationLabel, "464m")
     }
+
+    func testMakeDecoderHandlesISO8601WithAndWithoutFractionalSeconds() throws {
+        struct Wrapper: Decodable {
+            let timestamp: Date
+        }
+
+        let decoder = WandiAPIClient.makeDecoder()
+        let cases: [(String, TimeInterval)] = [
+            ("2026-11-28T10:05:00+11:00", 1_795_820_700.0),
+            ("2026-11-28T10:02:00.123+11:00", 1_795_820_520.123),
+            ("2026-11-28T10:02:00.123456789+11:00", 1_795_820_520.123457),
+            ("2026-11-28T10:05:00Z", 1_795_860_300.0)
+        ]
+
+        for (raw, expected) in cases {
+            let data = Data("{\"timestamp\":\"\(raw)\"}".utf8)
+            let decoded = try decoder.decode(Wrapper.self, from: data)
+            XCTAssertEqual(decoded.timestamp.timeIntervalSince1970, expected, accuracy: 0.001, "Failed for \(raw)")
+        }
+
+        XCTAssertThrowsError(try decoder.decode(Wrapper.self, from: Data("{\"timestamp\":\"not-a-date\"}".utf8)))
+    }
+
+    func testRainWindowsAggregatesOutOfOrderAndFallbackWindows() {
+        let base = Date(timeIntervalSince1970: 1_795_820_400)
+        let w1End = base.addingTimeInterval(3 * 3600)
+        let w2End = base.addingTimeInterval(6 * 3600)
+
+        func makePoint(
+            offsetHours: Double,
+            chance: Int?,
+            minMM: Double? = nil,
+            maxMM: Double? = nil,
+            windowEnd: Date?
+        ) -> HourlyForecastPoint {
+            HourlyForecastPoint(
+                time: base.addingTimeInterval(offsetHours * 3600),
+                isNight: false,
+                temp: 14,
+                feelsLike: nil,
+                dewpoint: nil,
+                humidity: nil,
+                precipChance: chance,
+                precipMin: minMM,
+                precipMax: maxMM,
+                precipWindowHours: windowEnd == nil ? nil : 3,
+                precipWindowEnd: windowEnd,
+                windSpeed: nil,
+                windGust: nil,
+                windDir: nil
+            )
+        }
+
+        let points: [HourlyForecastPoint] = [
+            // Window 1 points intentionally out of order with mixed nil/non-nil precip values.
+            makePoint(offsetHours: 2, chance: 40, maxMM: 2.0, windowEnd: w1End),
+            // Window 2 starts before window 1 finishes appearing in array.
+            makePoint(offsetHours: 3, chance: nil, windowEnd: w2End),
+            makePoint(offsetHours: 0, chance: 75, minMM: 3.0, maxMM: 8.0, windowEnd: w1End),
+            // Point with nil precipWindowEnd falls back to time + 1h.
+            makePoint(offsetHours: 6, chance: 25, minMM: 1.0, maxMM: 1.0, windowEnd: nil)
+        ]
+
+        let sample = WidgetResponse.sample
+        let response = WidgetResponse(
+            location: sample.location,
+            updatedAt: sample.updatedAt,
+            condition: sample.condition,
+            palette: sample.palette,
+            imageURL: sample.imageURL,
+            current: sample.current,
+            today: sample.today,
+            inversion: sample.inversion,
+            airQuality: sample.airQuality,
+            fireDanger: sample.fireDanger,
+            alerts: sample.alerts,
+            hourly: points,
+            daily: sample.daily,
+            moon: sample.moon
+        )
+
+        let windows = response.rainWindows
+        XCTAssertEqual(windows.count, 3)
+
+        XCTAssertEqual(windows[0].start, base)
+        XCTAssertEqual(windows[0].end, w1End)
+        XCTAssertEqual(windows[0].chance, 75)
+        XCTAssertEqual(windows[0].minMM, 3.0)
+        XCTAssertEqual(windows[0].maxMM, 8.0)
+        XCTAssertEqual(windows[0].amountDisplay, "3–8mm")
+
+        XCTAssertEqual(windows[1].start, base.addingTimeInterval(3 * 3600))
+        XCTAssertEqual(windows[1].end, w2End)
+        XCTAssertEqual(windows[1].chance, 0)
+        XCTAssertNil(windows[1].amountDisplay)
+
+        XCTAssertEqual(windows[2].start, base.addingTimeInterval(6 * 3600))
+        XCTAssertEqual(windows[2].end, base.addingTimeInterval(7 * 3600))
+        XCTAssertEqual(windows[2].chance, 25)
+        XCTAssertEqual(windows[2].amountDisplay, "1mm")
+    }
+
+    func testElevationTiersOnlyIncludesReportingMidSlopeStations() {
+        // Real mid-slope station at 0.0°C (or sub-zero) must still appear.
+        let freezingMid = WidgetInversion(
+            active: true,
+            strength: 3.1,
+            valleyAvg: -2.0,
+            midAvg: 0.0,
+            upperAvg: 1.5,
+            stations: [
+                WidgetStation(id: "IWANDI23", name: "Wandiligong (Primary)", elevation: 386, tier: "valley_floor", temp: -2.0),
+                WidgetStation(id: "IMID1", name: "Mid Station", elevation: 430, tier: "mid_slope", temp: 0.0),
+                WidgetStation(id: "ISMOKO2", name: "Smoko", elevation: 464, tier: "upper", temp: 1.5)
+            ]
+        )
+        XCTAssertEqual(freezingMid.elevationTiers.map(\.id), ["valley_floor", "mid_slope", "upper"])
+        XCTAssertEqual(freezingMid.elevationTiers[1].temp, 0.0)
+        XCTAssertEqual(freezingMid.elevationTiers[1].elevationLabel, "430m")
+
+        // Offline mid-slope station (temp == nil) must not synthesize a Mid-Slope tier.
+        let offlineMid = WidgetInversion(
+            active: false,
+            strength: 0.4,
+            valleyAvg: 10.0,
+            midAvg: 0.0,
+            upperAvg: 9.8,
+            stations: [
+                WidgetStation(id: "IWANDI23", name: "Wandiligong (Primary)", elevation: 386, tier: "valley_floor", temp: 10.0),
+                WidgetStation(id: "IMID1", name: "Mid Station", elevation: 430, tier: "mid_slope", temp: nil),
+                WidgetStation(id: "ISMOKO2", name: "Smoko", elevation: 464, tier: "upper", temp: 9.8)
+            ]
+        )
+        XCTAssertEqual(offlineMid.elevationTiers.map(\.id), ["valley_floor", "upper"])
+    }
+
+    func testFetchWidgetResponseThrowsOn404WithoutLegacyFallback() async {
+        StubURLProtocol.reset(statusCode: 404)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        let client = WandiAPIClient(session: URLSession(configuration: config))
+
+        do {
+            _ = try await client.fetchWidgetResponse(baseURL: URL(string: "https://example.test")!, hourlyHours: 12)
+            XCTFail("Expected URLError(.badServerResponse) on 404")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .badServerResponse)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let paths = StubURLProtocol.recordedPaths()
+        XCTAssertEqual(paths, ["/api/widget"])
+    }
+}
+
+private final class StubURLProtocol: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var statusCode = 200
+    nonisolated(unsafe) private static var paths: [String] = []
+
+    static func reset(statusCode: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.statusCode = statusCode
+        self.paths = []
+    }
+
+    static func recordedPaths() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return paths
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let code: Int = Self.lock.withLock {
+            if let path = request.url?.path {
+                Self.paths.append(path)
+            }
+            return Self.statusCode
+        }
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: code,
+            httpVersion: nil,
+            headerFields: nil
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

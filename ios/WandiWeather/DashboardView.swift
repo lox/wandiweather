@@ -515,9 +515,15 @@ struct ValleyDashboardView: View {
             }
 
             HStack(spacing: 10) {
-                elevationPill(name: "Valley Floor", elev: "~380m", temp: inv.valleyAvg, highlight: inv.active, palette: palette)
-                elevationPill(name: "Mid-Slope", elev: "~520m", temp: inv.midAvg > 0 ? inv.midAvg : (inv.valleyAvg + inv.upperAvg) / 2, highlight: false, palette: palette)
-                elevationPill(name: "Upper Ridge", elev: "~710m", temp: inv.upperAvg, highlight: inv.active, palette: palette)
+                ForEach(inv.elevationTiers) { tier in
+                    elevationPill(
+                        name: tier.title,
+                        elev: tier.elevationLabel,
+                        temp: tier.temp,
+                        highlight: inv.active && tier.isInversionEndpoint,
+                        palette: palette
+                    )
+                }
             }
 
             if let stations = inv.stations, !stations.isEmpty {
@@ -547,7 +553,7 @@ struct ValleyDashboardView: View {
         )
     }
 
-    private func elevationPill(name: String, elev: String, temp: Double, highlight: Bool, palette: WidgetPalette) -> some View {
+    private func elevationPill(name: String, elev: String?, temp: Double, highlight: Bool, palette: WidgetPalette) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name)
                 .font(.caption2.weight(.semibold))
@@ -556,9 +562,11 @@ struct ValleyDashboardView: View {
                 .font(.headline.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(highlight ? palette.accentAltColor : palette.textColor)
-            Text(elev)
-                .font(.caption2)
-                .foregroundStyle(palette.textMutedColor)
+            if let elev {
+                Text(elev)
+                    .font(.caption2)
+                    .foregroundStyle(palette.textMutedColor)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)

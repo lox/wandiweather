@@ -167,12 +167,13 @@ public extension WidgetResponse {
             let strength = inversion?.strength ?? 0
             let valley = inversion?.valleyAvg ?? (current.displayTemp ?? 0)
             let upper = inversion?.upperAvg ?? valley
+            let upperLabel = inversion?.upperLabel ?? "Upper"
             return (attrs, .init(
                 tempText: formattedTemp,
                 headline: inversion?.active == true
                     ? String(format: "Valley Inversion +%.1f°C", strength)
                     : "Elevation Profile Live",
-                subtitle: String(format: "Valley %.1f° vs Harrietville Upper %.1f°", valley, upper),
+                subtitle: String(format: "Valley %.1f° vs %@ %.1f°", valley, upperLabel, upper),
                 primaryMetricLabel: "Valley",
                 primaryMetricValue: String(format: "%.1f°", valley),
                 secondaryMetricLabel: "Upper",
