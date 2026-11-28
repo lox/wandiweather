@@ -2,3 +2,4 @@ data/
 .mise.local.toml
 mise.local.toml
 /wandiweather
+.amp/portals/*

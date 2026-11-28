@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Prepares a fresh Amp orb: system packages, the mise-pinned toolchain,
+# Go module and build caches, and the Go tools that mise tasks run.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+step() {
+  local name="$1"
+  shift
+  local start=$SECONDS
+  echo "==> $name"
+  "$@"
+  echo "<== $name ($((SECONDS - start))s)"
+}
+
+install_apt_packages() {
+  # sqlite3 is used to query pulled production databases (see AGENT.md).
+  local missing=()
+  for pkg in sqlite3; do
+    dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+  done
+  if ((${#missing[@]})); then
+    sudo apt-get update -q
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${missing[@]}"
+  fi
+}
+
+install_mise() {
+  if ! command -v mise >/dev/null 2>&1 && [[ ! -x "$HOME/.local/bin/mise" ]]; then
+    curl -fsSL https://mise.run | MISE_QUIET=1 sh
+  fi
+}
+
+persist_mise_path() {
+  # Amp and supervised services run in non-interactive login shells, so expose
+  # mise and its shims (go, golangci-lint) through ~/.bash_profile.
+  local marker="# wandiweather: mise toolchain"
+  if ! grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
+    cat >>"$HOME/.bash_profile" <<'EOF'
+
+# wandiweather: mise toolchain
+case ":$PATH:" in
+  *":$HOME/.local/share/mise/shims:"*) ;;
+  *) export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" ;;
+esac
+EOF
+  fi
+}
+
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+
+step "apt packages" install_apt_packages
+step "mise" install_mise
+step "persist mise PATH" persist_mise_path
+step "mise trust" mise trust --quiet "$repo_root/mise.toml"
+step "mise install" mise install
+step "go mod download" mise exec -- go mod download
+# Warm module and build caches for tools that mise tasks invoke via `go run ...@latest`.
+step "staticcheck" mise exec -- go install honnef.co/go/tools/cmd/staticcheck@latest
+step "arelo" mise exec -- go install github.com/makiuchi-d/arelo@latest
+# Warm the build cache so the first build, test, and vet are fast.
+step "go build" mise exec -- go build ./...
+step "go test compile" mise exec -- go test -count=1 -run '^$' ./...
