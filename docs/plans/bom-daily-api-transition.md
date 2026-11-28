@@ -2,19 +2,19 @@
 
 > **Created**: April 30, 2026
 >
-> **Status**: Phase 4 complete; daily API live, explicit source names retained
->
+> **Status**: Complete — legacy BOM FTP (`bom`) retired; live reads and `/accuracy` use `bom_daily_api`
+
 > **Goal**: Collect `bom_daily_api` alongside the current BOM feed, compare them against observations and each other, and decide whether the daily API should replace the legacy BOM product.
 
 ## Overview
 
-This plan treats the BOM daily API as a product evaluation exercise rather than a straight migration. The legacy FTP/XML feed (`bom`) was kept live while the richer daily API was collected in parallel as `bom_daily_api`; Phase 4 promotes the daily API to the live BOM read path while keeping legacy ingest as a rollback/shadow source.
+This plan treats the BOM daily API as a product evaluation exercise rather than a straight migration. The legacy FTP/XML feed (`bom`) was kept live while the richer daily API was collected in parallel as `bom_daily_api`; Phase 4 promoted the daily API to the live BOM read path, and the subsequent cleanup retired the legacy FTP/XML ingest and switched `/accuracy` verification reads to `bom_daily_api`.
 
-**Current live source**: `bom_daily_api` in production for current/forecast page BOM reads
+**Current live source**: `bom_daily_api` for all live reads, bias correction, and `/accuracy` verification
 
-**Shadow/fallback source**: `bom` (legacy FTP/XML Wangaratta area product)
+**Retired source**: `bom` (legacy FTP/XML Wangaratta area product — historical rows remain in SQLite, ingest removed)
 
-**Current state**: Both products are scheduled on the same tick. Current/forecast page reads prefer `bom_daily_api`, with legacy `bom` retained as fallback and shadow ingest. The production 403 issue on the daily API path was mitigated by forcing IPv4 for `bom_daily_api`; the one-week post-cutover window stayed clean. Keep explicit source names rather than renaming `bom_daily_api` to canonical `bom`.
+**Current state**: `bom_daily_api` is the sole daily BOM forecast source (forced over IPv4 to avoid Akamai IPv6 403s). Explicit source names are retained (`bom_daily_api` in storage, normalized to `BOM` in the UI).
 
 The core decision is not whether the daily API is newer, but whether it is better for this site once measured against:
 
@@ -366,8 +366,9 @@ These assumptions remain intentionally unchanged because the source names are st
 ## Recommended Next Steps
 
 1. Keep `bom_daily_api` as the live BOM read source.
-2. Keep explicit source names: `bom_daily_api` for the daily API product and `bom` for the legacy FTP/XML product.
-3. Leave legacy `bom` ingest running as fallback/shadow unless a separate cleanup explicitly retires it.
-4. Treat any future source-name migration as a separate data migration, not part of this cutover.
+2. Keep explicit source names: `bom_daily_api` for the daily API product and historical `bom` rows untouched in SQLite.
+3. Treat any future source-name migration as a separate data migration.
 
-The transition is complete: the daily API is live, verified stable, at least as accurate for temperature, and materially better for rainfall completeness.
+## Legacy FTP Retirement
+
+The legacy BOM FTP client (`BOMClient`), XML parser, scheduler fan-out, and `github.com/jlaffaye/ftp` dependency were removed once `bom_daily_api` had months of verified production coverage. All live reads, `/api/forecast` verification stats, and `/accuracy` queries now read `bom_daily_api` directly (displaying it as `BOM`).

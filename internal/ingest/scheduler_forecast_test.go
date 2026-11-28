@@ -54,3 +54,42 @@ func TestNewSchedulerUsesWandiligongForBOMHourly(t *testing.T) {
 		t.Fatalf("scheduler BOM daily location = %v, want r3811m", scheduler.bomDailyAPI)
 	}
 }
+
+func TestIngestBOMDailyForecastsStoresDailyAPI(t *testing.T) {
+	forecastDate := time.Now().UTC().Add(24 * time.Hour).Truncate(24 * time.Hour)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{
+			"data": [{
+				"date": %q,
+				"temp_max": 24,
+				"temp_min": 11,
+				"short_text": "Sunny.",
+				"rain": {"chance": 5, "amount": {"min": 0, "max": null, "units": "mm"}}
+			}]
+		}`, forecastDate.Format(time.RFC3339))
+	}))
+	t.Cleanup(server.Close)
+
+	_, forecastStore, _ := setupDailyJobsTest(t)
+	client := NewBOMDailyAPIClient("r3811m")
+	client.baseURL = server.URL
+	client.client = server.Client()
+	scheduler := &Scheduler{
+		store:       forecastStore,
+		bomDailyAPI: client,
+	}
+
+	scheduler.ingestBOMDailyForecasts()
+
+	latest, err := forecastStore.GetLatestForecasts()
+	if err != nil {
+		t.Fatalf("GetLatestForecasts: %v", err)
+	}
+	if len(latest[bomDailyAPISource]) != 1 {
+		t.Fatalf("bom_daily_api forecasts = %d, want 1", len(latest[bomDailyAPISource]))
+	}
+	if len(latest["bom"]) != 0 {
+		t.Fatalf("legacy bom forecasts = %d, want 0", len(latest["bom"]))
+	}
+}

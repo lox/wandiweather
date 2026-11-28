@@ -10,7 +10,7 @@ type IngestRun struct {
 	ID                int64
 	StartedAt         time.Time
 	FinishedAt        sql.NullTime
-	Source            string // "wu", "bom"
+	Source            string // "wu", "bom_daily_api", "bom_hourly_api", etc.
 	Endpoint          string // "pws/observations/current", "forecast/daily/5day", etc.
 	StationID         sql.NullString
 	LocationID        sql.NullString

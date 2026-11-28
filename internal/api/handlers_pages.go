@@ -170,7 +170,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		log.Printf("get bias stats: %v", err)
 	}
 	for _, b := range biasStats {
-		if b.Source == "bom" && b.DayOfForecast == 2 && b.CountMax > 0 {
+		if b.Source == liveBOMForecastSource && b.DayOfForecast == 2 && b.CountMax > 0 {
 			data.BOMStats = &models.VerificationStats{
 				Count:      b.CountMax,
 				AvgMaxBias: sql.NullFloat64{Float64: b.AvgBiasMax, Valid: true},
@@ -218,7 +218,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		// Build table row
 		row := VerificationRow{
 			Date:        dateStr,
-			Source:      h.Source,
+			Source:      accuracySourceLabel(h.Source),
 			Regime:      h.Regime,
 			RegimeBadge: regimeBadge(h.Regime),
 		}
@@ -251,7 +251,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 			if h.BiasTempMin.Valid {
 				pt.wuMin = h.BiasTempMin.Float64
 			}
-		case "bom":
+		case liveBOMForecastSource:
 			pt.hasBOM = true
 			if h.BiasTempMax.Valid {
 				pt.bomMax = h.BiasTempMax.Float64
@@ -286,7 +286,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 			lt.WUMAEMax = b.MAEMax
 			lt.WUMAEMin = b.MAEMin
 			lt.WUDays = b.CountMax
-		case "bom":
+		case liveBOMForecastSource:
 			lt.BOMMAEMax = b.MAEMax
 			lt.BOMMAEMin = b.MAEMin
 			lt.BOMDays = b.CountMax
@@ -323,7 +323,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	} else {
 		for _, rs := range rainStats {
 			d := RainStatsDisplay{
-				Source:      rs.Source,
+				Source:      accuracySourceLabel(rs.Source),
 				Days:        rs.Days,
 				RainDays:    rs.RainDays,
 				Hits:        rs.Hits,

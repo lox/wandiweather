@@ -57,7 +57,7 @@ const (
 
 type Forecast struct {
 	ID            int64
-	Source        string // "wu", "bom", or a shadow source such as "bom_daily_api"
+	Source        string // "wu", "bom_daily_api" (or legacy "bom")
 	FetchedAt     time.Time
 	ValidDate     time.Time
 	DayOfForecast int
@@ -81,7 +81,7 @@ type Forecast struct {
 	NarrativeShort    sql.NullString
 	NarrativeExtended sql.NullString
 	RawJSON           string
-	LocationID        sql.NullString // Geocode (WU) or AAC code (BOM)
+	LocationID        sql.NullString // Geocode (WU) or geohash (BOM)
 }
 
 type ForecastPeriod struct {

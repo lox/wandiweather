@@ -740,6 +740,159 @@ func TestAccuracyPage_ChartPresent(t *testing.T) {
 	}
 }
 
+func TestAccuracyPage_UsesBOMDailyAPIVerification(t *testing.T) {
+	t.Parallel()
+	s, loc := setupTestStore(t)
+
+	if err := s.UpsertStation(models.Station{
+		StationID:     "TEST1",
+		Name:          "Test Station",
+		ElevationTier: "valley_floor",
+		IsPrimary:     true,
+		Active:        true,
+	}); err != nil {
+		t.Fatalf("upsert station: %v", err)
+	}
+
+	now := time.Now().UTC()
+	validDate := time.Date(now.Year(), now.Month(), now.Day()-2, 0, 0, 0, 0, time.UTC)
+
+	if err := s.UpsertDailySummary(models.DailySummary{
+		Date:           validDate,
+		StationID:      "TEST1",
+		TempMax:        sql.NullFloat64{Float64: 34, Valid: true},
+		TempMin:        sql.NullFloat64{Float64: 18, Valid: true},
+		RegimeHeatwave: sql.NullBool{Bool: true, Valid: true},
+	}); err != nil {
+		t.Fatalf("upsert daily summary: %v", err)
+	}
+
+	// Insert legacy "bom" row with distinct values to verify /accuracy ignores it
+	// in favour of "bom_daily_api".
+	for _, fc := range []models.Forecast{
+		{
+			Source:        "wu",
+			FetchedAt:     validDate.Add(-24 * time.Hour),
+			ValidDate:     validDate,
+			DayOfForecast: 1,
+			TempMax:       sql.NullFloat64{Float64: 37, Valid: true},
+			TempMin:       sql.NullFloat64{Float64: 19, Valid: true},
+			PrecipAmount:  sql.NullFloat64{Float64: 5, Valid: true},
+		},
+		{
+			Source:        "bom",
+			FetchedAt:     validDate.Add(-48 * time.Hour),
+			ValidDate:     validDate,
+			DayOfForecast: 2,
+			TempMax:       sql.NullFloat64{Float64: 43, Valid: true},
+			TempMin:       sql.NullFloat64{Float64: 24, Valid: true},
+			PrecipAmount:  sql.NullFloat64{Float64: 0, Valid: true},
+		},
+		{
+			Source:        "bom_daily_api",
+			FetchedAt:     validDate.Add(-48 * time.Hour),
+			ValidDate:     validDate,
+			DayOfForecast: 2,
+			TempMax:       sql.NullFloat64{Float64: 35.5, Valid: true},
+			TempMin:       sql.NullFloat64{Float64: 19.2, Valid: true},
+			PrecipAmount:  sql.NullFloat64{Float64: 4, Valid: true},
+		},
+	} {
+		insertForecastForLiveBOMTest(t, s, fc)
+	}
+
+	forecasts, err := s.GetForecastsForDate(validDate)
+	if err != nil {
+		t.Fatalf("GetForecastsForDate: %v", err)
+	}
+	for _, fc := range forecasts {
+		var biasMax, biasMin, fcPrecip float64
+		switch fc.Source {
+		case "wu":
+			biasMax, biasMin, fcPrecip = 3.0, 1.0, 5.0
+		case "bom":
+			biasMax, biasMin, fcPrecip = 9.0, 6.0, 0.0
+		case "bom_daily_api":
+			biasMax, biasMin, fcPrecip = 1.5, 1.2, 4.0
+		}
+		if err := s.InsertForecastVerification(models.ForecastVerification{
+			ForecastID:      fc.ID,
+			ValidDate:       validDate,
+			ForecastTempMax: fc.TempMax,
+			ForecastTempMin: fc.TempMin,
+			ActualTempMax:   sql.NullFloat64{Float64: 34, Valid: true},
+			ActualTempMin:   sql.NullFloat64{Float64: 18, Valid: true},
+			BiasTempMax:     sql.NullFloat64{Float64: biasMax, Valid: true},
+			BiasTempMin:     sql.NullFloat64{Float64: biasMin, Valid: true},
+			ForecastPrecip:  sql.NullFloat64{Float64: fcPrecip, Valid: true},
+			ActualPrecip:    sql.NullFloat64{Float64: 3.5, Valid: true},
+			BiasPrecip:      sql.NullFloat64{Float64: fcPrecip - 3.5, Valid: true},
+		}); err != nil {
+			t.Fatalf("InsertForecastVerification(%s): %v", fc.Source, err)
+		}
+	}
+
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+	req := httptest.NewRequest("GET", "/accuracy", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+
+	body := w.Body.String()
+	// Top card, lead-time, and regime tables should each reflect bom_daily_api (1.5° / 1.2°), not legacy bom (9.0° / 6.0°).
+	if strings.Count(body, "±1.5°") < 3 || strings.Count(body, "±1.2°") < 3 {
+		t.Fatalf("expected BOM daily API MAE values (±1.5°, ±1.2°) across top card, lead-time, and regime sections; got counts %d and %d",
+			strings.Count(body, "±1.5°"), strings.Count(body, "±1.2°"))
+	}
+	if strings.Contains(body, "±9.0°") {
+		t.Fatalf("unexpected legacy BOM MAE (±9.0°) on /accuracy")
+	}
+	// Rain card should reflect bom_daily_api's rain hit (4mm vs 3.5mm -> ±0.5mm MAE, 1 hits · 0 misses),
+	// not legacy bom's miss (0mm vs 3.5mm).
+	if !strings.Contains(body, "±0.5mm") || strings.Contains(body, "1 misses") {
+		t.Fatalf("expected BOM daily API rain verification (±0.5mm, no misses) on /accuracy")
+	}
+	// Daily table and rain card should normalize source label/class to "bom", never exposing "bom_daily_api".
+	if !strings.Contains(body, `<td class="source bom">bom</td>`) {
+		t.Fatalf("expected normalized BOM source badge in daily verification table")
+	}
+	if !strings.Contains(body, `<div class="source-label bom">BOM (D+2)</div>`) {
+		t.Fatalf("expected normalized BOM source label in rain accuracy card")
+	}
+	if strings.Contains(body, "bom_daily_api") {
+		t.Fatalf("unexpected raw bom_daily_api source name in rendered /accuracy HTML")
+	}
+	// Chart series should include bom_daily_api's max bias (1.5).
+	if !strings.Contains(body, `const bomData = ["1.5"];`) {
+		t.Fatalf("expected bomData chart series with bom_daily_api bias 1.5")
+	}
+
+	// Verify /api/forecast BOMStats also uses bom_daily_api rather than legacy bom.
+	fReq := httptest.NewRequest("GET", "/api/forecast", nil)
+	fW := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(fW, fReq)
+	if fW.Code != http.StatusOK {
+		t.Fatalf("/api/forecast expected 200, got %d", fW.Code)
+	}
+	var forecastResp struct {
+		BOMStats *struct {
+			MAEMax struct {
+				Float64 float64 `json:"Float64"`
+				Valid   bool    `json:"Valid"`
+			} `json:"MAEMax"`
+		} `json:"BOMStats"`
+	}
+	if err := json.NewDecoder(fW.Body).Decode(&forecastResp); err != nil {
+		t.Fatalf("decode /api/forecast: %v", err)
+	}
+	if forecastResp.BOMStats == nil || !forecastResp.BOMStats.MAEMax.Valid || forecastResp.BOMStats.MAEMax.Float64 != 1.5 {
+		t.Fatalf("/api/forecast BOMStats = %+v, want MAEMax 1.5 from bom_daily_api", forecastResp.BOMStats)
+	}
+}
+
 func TestAPIHourlyEndpoint(t *testing.T) {
 	t.Parallel()
 

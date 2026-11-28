@@ -7,6 +7,8 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
+const bomDailyAPISource = "bom_daily_api"
+
 type DayActuals struct {
 	TempMax   sql.NullFloat64
 	TempMin   sql.NullFloat64
@@ -303,7 +305,7 @@ func (s *Store) GetBestLeadVerificationWithRegime(limit int) ([]VerificationWith
 		LEFT JOIN daily_summaries ds ON SUBSTR(v.valid_date, 1, 10) = SUBSTR(ds.date, 1, 10)
 		LEFT JOIN stations st ON ds.station_id = st.station_id AND st.is_primary = 1
 		WHERE v.bias_temp_max IS NOT NULL 
-		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = 'bom' AND f.day_of_forecast = 2))
+		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = '` + bomDailyAPISource + `' AND f.day_of_forecast = 2))
 		  AND (ds.station_id IS NULL OR st.station_id IS NOT NULL)
 		ORDER BY v.valid_date DESC, f.source
 		LIMIT ?
@@ -379,7 +381,7 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 		LEFT JOIN stations st ON ds.station_id = st.station_id AND st.is_primary = 1
 		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 		  AND v.bias_temp_max IS NOT NULL
-		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = 'bom' AND f.day_of_forecast = 2))
+		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = '` + bomDailyAPISource + `' AND f.day_of_forecast = 2))
 		  AND (ds.station_id IS NULL OR st.station_id IS NOT NULL)
 		GROUP BY regime, f.source
 		ORDER BY 
@@ -416,7 +418,7 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 			rs.WUMAEMax = maeMax
 			rs.WUMAEMin = maeMin
 			rs.WUDays = count
-		case "bom":
+		case bomDailyAPISource:
 			rs.BOMMAEMax = maeMax
 			rs.BOMMAEMin = maeMin
 			rs.BOMDays = count
@@ -447,7 +449,7 @@ func (s *Store) GetRainVerificationStats(windowDays int) ([]RainVerificationStat
 		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 		  AND v.forecast_precip IS NOT NULL
 		  AND v.actual_precip IS NOT NULL
-		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = 'bom' AND f.day_of_forecast = 2))
+		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = '` + bomDailyAPISource + `' AND f.day_of_forecast = 2))
 		GROUP BY f.source
 		ORDER BY f.source
 	`, cutoff)
