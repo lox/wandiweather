@@ -1,6 +1,7 @@
 [tools]
 go = "1.25.5"
 golangci-lint = "2.7.2"
+flyctl = "0.4.104"
 
 [tasks.dev]
 description = "Run local development server with hot reload (no API polling)"
@@ -51,4 +52,4 @@ run = [
 
 [tasks.deploy]
 description = "Deploy to Fly.io"
-run = "fly deploy -a wandiweather"
+run = "fly deploy -a wandiweather --ha=false"

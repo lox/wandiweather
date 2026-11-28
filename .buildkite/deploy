@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${BUILDKITE_BRANCH:-}" != main || "${BUILDKITE_PULL_REQUEST:-false}" != false ]]; then
+  echo 'Only non-PR main builds can deploy.' >&2
+  exit 1
+fi
+
+# Checked while holding the Buildkite concurrency slot: do not roll back a newer head.
+head=$(git rev-parse HEAD)
+latest=$(git ls-remote origin refs/heads/main | cut -f1)
+if [[ -z "$latest" ]]; then
+  echo 'Cannot determine current main head.' >&2
+  exit 1
+fi
+if [[ "$head" != "$latest" ]]; then
+  echo 'Skipping superseded main build.'
+  exit 0
+fi
+
+# Fetch only after the branch and freshness checks; never print the credential.
+set +x
+FLY_API_TOKEN=$(buildkite-agent secret get WANDIWEATHER_FLY_DEPLOY)
+export FLY_API_TOKEN
+flyctl deploy --app wandiweather \
+  --image "registry.fly.io/wandiweather:$BUILDKITE_COMMIT" \
+  --ha=false --yes
+curl --fail --silent --show-error --retry 5 --retry-delay 2 --max-time 20 \
+  https://wandiweather.fly.dev/api/stations

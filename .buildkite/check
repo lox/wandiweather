@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# setup-go installs Go; do not auto-install unrelated tools from mise.toml.
+export MISE_AUTO_INSTALL=false
+export MISE_TASK_RUN_AUTO_INSTALL=false
+mise run check
