@@ -95,6 +95,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	s.ingestObservations()
 	s.ingestAirQuality()
 	s.ingestForecasts()
+	s.ingestBOMHourlyForecasts()
 	s.ingestAlerts()
 	s.ingestFireDanger()
 	s.checkWeatherImage()
@@ -121,6 +122,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 		log.Println("scheduler: 11pm forecast fetch")
 		s.ingestForecasts()
 	})
+	s.cron.AddFunc("5 * * * *", func() {
+		log.Println("scheduler: hourly BOM forecast fetch")
+		s.ingestBOMHourlyForecasts()
+	})
 
 	// Daily jobs at 6am
 	s.cron.AddFunc("0 6 * * *", func() {
@@ -130,7 +135,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	})
 
 	s.cron.Start()
-	log.Println("scheduler: cron started (forecasts at 5am, 11am, 5pm, 11pm Melbourne time)")
+	log.Println("scheduler: cron started (daily forecasts at 5am, 11am, 5pm, 11pm; BOM hourly at :05 Melbourne time)")
 
 	// Interval-based tickers for frequent polling
 	obsTicker := time.NewTicker(s.obsInterval)
@@ -217,7 +222,6 @@ func (s *Scheduler) ingestForecasts() {
 	}
 
 	s.ingestBOMForecastSources()
-	s.ingestBOMHourlyForecasts()
 
 	s.ensureWeatherImage(forecasts)
 }
@@ -645,6 +649,7 @@ func (s *Scheduler) IngestOnce() error {
 	s.ingestObservations()
 	s.ingestAirQuality()
 	s.ingestForecasts()
+	s.ingestBOMHourlyForecasts()
 	s.ingestAlerts()
 	s.ingestFireDanger()
 	return nil

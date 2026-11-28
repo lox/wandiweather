@@ -738,3 +738,132 @@ func TestAccuracyPage_ChartPresent(t *testing.T) {
 		t.Error("expected Bias Over Time section header")
 	}
 }
+
+func TestAPIHourlyEndpoint(t *testing.T) {
+	t.Parallel()
+
+	s, _ := setupTestStore(t)
+	mel, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Melbourne timezone: %v", err)
+	}
+	srv := api.NewServer(s, "8080", mel, nil)
+
+	// Empty state returns empty array, not null.
+	req := httptest.NewRequest("GET", "/api/hourly", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty /api/hourly status = %d, want 200", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `"hours":[]`) {
+		t.Fatalf("empty /api/hourly body = %s, want empty hours array", w.Body.String())
+	}
+
+	// Invalid hours query parameter returns 400.
+	for _, query := range []string{"?hours=0", "?hours=-1", "?hours=73", "?hours=abc"} {
+		req = httptest.NewRequest("GET", "/api/hourly"+query, nil)
+		w = httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("/api/hourly%s status = %d, want 400", query, w.Code)
+		}
+	}
+
+	firstHour := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	validDate := time.Date(firstHour.Year(), firstHour.Month(), firstHour.Day(), 0, 0, 0, 0, time.UTC)
+
+	insertHourly := func(locationID string, fetchedAt, start time.Time, temp float64, chance float64, rainMin, rainMax float64) {
+		t.Helper()
+		err := s.InsertForecastPeriod(models.ForecastPeriod{
+			Source:        "bom_hourly_api",
+			FetchedAt:     fetchedAt,
+			ValidDate:     validDate,
+			DayOfForecast: 0,
+			Period:        "hourly",
+			PeriodStart:   start,
+			PeriodEnd:     start.Add(time.Hour),
+			LocationID:    sql.NullString{String: locationID, Valid: true},
+			RawPeriodKey:  start.Format(time.RFC3339),
+			Components: []models.ForecastComponent{
+				{
+					Metric: models.ForecastMetricTemperature,
+					Value:  sql.NullFloat64{Float64: temp, Valid: true},
+					Unit:   sql.NullString{String: models.ForecastUnitCelsius, Valid: true},
+				},
+				{
+					Metric: models.ForecastMetricPrecipChance,
+					Value:  sql.NullFloat64{Float64: chance, Valid: true},
+					Unit:   sql.NullString{String: models.ForecastUnitPercent, Valid: true},
+				},
+				{
+					Metric:   models.ForecastMetricPrecipAmount,
+					ValueMin: sql.NullFloat64{Float64: rainMin, Valid: true},
+					ValueMax: sql.NullFloat64{Float64: rainMax, Valid: true},
+					Unit:     sql.NullString{String: models.ForecastUnitMillimetres, Valid: true},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("InsertForecastPeriod(%s, %s): %v", locationID, start, err)
+		}
+	}
+
+	wandiFetched := firstHour.Add(-75 * time.Minute)
+	insertHourly("r32wbd", wandiFetched, firstHour, 20, 70, 5, 10)
+	insertHourly("r32wbd", wandiFetched, firstHour.Add(time.Hour), 21, 70, 3, 8)
+	// Newer Wangaratta fetch must not override Wandiligong.
+	insertHourly("r3811m", firstHour.Add(-65*time.Minute), firstHour, 25, 20, 0, 1)
+
+	req = httptest.NewRequest("GET", "/api/hourly", nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("/api/hourly status = %d, want 200", w.Code)
+	}
+
+	var resp api.HourlyForecastData
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode /api/hourly: %v", err)
+	}
+	if resp.Source != "bom_hourly_api" || resp.LocationID != "r32wbd" || resp.LocationName != "Wandiligong" {
+		t.Fatalf("metadata = %+v, want bom_hourly_api/r32wbd/Wandiligong", resp)
+	}
+	if resp.FetchedAt == nil || !resp.FetchedAt.Equal(wandiFetched) {
+		t.Fatalf("FetchedAt = %v, want %v", resp.FetchedAt, wandiFetched)
+	}
+	if len(resp.Hours) != 2 {
+		t.Fatalf("len(Hours) = %d, want 2", len(resp.Hours))
+	}
+	first := resp.Hours[0]
+	if first.Temp == nil || *first.Temp != 20 {
+		t.Fatalf("first.Temp = %v, want 20", first.Temp)
+	}
+	if first.PrecipChance == nil || *first.PrecipChance != 70 {
+		t.Fatalf("first.PrecipChance = %v, want 70", first.PrecipChance)
+	}
+	if first.PrecipMin == nil || *first.PrecipMin != 5 || first.PrecipMax == nil || *first.PrecipMax != 10 {
+		t.Fatalf("first precip range = (%v, %v), want (5, 10)", first.PrecipMin, first.PrecipMax)
+	}
+	if first.PrecipWindowHours != 3 || first.PrecipWindowEnd == nil {
+		t.Fatalf("first precip window = (%d, %v), want 3h window end", first.PrecipWindowHours, first.PrecipWindowEnd)
+	}
+	if diff := first.PrecipWindowEnd.Sub(first.Time); diff <= 0 || diff > 3*time.Hour {
+		t.Fatalf("precip window end %s not within (0, 3h] after %s", first.PrecipWindowEnd, first.Time)
+	}
+
+	// ?hours=1 limits output cleanly.
+	req = httptest.NewRequest("GET", "/api/hourly?hours=1", nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("/api/hourly?hours=1 status = %d, want 200", w.Code)
+	}
+	var limited api.HourlyForecastData
+	if err := json.NewDecoder(w.Body).Decode(&limited); err != nil {
+		t.Fatalf("decode /api/hourly?hours=1: %v", err)
+	}
+	if len(limited.Hours) != 1 {
+		t.Fatalf("len(limited.Hours) = %d, want 1", len(limited.Hours))
+	}
+}

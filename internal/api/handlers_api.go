@@ -80,3 +80,23 @@ func (s *Server) handleAPIForecast(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(data)
 }
+
+func (s *Server) handleAPIHourly(w http.ResponseWriter, r *http.Request) {
+	hours := defaultHourlyForecastHours
+	if rawHours := r.URL.Query().Get("hours"); rawHours != "" {
+		parsed, err := strconv.Atoi(rawHours)
+		if err != nil || parsed <= 0 || parsed > maxHourlyForecastHours {
+			http.Error(w, "invalid hours", http.StatusBadRequest)
+			return
+		}
+		hours = parsed
+	}
+
+	data, err := s.getHourlyForecastData(time.Now(), hours)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(data)
+}

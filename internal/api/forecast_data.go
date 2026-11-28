@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lox/wandiweather/internal/forecast"
+	"github.com/lox/wandiweather/internal/models"
 )
 
 // getForecastData assembles the multi-day forecast data.
@@ -326,4 +327,128 @@ func buildGeneratedNarrative(day *ForecastDay) string {
 	}
 
 	return strings.Join(parts, " ")
+}
+
+const (
+	defaultHourlyForecastHours = 24
+	maxHourlyForecastHours     = 72
+	bomPrecipWindowHours       = 3
+)
+
+func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecastData, error) {
+	start := now.UTC().Truncate(time.Hour)
+	end := start.Add(time.Duration(maxHourlyForecastHours+1) * time.Hour)
+
+	periods, err := s.store.GetLatestForecastPeriodsForLocation(
+		liveBOMHourlyForecastSource,
+		wandiligongBOMLocationID,
+		"hourly",
+		start,
+		end,
+		hours,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	data := &HourlyForecastData{
+		Source:       liveBOMHourlyForecastSource,
+		LocationID:   wandiligongBOMLocationID,
+		LocationName: wandiligongBOMLocationName,
+		Hours:        make([]HourlyForecastPoint, 0, len(periods)),
+	}
+
+	for i, period := range periods {
+		if i == 0 {
+			fetchedAt := period.FetchedAt.In(s.loc)
+			data.FetchedAt = &fetchedAt
+		}
+		data.Hours = append(data.Hours, buildHourlyForecastPoint(period, s.loc))
+	}
+
+	return data, nil
+}
+
+func buildHourlyForecastPoint(period models.ForecastPeriod, loc *time.Location) HourlyForecastPoint {
+	point := HourlyForecastPoint{
+		Time:    period.PeriodStart.In(loc),
+		IsNight: period.IsNight,
+	}
+
+	hasPrecip := false
+	for _, component := range period.Components {
+		switch component.Metric {
+		case models.ForecastMetricTemperature:
+			if component.Value.Valid {
+				v := component.Value.Float64
+				point.Temp = &v
+			}
+		case models.ForecastMetricFeelsLike:
+			if component.Value.Valid {
+				v := component.Value.Float64
+				point.FeelsLike = &v
+			}
+		case models.ForecastMetricDewpoint:
+			if component.Value.Valid {
+				v := component.Value.Float64
+				point.Dewpoint = &v
+			}
+		case models.ForecastMetricHumidity:
+			if component.Value.Valid {
+				v := int(math.Round(component.Value.Float64))
+				point.Humidity = &v
+			}
+		case models.ForecastMetricPrecipChance:
+			if component.Value.Valid {
+				v := int(math.Round(component.Value.Float64))
+				point.PrecipChance = &v
+				hasPrecip = true
+			}
+		case models.ForecastMetricPrecipAmount:
+			if component.ValueMin.Valid {
+				v := component.ValueMin.Float64
+				point.PrecipMin = &v
+				hasPrecip = true
+			}
+			if component.ValueMax.Valid {
+				v := component.ValueMax.Float64
+				point.PrecipMax = &v
+				hasPrecip = true
+			}
+			if component.Value.Valid && !component.ValueMin.Valid && !component.ValueMax.Valid {
+				v := component.Value.Float64
+				point.PrecipMin = &v
+				point.PrecipMax = &v
+				hasPrecip = true
+			}
+		case models.ForecastMetricWindSpeed:
+			if component.Value.Valid {
+				v := component.Value.Float64
+				point.WindSpeed = &v
+			}
+		case models.ForecastMetricWindGust:
+			if component.Value.Valid {
+				v := component.Value.Float64
+				point.WindGust = &v
+			}
+		case models.ForecastMetricWindDir:
+			if component.TextValue.Valid {
+				point.WindDir = component.TextValue.String
+			}
+		}
+	}
+
+	if hasPrecip {
+		point.PrecipWindowHours = bomPrecipWindowHours
+		windowEnd := bomThreeHourWindowEnd(period.PeriodStart).In(loc)
+		point.PrecipWindowEnd = &windowEnd
+	}
+
+	return point
+}
+
+func bomThreeHourWindowEnd(periodStart time.Time) time.Time {
+	utc := periodStart.UTC()
+	nextHour := ((utc.Hour() / bomPrecipWindowHours) + 1) * bomPrecipWindowHours
+	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC).Add(time.Duration(nextHour) * time.Hour)
 }

@@ -22,7 +22,7 @@ func TestIngestBOMHourlyForecastsMarksStorageFailuresUnsuccessful(t *testing.T) 
 	t.Cleanup(server.Close)
 
 	_, forecastStore, _ := setupDailyJobsTest(t)
-	client := NewBOMHourlyAPIClient("r3811m")
+	client := NewBOMHourlyAPIClient("r32wbd")
 	client.baseURL = server.URL
 	client.client = server.Client()
 	scheduler := &Scheduler{
@@ -41,5 +41,16 @@ func TestIngestBOMHourlyForecastsMarksStorageFailuresUnsuccessful(t *testing.T) 
 	}
 	if runs[0].Source != bomHourlyAPISource || !runs[0].ErrorMessage.Valid {
 		t.Fatalf("failed ingest run = %+v", runs[0])
+	}
+}
+
+func TestNewSchedulerUsesWandiligongForBOMHourly(t *testing.T) {
+	_, forecastStore, _ := setupDailyJobsTest(t)
+	scheduler := NewScheduler(forecastStore, nil, nil, nil, time.UTC)
+	if scheduler.bomHourlyAPI == nil || scheduler.bomHourlyAPI.LocationID() != "r32wbd" {
+		t.Fatalf("scheduler BOM hourly location = %v, want r32wbd", scheduler.bomHourlyAPI)
+	}
+	if scheduler.bomDailyAPI == nil || scheduler.bomDailyAPI.LocationID() != "r3811m" {
+		t.Fatalf("scheduler BOM daily location = %v, want r3811m", scheduler.bomDailyAPI)
 	}
 }

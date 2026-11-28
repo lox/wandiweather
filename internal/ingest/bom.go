@@ -19,14 +19,15 @@ import (
 )
 
 const (
-	bomFTPHost         = "ftp.bom.gov.au:21"
-	bomForecastFile    = "/anon/gen/fwo/IDV10753.xml"
-	wangarattaAAC      = "VIC_PT075"
-	bomAPIBaseURL      = "https://api.weather.bom.gov.au/v1"
-	wangarattaGeohash6 = "r3811m"
-	bomSource          = "bom"
-	bomDailyAPISource  = "bom_daily_api"
-	bomHourlyAPISource = "bom_hourly_api"
+	bomFTPHost          = "ftp.bom.gov.au:21"
+	bomForecastFile     = "/anon/gen/fwo/IDV10753.xml"
+	wangarattaAAC       = "VIC_PT075"
+	bomAPIBaseURL       = "https://api.weather.bom.gov.au/v1"
+	wangarattaGeohash6  = "r3811m"
+	wandiligongGeohash6 = "r32wbd"
+	bomSource           = "bom"
+	bomDailyAPISource   = "bom_daily_api"
+	bomHourlyAPISource  = "bom_hourly_api"
 )
 
 type bomForecastSource interface {
@@ -88,7 +89,7 @@ func NewBOMDailyAPIClient(locationID string) *BOMDailyAPIClient {
 func NewBOMHourlyAPIClient(locationID string) *BOMHourlyAPIClient {
 	locationID = strings.ToLower(strings.TrimSpace(locationID))
 	if locationID == "" {
-		locationID = wangarattaGeohash6
+		locationID = wandiligongGeohash6
 	}
 	return &BOMHourlyAPIClient{
 		locationID: locationID,
@@ -505,11 +506,16 @@ func parseBOMHourlyAPIForecasts(body []byte, locationID string, fetchedAt time.T
 		}
 		localStart := periodStart.In(mel)
 		validDate := time.Date(localStart.Year(), localStart.Month(), localStart.Day(), 0, 0, 0, 0, time.UTC)
+		dayOfForecast := int(validDate.Sub(fetchedDate) / (24 * time.Hour))
+		if dayOfForecast < 0 {
+			// Skip stale prior-day hours that BOM can still include just after local midnight.
+			continue
+		}
 		period := models.ForecastPeriod{
 			Source:        bomHourlyAPISource,
 			FetchedAt:     fetchedAt,
 			ValidDate:     validDate,
-			DayOfForecast: int(validDate.Sub(fetchedDate) / (24 * time.Hour)),
+			DayOfForecast: dayOfForecast,
 			Period:        "hourly",
 			PeriodStart:   periodStart.UTC(),
 			PeriodEnd:     periodStart.Add(time.Hour).UTC(),

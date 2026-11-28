@@ -7,8 +7,11 @@ import (
 )
 
 const (
-	legacyBOMForecastSource = "bom"
-	liveBOMForecastSource   = "bom_daily_api"
+	legacyBOMForecastSource     = "bom"
+	liveBOMForecastSource       = "bom_daily_api"
+	liveBOMHourlyForecastSource = "bom_hourly_api"
+	wandiligongBOMLocationID    = "r32wbd"
+	wandiligongBOMLocationName  = "Wandiligong"
 )
 
 func liveBOMForecasts(forecasts map[string][]models.Forecast) []models.Forecast {

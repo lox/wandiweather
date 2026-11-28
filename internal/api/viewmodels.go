@@ -101,6 +101,34 @@ type ForecastData struct {
 	HasStats bool
 }
 
+// HourlyForecastData contains upcoming hourly forecast points for Wandiligong.
+type HourlyForecastData struct {
+	Source       string                `json:"source"`
+	LocationID   string                `json:"location_id"`
+	LocationName string                `json:"location_name"`
+	FetchedAt    *time.Time            `json:"fetched_at,omitempty"`
+	Hours        []HourlyForecastPoint `json:"hours"`
+}
+
+// HourlyForecastPoint represents one hourly forecast interval.
+// BOM precipitation values apply to the enclosing 3-hour window ending at PrecipWindowEnd.
+type HourlyForecastPoint struct {
+	Time              time.Time  `json:"time"`
+	IsNight           bool       `json:"is_night"`
+	Temp              *float64   `json:"temp,omitempty"`
+	FeelsLike         *float64   `json:"feels_like,omitempty"`
+	Dewpoint          *float64   `json:"dewpoint,omitempty"`
+	Humidity          *int       `json:"humidity,omitempty"`
+	PrecipChance      *int       `json:"precip_chance,omitempty"`
+	PrecipMin         *float64   `json:"precip_min,omitempty"`
+	PrecipMax         *float64   `json:"precip_max,omitempty"`
+	PrecipWindowHours int        `json:"precip_window_hours,omitempty"`
+	PrecipWindowEnd   *time.Time `json:"precip_window_end,omitempty"`
+	WindSpeed         *float64   `json:"wind_speed,omitempty"`
+	WindGust          *float64   `json:"wind_gust,omitempty"`
+	WindDir           string     `json:"wind_dir,omitempty"`
+}
+
 // ForecastDay represents a single day's forecast.
 type ForecastDay struct {
 	Date               time.Time
