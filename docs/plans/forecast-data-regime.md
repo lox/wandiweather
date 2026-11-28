@@ -53,6 +53,7 @@ The data model needs to support:
 - WU day/night fields are transient parser values used only to create normalized components.
 - `Store.InsertForecast` writes the compatibility row and its normalized periods/components in one transaction.
 - BOM hourly forecasts write directly to normalized periods/components because they have no legacy daily-row consumer.
+- Open-Meteo shadow forecasts (`open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless`) also write hourly periods/components directly. They are stored once per model run and nothing reads them yet.
 - Existing API handlers, templates, and accuracy-page queries remain unchanged.
 
 ## Target Model
@@ -182,6 +183,7 @@ The future resolver should consume components and emit the existing view model. 
 - WU ingest writes day/night precipitation components atomically with daily compatibility rows.
 - BOM daily rows write daily precipitation components, including amount ranges.
 - BOM hourly ingest writes 73 hourly periods with temperature, moisture, rain, and wind components.
+- Open-Meteo shadow ingest writes 168 hourly periods per model run for ECMWF IFS and UKMO. Precipitation, its probability, and gusts are shifted from Open-Meteo's end-of-hour labels onto start-of-hour periods. The run metadata is kept in `raw_payloads` so lead times can be recovered.
 - Rain timing verification reads normalized components directly without a compatibility fallback or per-forecast follow-up query.
 - Public component accuracy, the resolver, and displayed-decision logging remain deferred.
 

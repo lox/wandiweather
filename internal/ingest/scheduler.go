@@ -25,6 +25,7 @@ type Scheduler struct {
 	bom              *BOMClient
 	bomDailyAPI      *BOMDailyAPIClient
 	bomHourlyAPI     *BOMHourlyAPIClient
+	openMeteo        []*OpenMeteoClient
 	daily            *DailyJobs
 	stationIDs       []string
 	loc              *time.Location
@@ -53,12 +54,16 @@ type bomFetchOutcome struct {
 
 func NewScheduler(store *store.Store, pws *PWS, forecast *ForecastClient, stationIDs []string, loc *time.Location) *Scheduler {
 	return &Scheduler{
-		store:           store,
-		pws:             pws,
-		forecast:        forecast,
-		bom:             NewBOMClient(""),
-		bomDailyAPI:     NewBOMDailyAPIClient(""),
-		bomHourlyAPI:    NewBOMHourlyAPIClient(""),
+		store:        store,
+		pws:          pws,
+		forecast:     forecast,
+		bom:          NewBOMClient(""),
+		bomDailyAPI:  NewBOMDailyAPIClient(""),
+		bomHourlyAPI: NewBOMHourlyAPIClient(""),
+		openMeteo: []*OpenMeteoClient{
+			NewOpenMeteoClient("ecmwf_ifs", "ecmwf_ifs"),
+			NewOpenMeteoClient("ukmo_seamless", "ukmo_global_deterministic_10km"),
+		},
 		daily:           NewDailyJobs(store),
 		stationIDs:      stationIDs,
 		loc:             loc,
@@ -96,6 +101,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	s.ingestAirQuality()
 	s.ingestForecasts()
 	s.ingestBOMHourlyForecasts()
+	s.ingestOpenMeteoForecasts()
 	s.ingestAlerts()
 	s.ingestFireDanger()
 	s.checkWeatherImage()
@@ -126,6 +132,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 		log.Println("scheduler: hourly BOM forecast fetch")
 		s.ingestBOMHourlyForecasts()
 	})
+	s.cron.AddFunc("20 * * * *", func() {
+		s.ingestOpenMeteoForecasts()
+	})
 
 	// Daily jobs at 6am
 	s.cron.AddFunc("0 6 * * *", func() {
@@ -135,7 +144,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	})
 
 	s.cron.Start()
-	log.Println("scheduler: cron started (daily forecasts at 5am, 11am, 5pm, 11pm; BOM hourly at :05 Melbourne time)")
+	log.Println("scheduler: cron started (daily forecasts at 5am, 11am, 5pm, 11pm; BOM hourly at :05; Open-Meteo new runs checked at :20 Melbourne time)")
 
 	// Interval-based tickers for frequent polling
 	obsTicker := time.NewTicker(s.obsInterval)
@@ -234,6 +243,54 @@ func (s *Scheduler) ingestBOMHourlyForecasts() {
 	locationID := s.bomHourlyAPI.LocationID()
 	run, _ := s.store.StartIngestRun(s.bomHourlyAPI.Source(), s.bomHourlyAPI.Endpoint(), nil, &locationID)
 	periods, rawBody, fetchResult, err := s.bomHourlyAPI.FetchForecastPeriods()
+	s.storeForecastPeriods(run, "BOM hourly", s.bomHourlyAPI.Source(), s.bomHourlyAPI.Endpoint(), locationID, periods, rawBody, fetchResult, err)
+}
+
+// ingestOpenMeteoForecasts stores each pinned Open-Meteo model once per new
+// model run as shadow hourly periods. Nothing displays these sources yet.
+func (s *Scheduler) ingestOpenMeteoForecasts() {
+	for _, client := range s.openMeteo {
+		s.ingestOpenMeteoForecast(client)
+	}
+}
+
+func (s *Scheduler) ingestOpenMeteoForecast(client *OpenMeteoClient) {
+	label := "Open-Meteo " + client.model
+	latestRun, metaBody, metaErr := client.LatestRun()
+	if metaErr == nil && !latestRun.After(client.lastRun) {
+		return
+	}
+
+	locationID := client.LocationID()
+	run, _ := s.store.StartIngestRun(client.Source(), client.Endpoint(), nil, &locationID)
+	if metaErr != nil {
+		log.Printf("scheduler: %s: %v", label, metaErr)
+		if run != nil {
+			run.ErrorMessage = sql.NullString{String: metaErr.Error(), Valid: true}
+			if completeErr := s.store.CompleteIngestRun(run); completeErr != nil {
+				log.Printf("scheduler: complete %s ingest run: %v", label, completeErr)
+			}
+		}
+		return
+	}
+	// The forecast response does not identify its model run; keep the run
+	// metadata with the same ingest run so lead times can be recovered.
+	if run != nil {
+		if _, payloadErr := s.store.StoreRawPayload(&run.ID, client.Source(), client.MetaEndpoint(), nil, &locationID, []byte(metaBody)); payloadErr != nil {
+			log.Printf("scheduler: store %s run metadata: %v", label, payloadErr)
+		}
+	}
+
+	periods, rawBody, fetchResult, err := client.FetchForecastPeriods()
+	if s.storeForecastPeriods(run, label, client.Source(), client.Endpoint(), locationID, periods, rawBody, fetchResult, err) {
+		client.lastRun = latestRun
+	}
+}
+
+// storeForecastPeriods records a forecast-period fetch: it completes the
+// ingest run, keeps the raw payload, and inserts the periods. It reports
+// whether the fetch succeeded and every period was stored.
+func (s *Scheduler) storeForecastPeriods(run *store.IngestRun, label, source, endpoint, locationID string, periods []models.ForecastPeriod, rawBody string, fetchResult *FetchResult, err error) bool {
 	if run != nil {
 		run.Success = err == nil
 		if fetchResult != nil {
@@ -251,19 +308,19 @@ func (s *Scheduler) ingestBOMHourlyForecasts() {
 	}
 
 	if rawBody != "" && run != nil {
-		if _, payloadErr := s.store.StoreRawPayload(&run.ID, s.bomHourlyAPI.Source(), s.bomHourlyAPI.Endpoint(), nil, &locationID, []byte(rawBody)); payloadErr != nil {
-			log.Printf("scheduler: store BOM hourly raw payload: %v", payloadErr)
+		if _, payloadErr := s.store.StoreRawPayload(&run.ID, source, endpoint, nil, &locationID, []byte(rawBody)); payloadErr != nil {
+			log.Printf("scheduler: store %s raw payload: %v", label, payloadErr)
 		}
 	}
 
 	inserted := 0
 	var storageErr error
 	if err != nil {
-		log.Printf("scheduler: fetch BOM hourly forecast: %v", err)
+		log.Printf("scheduler: fetch %s forecast: %v", label, err)
 	} else {
 		for _, period := range periods {
 			if insertErr := s.store.InsertForecastPeriod(period); insertErr != nil {
-				log.Printf("scheduler: insert BOM hourly forecast period: %v", insertErr)
+				log.Printf("scheduler: insert %s forecast period: %v", label, insertErr)
 				if storageErr == nil {
 					storageErr = fmt.Errorf("store period %s: %w", period.RawPeriodKey, insertErr)
 				}
@@ -271,7 +328,7 @@ func (s *Scheduler) ingestBOMHourlyForecasts() {
 			}
 			inserted++
 		}
-		log.Printf("scheduler: inserted %d BOM hourly forecast periods", inserted)
+		log.Printf("scheduler: inserted %d %s forecast periods", inserted, label)
 	}
 	if run != nil {
 		run.RecordsStored = sql.NullInt64{Int64: int64(inserted), Valid: true}
@@ -280,9 +337,10 @@ func (s *Scheduler) ingestBOMHourlyForecasts() {
 			run.ErrorMessage = sql.NullString{String: storageErr.Error(), Valid: true}
 		}
 		if completeErr := s.store.CompleteIngestRun(run); completeErr != nil {
-			log.Printf("scheduler: complete BOM hourly ingest run: %v", completeErr)
+			log.Printf("scheduler: complete %s ingest run: %v", label, completeErr)
 		}
 	}
+	return err == nil && storageErr == nil
 }
 
 func (s *Scheduler) ingestBOMForecastSources() {
@@ -650,6 +708,7 @@ func (s *Scheduler) IngestOnce() error {
 	s.ingestAirQuality()
 	s.ingestForecasts()
 	s.ingestBOMHourlyForecasts()
+	s.ingestOpenMeteoForecasts()
 	s.ingestAlerts()
 	s.ingestFireDanger()
 	return nil
