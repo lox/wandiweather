@@ -747,7 +747,7 @@ func TestAPIHourlyEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load Melbourne timezone: %v", err)
 	}
-	srv := api.NewServer(s, "8080", mel, nil)
+	srv := api.NewServer(s, "8080", mel, nil, t.TempDir())
 
 	// Empty state returns empty array, not null.
 	req := httptest.NewRequest("GET", "/api/hourly", nil)
@@ -865,5 +865,136 @@ func TestAPIHourlyEndpoint(t *testing.T) {
 	}
 	if len(limited.Hours) != 1 {
 		t.Fatalf("len(limited.Hours) = %d, want 1", len(limited.Hours))
+	}
+}
+
+func TestCurrentPartial_PostcardHeroDetailsAndNoonMoonFix(t *testing.T) {
+	t.Parallel()
+
+	s, _ := setupTestStore(t)
+	if err := s.UpsertStation(models.Station{
+		StationID:     "IWANDI23",
+		Name:          "Wandiligong (Primary)",
+		Elevation:     386,
+		ElevationTier: "valley_floor",
+		IsPrimary:     true,
+		Active:        true,
+	}); err != nil {
+		t.Fatalf("upsert station: %v", err)
+	}
+
+	nowUTC := time.Now().UTC()
+	if err := s.InsertObservation(models.Observation{
+		StationID:  "IWANDI23",
+		ObservedAt: nowUTC.Add(-3 * time.Minute),
+		Temp:       sql.NullFloat64{Float64: 18, Valid: true},
+		Humidity:   sql.NullInt64{Int64: 89, Valid: true},
+		Dewpoint:   sql.NullFloat64{Float64: 17, Valid: true},
+		WindGust:   sql.NullFloat64{Float64: 14, Valid: true},
+		WindDir:    sql.NullInt64{Int64: 73, Valid: true},
+		PrecipRate: sql.NullFloat64{Float64: 4.8, Valid: true},
+		UV:         sql.NullFloat64{Float64: 0, Valid: true},
+	}); err != nil {
+		t.Fatalf("insert observation: %v", err)
+	}
+
+	// Build deterministic daytime (12:xx) and nighttime (01:xx) zones relative to nowUTC.
+	dayOffset := (12 - nowUTC.Hour()) * 3600
+	dayLoc := time.FixedZone("TEST_DAY", dayOffset)
+	nightOffset := (1 - nowUTC.Hour()) * 3600
+	nightLoc := time.FixedZone("TEST_NIGHT", nightOffset)
+
+	daySrv := api.NewServer(s, "8080", dayLoc, nil, t.TempDir())
+	w := httptest.NewRecorder()
+	daySrv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/current", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	dayBody := w.Body.String()
+	for _, want := range []string{"386m", "Raining 4.8 mm/hr", "ENE 14 km/h", "Stations (1)", "24h Charts", `<span class="metric-label">UV</span>`} {
+		if !strings.Contains(dayBody, want) {
+			t.Errorf("daytime current partial missing %q", want)
+		}
+	}
+	if strings.Contains(dayBody, `<span class="metric-label">Moon</span>`) {
+		t.Error("daytime current partial should not display Moon when UV is 0")
+	}
+
+	nightSrv := api.NewServer(s, "8080", nightLoc, nil, t.TempDir())
+	nw := httptest.NewRecorder()
+	nightSrv.Handler().ServeHTTP(nw, httptest.NewRequest("GET", "/partials/current", nil))
+	if nw.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", nw.Code)
+	}
+	if !strings.Contains(nw.Body.String(), `<span class="metric-label">Moon</span>`) {
+		t.Error("nighttime current partial should display Moon metric")
+	}
+}
+
+func TestForecastPartial_RendersHorizontalRangeBars(t *testing.T) {
+	t.Parallel()
+
+	s, loc := setupTestStore(t)
+	now := time.Now().In(loc)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+
+	days := []struct {
+		offset int
+		min    float64
+		max    float64
+		chance int64
+	}{
+		{0, 10, 20, 80},
+		{1, 15, 30, 5},
+	}
+	for _, d := range days {
+		if err := s.InsertForecast(models.Forecast{
+			Source:        "wu",
+			FetchedAt:     now.UTC(),
+			ValidDate:     today.AddDate(0, 0, d.offset),
+			DayOfForecast: d.offset,
+			TempMin:       sql.NullFloat64{Float64: d.min, Valid: true},
+			TempMax:       sql.NullFloat64{Float64: d.max, Valid: true},
+			PrecipChance:  sql.NullInt64{Int64: d.chance, Valid: true},
+		}); err != nil {
+			t.Fatalf("insert forecast day %d: %v", d.offset, err)
+		}
+	}
+
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/forecast", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+
+	body := w.Body.String()
+	// Week span is 10..30 (20°): day 0 (10..20) => left:0.0%;width:50.0%, day 1 (15..30) => left:25.0%;width:75.0%.
+	for _, want := range []string{"5-Day Outlook", "left:0.0%;width:50.0%", "left:25.0%;width:75.0%", "80%", "Dry"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("forecast partial missing %q; body=%s", want, body)
+		}
+	}
+}
+
+func TestSubpages_UseSharedPaletteTokens(t *testing.T) {
+	t.Parallel()
+
+	s, loc := setupTestStore(t)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+
+	for _, path := range []string{"/accuracy?weather=storm_day", "/data?weather=storm_day"} {
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: expected 200, got %d", path, w.Code)
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, "--bg: #eceff3;") {
+			t.Errorf("GET %s: expected storm_day watercolor palette --bg token", path)
+		}
+		if strings.Contains(body, "background: #0f0f1a") {
+			t.Errorf("GET %s: still contains hardcoded dark #0f0f1a background", path)
+		}
 	}
 }

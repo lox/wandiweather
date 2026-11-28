@@ -164,6 +164,8 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		}
 	}
 
+	populateRangeBars(days)
+
 	data := &ForecastData{Days: days}
 	if wuStats, ok := stats["wu"]; ok {
 		data.WUStats = &wuStats
@@ -175,6 +177,96 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 	}
 
 	return data, nil
+}
+
+func dayTempBounds(day ForecastDay) (minVal, maxVal float64, ok bool) {
+	var hasMin, hasMax bool
+
+	switch {
+	case day.DisplayMin != nil:
+		minVal, hasMin = *day.DisplayMin, true
+	case day.WUCorrectedMin != nil:
+		minVal, hasMin = *day.WUCorrectedMin, true
+	case day.WU != nil && day.WU.TempMin.Valid:
+		minVal, hasMin = day.WU.TempMin.Float64, true
+	case day.BOMCorrectedMin != nil:
+		minVal, hasMin = *day.BOMCorrectedMin, true
+	case day.BOM != nil && day.BOM.TempMin.Valid:
+		minVal, hasMin = day.BOM.TempMin.Float64, true
+	}
+
+	switch {
+	case day.DisplayMax != nil:
+		maxVal, hasMax = *day.DisplayMax, true
+	case day.WUCorrectedMax != nil:
+		maxVal, hasMax = *day.WUCorrectedMax, true
+	case day.WU != nil && day.WU.TempMax.Valid:
+		maxVal, hasMax = day.WU.TempMax.Float64, true
+	case day.BOMCorrectedMax != nil:
+		maxVal, hasMax = *day.BOMCorrectedMax, true
+	case day.BOM != nil && day.BOM.TempMax.Valid:
+		maxVal, hasMax = day.BOM.TempMax.Float64, true
+	}
+
+	return minVal, maxVal, hasMin && hasMax && maxVal >= minVal
+}
+
+func populateRangeBars(days []ForecastDay) {
+	var weekMin, weekMax float64
+	haveBounds := false
+	for i := range days {
+		if days[i].WU != nil && days[i].WU.PrecipChance.Valid {
+			days[i].EffectivePrecipPct = days[i].WU.PrecipChance.Int64
+			days[i].HasPrecipChance = true
+		} else if days[i].BOM != nil && days[i].BOM.PrecipChance.Valid {
+			days[i].EffectivePrecipPct = days[i].BOM.PrecipChance.Int64
+			days[i].HasPrecipChance = true
+		}
+		lo, hi, ok := dayTempBounds(days[i])
+		if !ok {
+			continue
+		}
+		loCopy, hiCopy := lo, hi
+		days[i].EffectiveMin = &loCopy
+		days[i].EffectiveMax = &hiCopy
+		if !haveBounds {
+			weekMin, weekMax, haveBounds = lo, hi, true
+			continue
+		}
+		if lo < weekMin {
+			weekMin = lo
+		}
+		if hi > weekMax {
+			weekMax = hi
+		}
+	}
+	if !haveBounds {
+		return
+	}
+	span := weekMax - weekMin
+	if span < 1 {
+		span = 1
+	}
+	for i := range days {
+		if days[i].EffectiveMin == nil || days[i].EffectiveMax == nil {
+			continue
+		}
+		lo, hi := *days[i].EffectiveMin, *days[i].EffectiveMax
+		left := ((lo - weekMin) / span) * 100
+		width := ((hi - lo) / span) * 100
+		if width < 10 {
+			width = 10
+		}
+		if left+width > 100 {
+			left = 100 - width
+			if left < 0 {
+				left = 0
+			}
+		}
+		days[i].BarLeftPct = math.Round(left*10) / 10
+		days[i].BarWidthPct = math.Round(width*10) / 10
+		days[i].HasRangeBar = true
+	}
 }
 
 // extractCondition extracts the weather condition from a WU narrative,

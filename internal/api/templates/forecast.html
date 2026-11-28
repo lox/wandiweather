@@ -1,23 +1,30 @@
-<div class="section-header">
-    <span class="section-title">This Week</span>
-</div>
-<div class="forecast-week">
-    {{range .Days}}
-    <div class="forecast-day{{if .IsToday}} today{{end}}">
-        <div class="day-name">{{if .IsToday}}Today{{else}}{{.DayName}}{{end}}</div>
-        <div class="day-temps">
-            {{if .WU}}
-            <div class="day-high">{{if .DisplayMax}}{{printf "%.0f" (deref .DisplayMax)}}°{{else if .WUCorrectedMax}}{{printf "%.0f" (deref .WUCorrectedMax)}}°{{else if .WU.TempMax.Valid}}{{printf "%.0f" .WU.TempMax.Float64}}°{{else}}—{{end}}</div>
-            <div class="day-low">{{if .DisplayMin}}{{printf "%.0f" (deref .DisplayMin)}}°{{else if .WUCorrectedMin}}{{printf "%.0f" (deref .WUCorrectedMin)}}°{{else if .WU.TempMin.Valid}}{{printf "%.0f" .WU.TempMin.Float64}}°{{else}}—{{end}}</div>
-            {{else}}
-            <div class="day-high">—</div>
-            <div class="day-low">—</div>
-            {{end}}
-        </div>
-        {{if .WU}}{{if .WU.PrecipChance.Valid}}{{if gt .WU.PrecipChance.Int64 10}}
-        <div class="day-precip">💧{{.WU.PrecipChance.Int64}}%</div>
-        {{with .PrecipDisplay}}<div class="day-precip-amount">{{.}}</div>{{end}}
-        {{end}}{{end}}{{end}}
+<div class="card forecast-card">
+    <div class="card-head">
+        <span class="card-title">5-Day Outlook</span>
+        <span class="card-meta">BOM + WU bias-corrected</span>
     </div>
-    {{end}}
+    <div class="week-list">
+        {{range .Days}}
+        <div class="week-row{{if .IsToday}} today{{end}}">
+            <span class="week-day">{{if .IsToday}}Today{{else}}{{.DayName}}{{end}}</span>
+            {{if and .HasPrecipChance (gt .EffectivePrecipPct 10)}}
+            <span class="week-rain{{if ge .EffectivePrecipPct 30}} wet{{end}}">
+                {{.EffectivePrecipPct}}%
+                {{with .PrecipDisplay}}<span class="week-rain-mm">{{.}}</span>{{end}}
+            </span>
+            {{else}}
+            <span class="week-rain">Dry</span>
+            {{end}}
+            <div class="range-bar-track" aria-hidden="true">
+                {{if .HasRangeBar}}
+                <div class="range-bar-fill" style="left:{{printf "%.1f" .BarLeftPct}}%;width:{{printf "%.1f" .BarWidthPct}}%"></div>
+                {{end}}
+            </div>
+            <span class="week-temps">
+                <span class="week-low">{{if .EffectiveMin}}{{printf "%.0f" (deref .EffectiveMin)}}°{{else}}—{{end}}</span>
+                <span class="week-high">{{if .EffectiveMax}}{{printf "%.0f" (deref .EffectiveMax)}}°{{else}}—{{end}}</span>
+            </span>
+        </div>
+        {{end}}
+    </div>
 </div>

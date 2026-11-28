@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WandiWeather</title>
     <meta name="description" content="Live weather for Wandiligong, Victoria. Current conditions, forecasts, and local temperature inversions.">
-    
+
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://wandiweather.com/">
     <meta property="og:title" content="WandiWeather">
     <meta property="og:description" content="Live weather for Wandiligong, Victoria. Current conditions, forecasts, and local temperature inversions.">
     <meta property="og:image" content="https://wandiweather.com/og-image">
-    
+
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="WandiWeather">
@@ -29,136 +29,400 @@
             --text-muted: {{.Palette.TextMuted}};
             --accent: {{.Palette.Accent}};
             --accent-alt: {{.Palette.AccentAlt}};
+            --chip: color-mix(in srgb, var(--bg) 55%, var(--card));
+            --track: color-mix(in srgb, var(--card-border) 60%, var(--bg));
+            --radius-lg: 14px;
+            --radius-md: 12px;
         }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-variant-numeric: tabular-nums;
             background: var(--bg);
             color: var(--text);
             min-height: 100vh;
             padding: 1rem;
+            line-height: 1.4;
         }
-        .container { max-width: 480px; margin: 0 auto; }
-        
+        .container {
+            max-width: 480px;
+            margin: 0 auto;
+        }
+        @media (min-width: 780px) {
+            body { padding: 1.5rem 1.25rem 2.5rem; }
+            .container { max-width: 900px; }
+        }
+
+        /* Header */
         header {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 1.5rem;
+            gap: 0.5rem 0.75rem;
+            flex-wrap: wrap;
+            margin-bottom: 0.9rem;
         }
         .location {
             display: flex;
+            align-items: baseline;
+            gap: 0.45rem;
+            white-space: nowrap;
+        }
+        .location-name {
+            font-size: 1.08rem;
+            font-weight: 600;
+            letter-spacing: -0.015em;
+            line-height: 1.1;
+        }
+        @media (min-width: 440px) {
+            .location-name { font-size: 1.2rem; }
+        }
+        .location-elev {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+        }
+        .header-right {
+            display: flex;
             align-items: center;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            font-size: 1.25rem;
-            font-weight: 600;
-            line-height: 1.05;
+            gap: 0.55rem;
+            flex-shrink: 0;
         }
-        .time { font-size: 0.85rem; color: var(--text-muted); }
-        
-        /* .hero styles moved to bottom for background image support */
-        .temp-now {
-            font-size: 6rem;
-            font-weight: 200;
-            line-height: 1;
-            letter-spacing: -0.05em;
-        }
-        .temp-now .unit { font-size: 2.5rem; vertical-align: top; }
-        .temp-trend {
-            font-size: 0.9rem;
-            font-weight: 400;
-            margin-top: 0.25rem;
-            color: var(--text-muted);
-        }
-        .temp-trend.rising { color: var(--accent-alt); }
-        .temp-trend.falling { color: var(--accent); }
-        .conditions-inline {
-            display: flex;
-            justify-content: center;
-            gap: 1.5rem;
-            margin-top: 0.75rem;
-            font-size: 0.9rem;
-            color: var(--text-muted);
-        }
-        .air-quality {
-            display: flex;
-            justify-content: center;
-            flex-wrap: wrap;
-            gap: 1rem;
-            margin-top: 1.25rem;
-            padding: 0.75rem 1rem;
-            background: var(--card);
-            border: 1px solid var(--card-border);
-            border-radius: 999px;
-            font-size: 0.85rem;
-            color: var(--text-muted);
-        }
-        .air-quality-badge {
-            color: var(--text);
-            font-weight: 600;
-        }
-        .air-quality-good { border-color: color-mix(in srgb, #22c55e 35%, var(--card-border)); }
-        .air-quality-moderate { border-color: color-mix(in srgb, #facc15 45%, var(--card-border)); }
-        .air-quality-poor { border-color: color-mix(in srgb, #f97316 45%, var(--card-border)); }
-        .air-quality-unhealthy { border-color: color-mix(in srgb, #ef4444 45%, var(--card-border)); }
-        .air-quality-severe { border-color: color-mix(in srgb, #dc2626 55%, var(--card-border)); }
-        .air-quality-hazardous { border-color: color-mix(in srgb, #7f1d1d 65%, var(--card-border)); }
-        
-        .today-forecast {
-            background: var(--card);
-            border-radius: 12px;
-            padding: 1.25rem;
-            margin-top: 1.25rem;
-        }
-        .forecast-header {
-            font-size: 0.75rem;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            margin-bottom: 0.5rem;
-            cursor: pointer;
-        }
-        .forecast-explanation {
-            display: none;
-            background: rgba(0,0,0,0.2);
-            border-radius: 8px;
-            padding: 0.75rem 1rem;
-            margin-top: 1rem;
+        .time {
             font-size: 0.8rem;
             color: var(--text-muted);
+            white-space: nowrap;
         }
-        .forecast-explanation.show { display: block; }
-        .explain-title {
+
+        /* Fire Danger Rating */
+        .fire-danger {
+            display: inline-flex;
+            align-items: center;
+            flex-shrink: 0;
+            gap: 0.3rem;
+            padding: 0.18rem 0.55rem;
+            border-radius: 999px;
             font-size: 0.7rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            margin-bottom: 0.5rem;
-            opacity: 0.7;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            white-space: nowrap;
         }
-        .explain-row { margin: 0.25rem 0; }
-        .explain-label { font-weight: 500; margin-right: 0.5rem; }
-        .explain-value strong { color: var(--text); }
-        .explain-detail { font-size: 0.75rem; color: var(--text-muted); margin: 0.15rem 0 0.5rem 0; padding-left: 0.5rem; border-left: 2px solid var(--accent); }
-        .explain-detail.explain-warning { border-left-color: #f97316; color: #f97316; }
-        .info-icon { opacity: 0.5; font-size: 0.9em; }
-        .forecast-narrative {
-            font-size: 1rem;
+        .fdr-none {
+            background: var(--chip);
+            color: var(--text-muted);
+            border: 1px solid var(--card-border);
+        }
+        .fdr-moderate {
+            background: color-mix(in srgb, #15803d 14%, var(--card));
+            color: color-mix(in srgb, #15803d 85%, var(--text));
+            border: 1px solid color-mix(in srgb, #15803d 35%, var(--card-border));
+        }
+        .fdr-high {
+            background: color-mix(in srgb, #ca8a04 16%, var(--card));
+            color: color-mix(in srgb, #a16207 85%, var(--text));
+            border: 1px solid color-mix(in srgb, #ca8a04 42%, var(--card-border));
+        }
+        .fdr-extreme {
+            background: #ea580c;
+            color: #fff;
+            border: 1px solid #c2410c;
+        }
+        .fdr-catastrophic {
+            background: #dc2626;
+            color: #fff;
+            border: 1px solid #b91c1c;
+        }
+        .tfb-badge {
+            background: #991b1b;
+            color: #fff;
+            padding: 0.08rem 0.32rem;
+            border-radius: 4px;
+            font-size: 0.62rem;
+            margin-left: 0.15rem;
+        }
+
+        /* Emergency Alerts */
+        .emergency-alerts {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            margin-bottom: 0.9rem;
+        }
+        .alert-banner {
+            display: flex;
+            align-items: center;
+            gap: 0.7rem;
+            padding: 0.65rem 0.9rem;
+            border-radius: 10px;
+            text-decoration: none;
+            color: #fff;
+            font-size: 0.84rem;
+            transition: opacity 0.15s ease-out;
+        }
+        .alert-banner:hover { opacity: 0.92; }
+        .alert-emergency { background: #b91c1c; border: 1px solid #dc2626; }
+        .alert-watch { background: #c2410c; border: 1px solid #ea580c; }
+        .alert-advice { background: #a16207; border: 1px solid #ca8a04; }
+        .alert-info { background: #0369a1; border: 1px solid #0284c7; }
+        .alert-content { flex: 1; min-width: 0; }
+        .alert-content strong { font-weight: 600; margin-right: 0.35rem; }
+        .alert-detail { opacity: 0.92; font-size: 0.8rem; }
+        .alert-arrow { opacity: 0.8; flex-shrink: 0; }
+
+        /* Main 2-column responsive grid */
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 0.85rem;
+            align-items: start;
+        }
+        .col-primary,
+        .col-secondary {
+            display: grid;
+            gap: 0.85rem;
+            min-width: 0;
+        }
+        @media (min-width: 780px) {
+            .dashboard-grid {
+                grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+                gap: 1rem;
+            }
+            .col-primary,
+            .col-secondary {
+                gap: 1rem;
+            }
+        }
+
+        /* Shared Card Surface */
+        .card {
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: var(--radius-md);
+            padding: 0.95rem 1rem;
+            min-width: 0;
+        }
+        .card-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 0.65rem;
+        }
+        .card-title {
+            font-size: 0.76rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            letter-spacing: 0.02em;
+        }
+        .card-meta {
+            font-size: 0.74rem;
+            color: var(--text-muted);
+        }
+
+        /* Postcard Watercolor Hero */
+        .hero-card {
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: var(--radius-lg);
+            overflow: hidden;
+            min-width: 0;
+        }
+        .hero-painting {
+            position: relative;
+            aspect-ratio: 16 / 9;
+            min-height: 190px;
+            background: linear-gradient(
+                165deg,
+                color-mix(in srgb, var(--accent) 26%, var(--bg)) 0%,
+                color-mix(in srgb, var(--accent) 12%, var(--card)) 52%,
+                color-mix(in srgb, var(--text) 16%, var(--bg)) 100%
+            );
+            background-size: cover;
+            background-position: center 42%;
+            display: flex;
+            align-items: flex-end;
+            padding: 0.95rem 1.05rem;
+            overflow: hidden;
+        }
+        .hero-fallback-art {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            transition: opacity 0.25s ease-out;
+        }
+        .hero-painting.has-image .hero-fallback-art {
+            opacity: 0;
+        }
+        .hero-painting::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(
+                to bottom,
+                rgba(15, 23, 42, 0) 34%,
+                rgba(15, 23, 42, 0.28) 66%,
+                rgba(15, 23, 42, 0.76) 100%
+            );
+            pointer-events: none;
+        }
+        .hero-overlay {
+            position: relative;
+            z-index: 1;
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            gap: 0.75rem;
+            color: #fff;
+            text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+        }
+        .temp-now {
+            font-size: 3.6rem;
+            font-weight: 300;
+            line-height: 0.9;
+            letter-spacing: -0.045em;
+            white-space: nowrap;
+        }
+        .temp-now .unit {
+            font-size: 1.55rem;
+            vertical-align: top;
+            opacity: 0.9;
+        }
+        .hero-cond {
+            text-align: right;
+            min-width: 0;
+        }
+        .hero-cond-main {
+            font-size: 0.95rem;
+            font-weight: 600;
+            line-height: 1.2;
+        }
+        .hero-cond-sub {
+            font-size: 0.78rem;
+            opacity: 0.92;
+            margin-top: 0.15rem;
+            white-space: nowrap;
+        }
+        .rain-now-badge {
+            display: inline-block;
+            margin-top: 0.35rem;
+            padding: 0.16rem 0.55rem;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 500;
+            background: rgba(15, 23, 42, 0.62);
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            color: #e0f2fe;
+            text-shadow: none;
+            white-space: nowrap;
+        }
+
+        /* Hero Metrics & Adaptive Status Strip */
+        .hero-foot {
+            padding: 0.8rem 1rem 0.95rem;
+        }
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: 1fr 0.85fr 1.4fr 0.75fr;
+            gap: 0.5rem;
+        }
+        .metric-label {
+            display: block;
+            font-size: 0.68rem;
+            color: var(--text-muted);
+        }
+        .metric-value {
+            display: block;
+            font-size: 0.84rem;
+            font-weight: 500;
+            margin-top: 0.08rem;
+            white-space: nowrap;
+        }
+        .status-strip {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+            margin-top: 0.75rem;
+            padding-top: 0.75rem;
+            border-top: 1px solid var(--card-border);
+        }
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.25rem 0.45rem;
+            padding: 0.28rem 0.65rem;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            background: var(--chip);
+            border: 1px solid var(--card-border);
+            color: var(--text-muted);
+        }
+        .status-pill strong {
             color: var(--text);
-            opacity: 0.85;
-            margin-bottom: 1rem;
+            font-weight: 600;
+        }
+        .status-pill.air-quality-good {
+            border-color: color-mix(in srgb, #22c55e 30%, var(--card-border));
+        }
+        .status-pill.air-quality-moderate {
+            border-color: color-mix(in srgb, #eab308 48%, var(--card-border));
+        }
+        .status-pill.is-warn {
+            background: color-mix(in srgb, #ea580c 14%, var(--card));
+            border-color: color-mix(in srgb, #ea580c 50%, var(--card-border));
+            color: var(--text);
+        }
+        .status-pill.is-inv {
+            background: color-mix(in srgb, var(--accent) 14%, var(--card));
+            border-color: color-mix(in srgb, var(--accent) 48%, var(--card-border));
+            color: var(--text);
+        }
+
+        /* Today Forecast Card (also hosts future hourly slot) */
+        .text-btn {
+            background: none;
+            border: 0;
+            padding: 0;
+            font: inherit;
+            font-size: 0.76rem;
+            color: var(--accent);
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .text-btn:hover { text-decoration: underline; }
+        .text-btn:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+            border-radius: 4px;
+        }
+        .forecast-narrative {
+            font-size: 0.92rem;
+            color: var(--text);
+            margin-bottom: 0.75rem;
         }
         .forecast-range {
             display: flex;
-            justify-content: flex-start;
-            gap: 2rem;
+            flex-wrap: wrap;
+            gap: 1.5rem;
         }
-        .range-item { text-align: center; }
-        .range-value { font-size: 1.75rem; font-weight: 300; display: block; }
+        .range-item { text-align: left; }
+        .range-value {
+            font-size: 1.45rem;
+            font-weight: 400;
+            display: block;
+            line-height: 1.15;
+        }
         .range-value.high { color: var(--accent-alt); }
         .range-value.low { color: var(--accent); }
         .range-value.rain { color: var(--accent); }
-        .range-label { font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; }
+        .range-label {
+            font-size: 0.68rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
         .revised-from {
             text-decoration: line-through;
             color: var(--text-muted);
@@ -166,261 +430,291 @@
             margin-right: 0.25em;
             font-weight: 300;
         }
-        .observed-progress {
-            margin-top: 1rem;
-            padding-top: 0.75rem;
-            border-top: 1px solid var(--card-border);
-            font-size: 0.85rem;
-            color: var(--text-muted);
-        }
-        .observed-progress .obs-temp { color: var(--text); }
-        .rain-history {
+        .forecast-explanation {
             display: none;
-            justify-content: center;
-            gap: 1.5rem;
-            margin-top: 0.5rem;
-            font-size: 0.85rem;
+            background: var(--chip);
+            border: 1px solid var(--card-border);
+            border-radius: 8px;
+            padding: 0.7rem 0.85rem;
+            margin-top: 0.8rem;
+            font-size: 0.78rem;
             color: var(--text-muted);
         }
-        .rain-history.show { display: flex; }
-        .rain-history strong { color: var(--text); }
-        
-        .inversion {
-            margin-top: 1.5rem;
-            padding: 1rem;
-            border-radius: 10px;
-            font-size: 0.9rem;
+        .forecast-explanation.show { display: block; }
+        .explain-title {
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 0.4rem;
+            color: var(--text-muted);
         }
-        .inversion.active {
-            background: linear-gradient(135deg, #ff6b6b22, #ff6b6b11);
-            border: 1px solid #ff6b6b44;
+        .explain-row { margin: 0.2rem 0; }
+        .explain-label { font-weight: 600; color: var(--text); margin-right: 0.4rem; }
+        .explain-value strong { color: var(--text); }
+        .explain-detail {
+            font-size: 0.73rem;
+            color: var(--text-muted);
+            margin: 0.15rem 0 0.45rem 0;
+            padding-left: 0.55rem;
+            border-left: 2px solid var(--accent);
         }
-        .inversion.normal {
-            background: linear-gradient(135deg, #4ecdc422, #4ecdc411);
-            border: 1px solid #4ecdc444;
+        .explain-detail.explain-warning {
+            border-left-color: #f97316;
+            color: #f97316;
         }
-        .inversion-title { font-weight: 600; margin-bottom: 0.25rem; }
-        .inversion-detail { font-size: 0.8rem; color: var(--text-muted); }
-        
+
+        /* 5-Day Horizontal Range Bars */
         .forecast-section {
             display: block;
             width: 100%;
-            max-width: 100%;
-            margin-top: 1.5rem;
-        }
-        .forecast-section > * {
-            width: 100%;
-        }
-        .section-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 0.75rem;
-        }
-        .section-title { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
-        
-        .forecast-week {
-            display: grid;
-            grid-template-columns: repeat(5, 1fr);
-            gap: 0.5rem;
-        }
-        .forecast-day {
-            background: var(--card);
-            border-radius: 10px;
-            padding: 1rem 0.5rem;
-            text-align: center;
             min-width: 0;
         }
-        .forecast-day.today { border: 1px solid var(--accent); }
-        .day-name { font-size: 0.75rem; color: var(--text-muted); }
-        .day-temps { margin-top: 0.5rem; }
-        .day-high { font-size: 1.1rem; }
-        .day-low { font-size: 0.85rem; color: var(--text-muted); }
-        .day-precip { font-size: 0.7rem; color: var(--accent); margin-top: 0.25rem; }
-        .day-precip-amount { font-size: 0.65rem; color: var(--text-muted); margin-top: 0.1rem; }
-        
-        .toggles {
+        .week-list {
             display: flex;
-            justify-content: center;
-            gap: 1.5rem;
-            margin-top: 1.5rem;
-            font-size: 0.8rem;
+            flex-direction: column;
         }
-        .toggles a {
-            color: var(--text-muted);
-            text-decoration: none;
-            cursor: pointer;
-        }
-        .toggles a:hover { color: var(--text); }
-        
-        .stations-grid {
-            display: none;
-            margin-top: 1rem;
-        }
-        .stations-grid.show { display: block; }
-        .stations-table { width: 100%; }
-        .station-header {
+        .week-row {
             display: grid;
-            grid-template-columns: 2fr 1fr 1fr 2fr;
-            gap: 0.5rem;
-            font-size: 0.7rem;
-            color: var(--accent);
-            padding: 0.5rem 0;
-            border-bottom: 1px solid var(--card);
+            grid-template-columns: 44px 66px minmax(0, 1fr) 58px;
+            align-items: center;
+            gap: 0.55rem;
+            padding: 0.48rem 0;
+            border-top: 1px solid var(--card-border);
+            font-size: 0.84rem;
         }
-        .station-row {
-            display: grid;
-            grid-template-columns: 2fr 1fr 1fr 2fr;
-            gap: 0.5rem;
-            font-size: 0.8rem;
-            padding: 0.5rem 0;
-            border-bottom: 1px solid var(--card);
+        .week-row:first-child {
+            border-top: 0;
+            padding-top: 0.15rem;
         }
-        .station-row.primary { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-        .station-col-name { display: flex; flex-direction: column; gap: 0.15rem; }
-        .station-col-name a { color: var(--accent); text-decoration: none; }
-        .station-col-name a:hover { text-decoration: underline; }
-        .station-label { font-size: 0.65rem; color: var(--text-muted); }
-        .station-col-temp { text-align: right; }
-        .station-col-elev { text-align: right; color: var(--text-muted); }
-        .station-col-coords { text-align: right; font-size: 0.7rem; }
-        .station-col-coords a { color: var(--text-muted); text-decoration: none; }
-        .station-col-coords a:hover { color: var(--accent); }
-        
-        .updated { 
-            text-align: center; 
-            font-size: 0.75rem; 
-            color: var(--text-muted); 
-            margin-top: 2rem; 
-            padding-top: 1rem;
-            border-top: 1px solid var(--card);
+        .week-row:last-child {
+            padding-bottom: 0.1rem;
         }
-        .updated a { color: var(--text-muted); }
-        
-        .chart-section {
-            display: none;
-            margin-top: 1.5rem;
+        .week-day {
+            font-weight: 400;
+            white-space: nowrap;
         }
-        .chart-section.show { display: block; }
-        .chart-section h2 {
+        .week-row.today .week-day {
+            font-weight: 600;
+        }
+        .week-rain {
             font-size: 0.75rem;
             color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            margin-bottom: 0.75rem;
+            line-height: 1.15;
+            white-space: nowrap;
         }
+        .week-rain.wet {
+            color: var(--accent);
+            font-weight: 500;
+        }
+        .week-rain-mm {
+            display: block;
+            font-size: 0.68rem;
+            color: var(--text-muted);
+            font-weight: 400;
+        }
+        .range-bar-track {
+            height: 6px;
+            border-radius: 999px;
+            background: var(--track);
+            position: relative;
+            overflow: hidden;
+        }
+        .range-bar-fill {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            border-radius: 999px;
+            background: linear-gradient(90deg, var(--accent), var(--accent-alt));
+        }
+        .week-temps {
+            text-align: right;
+            white-space: nowrap;
+        }
+        .week-low {
+            color: var(--text-muted);
+            margin-right: 0.3rem;
+        }
+        .week-high {
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        /* Telemetry Tabs Card */
+        .telemetry-tabs {
+            display: flex;
+            gap: 0.25rem;
+            padding: 0.2rem;
+            background: var(--chip);
+            border: 1px solid var(--card-border);
+            border-radius: 9px;
+            margin-bottom: 0.8rem;
+        }
+        .telemetry-tab {
+            flex: 1;
+            background: transparent;
+            border: 0;
+            border-radius: 7px;
+            padding: 0.42rem 0.5rem;
+            font: inherit;
+            font-size: 0.76rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            cursor: pointer;
+            text-align: center;
+            white-space: nowrap;
+        }
+        .telemetry-tab[aria-selected="true"] {
+            background: var(--card);
+            color: var(--text);
+            box-shadow: 0 0 0 1px var(--card-border);
+        }
+        .telemetry-tab:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 1px;
+        }
+        .telemetry-panel { display: none; }
+        .telemetry-panel.active { display: block; }
+
+        /* Stations Table */
+        .stations-table { width: 100%; }
+        .station-header,
+        .station-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1.8fr) auto auto;
+            gap: 0.55rem;
+            align-items: center;
+        }
+        .station-header {
+            font-size: 0.68rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            padding: 0 0 0.45rem;
+            border-bottom: 1px solid var(--card-border);
+        }
+        .station-row {
+            font-size: 0.8rem;
+            padding: 0.48rem 0;
+            border-bottom: 1px solid var(--card-border);
+        }
+        .station-row:last-child { border-bottom: 0; padding-bottom: 0.1rem; }
+        .station-row.primary {
+            background: color-mix(in srgb, var(--accent) 7%, transparent);
+            margin: 0 -0.4rem;
+            padding-left: 0.4rem;
+            padding-right: 0.4rem;
+            border-radius: 6px;
+        }
+        .station-col-name {
+            display: flex;
+            flex-direction: column;
+            gap: 0.08rem;
+            min-width: 0;
+        }
+        .station-col-name a {
+            color: var(--accent);
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .station-col-name a:hover { text-decoration: underline; }
+        .station-label {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .station-col-temp {
+            text-align: right;
+            font-weight: 500;
+            white-space: nowrap;
+        }
+        .station-col-elev {
+            text-align: right;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            white-space: nowrap;
+        }
+        .station-col-elev a {
+            color: var(--text-muted);
+            text-decoration: none;
+        }
+        .station-col-elev a:hover {
+            color: var(--accent);
+            text-decoration: underline;
+        }
+
+        /* Rain History Summary */
+        .rain-history-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0.5rem;
+        }
+        .rain-stat {
+            background: var(--chip);
+            border: 1px solid var(--card-border);
+            border-radius: 9px;
+            padding: 0.65rem 0.6rem;
+            text-align: center;
+        }
+        .rain-stat-val {
+            display: block;
+            font-size: 1.05rem;
+            font-weight: 600;
+            color: var(--text);
+        }
+        .rain-stat-lbl {
+            display: block;
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            margin-top: 0.12rem;
+        }
+
+        /* Charts inside Telemetry Panel */
         .chart-stack {
             display: flex;
             flex-direction: column;
-            gap: 1rem;
+            gap: 0.9rem;
+        }
+        .chart-card h2 {
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            margin-bottom: 0.5rem;
         }
         .chart-container {
-            background: var(--card);
-            border-radius: 12px;
-            padding: 1rem;
-            height: 200px;
+            background: var(--chip);
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 0.75rem;
+            height: 245px;
+        }
+        .chart-loading {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            padding: 1rem 0;
+            text-align: center;
         }
 
-        
-        /* Emergency Alerts */
-        .emergency-alerts {
-            display: flex;
-            flex-direction: column;
-            gap: 0.5rem;
-            margin-bottom: 1rem;
-        }
-        .alert-banner {
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            padding: 0.75rem 1rem;
-            border-radius: 10px;
-            text-decoration: none;
-            color: #fff;
-            font-size: 0.85rem;
-            transition: opacity 0.2s;
-        }
-        .alert-banner:hover { opacity: 0.9; }
-        .alert-emergency {
-            background: linear-gradient(135deg, #dc2626, #b91c1c);
-            border: 1px solid #ef4444;
-        }
-        .alert-watch {
-            background: linear-gradient(135deg, #ea580c, #c2410c);
-            border: 1px solid #f97316;
-        }
-        .alert-advice {
-            background: linear-gradient(135deg, #ca8a04, #a16207);
-            border: 1px solid #eab308;
-        }
-        .alert-info {
-            background: linear-gradient(135deg, #0284c7, #0369a1);
-            border: 1px solid #0ea5e9;
-        }
-        .alert-icon { font-size: 1.25rem; }
-        .alert-content { flex: 1; }
-        .alert-content strong { display: block; }
-        .alert-detail { opacity: 0.85; font-size: 0.8rem; }
-        .alert-arrow { opacity: 0.7; }
-        
-        /* Fire Danger Rating */
-        .fire-danger {
-            display: inline-flex;
-            align-items: center;
-            flex-shrink: 0;
-            gap: 0.4rem;
-            padding: 0.25rem 0.6rem;
-            border-radius: 6px;
-            font-size: 0.75rem;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.03em;
-        }
-        .fire-danger .fdr-icon {
-            font-size: 0.85rem;
-            line-height: 1;
-        }
-        .fdr-none { background: rgba(255,255,255,0.1); color: var(--text-muted); }
-        .fdr-moderate { background: #22c55e22; color: #22c55e; border: 1px solid #22c55e44; }
-        .fdr-high { background: #eab30822; color: #eab308; border: 1px solid #eab30844; }
-        .fdr-extreme { background: #f9731622; color: #f97316; border: 1px solid #f9731644; }
-        .fdr-catastrophic { background: #dc262622; color: #dc2626; border: 1px solid #dc262644; }
-        .tfb-badge {
-            background: #dc2626;
-            color: #fff;
-            padding: 0.15rem 0.4rem;
-            border-radius: 4px;
-            font-size: 0.65rem;
-            margin-left: 0.3rem;
-        }
-        
-        .hero {
-            position: relative;
+        /* Footer */
+        .updated {
             text-align: center;
-            background-size: cover;
-            background-position: center center;
-            border-radius: 16px;
-            margin: 0;
-            padding: 4rem 1rem 2rem;
-            min-height: 280px;
-            display: flex;
-            flex-direction: column;
-            justify-content: flex-end;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            margin-top: 1.4rem;
+            padding-top: 0.9rem;
+            border-top: 1px solid var(--card-border);
         }
-        .hero::before {
-            content: '';
-            position: absolute;
-            inset: 0;
-            background: linear-gradient(to bottom, 
-                transparent 0%,
-                color-mix(in srgb, var(--bg) 30%, transparent) 50%,
-                color-mix(in srgb, var(--bg) 85%, transparent) 100%);
-            border-radius: 16px;
-            z-index: 0;
+        .updated a {
+            color: var(--text-muted);
+            text-decoration: none;
         }
-        .hero > * {
-            position: relative;
-            z-index: 1;
+        .updated a:hover {
+            color: var(--text);
+            text-decoration: underline;
         }
     </style>
 </head>
@@ -431,41 +725,80 @@
         </div>
     </div>
     <script>
-        function toggleStations() {
-            document.getElementById('stations-grid').classList.toggle('show');
-        }
-        
-        function toggleRainHistory() {
-            document.getElementById('rain-history').classList.toggle('show');
-        }
-        
-        function toggleChart() {
-            var section = document.getElementById('chart-section');
-            section.classList.toggle('show');
-            htmx.trigger(section, 'revealed');
-        }
-        
-        // Weather image URL (with optional override)
+        window.wwState = window.wwState || {
+            tab: 'stations',
+            biasOpen: false,
+            bannerLoaded: false
+        };
+
         var weatherImageUrl = '/weather-image{{if .WeatherOverride}}?weather={{.WeatherOverride}}{{end}}';
-        
-        // Load banner as background image for hero section
-        (function() {
+
+        function applyWeatherBanner() {
+            if (!window.wwState.bannerLoaded) return;
+            var painting = document.querySelector('.hero-painting');
+            if (painting) {
+                painting.style.backgroundImage = 'url(' + weatherImageUrl + ')';
+                painting.classList.add('has-image');
+            }
+        }
+
+        (function preloadBanner() {
             var img = new Image();
             img.onload = function() {
-                var hero = document.querySelector('.hero');
-                if (hero) {
-                    hero.style.backgroundImage = 'url(' + weatherImageUrl + ')';
-                }
+                window.wwState.bannerLoaded = true;
+                applyWeatherBanner();
             };
             img.src = weatherImageUrl;
         })();
-        
-        // Re-apply after HTMX swaps
+
+        function selectTelemetryTab(tab) {
+            var targetPanel = document.getElementById('panel-' + tab);
+            if (!targetPanel) {
+                tab = 'stations';
+                targetPanel = document.getElementById('panel-stations');
+            }
+            window.wwState.tab = tab;
+
+            document.querySelectorAll('.telemetry-tab').forEach(function(btn) {
+                btn.setAttribute('aria-selected', String(btn.dataset.tab === tab));
+            });
+            document.querySelectorAll('.telemetry-panel').forEach(function(panel) {
+                panel.classList.toggle('active', panel.id === 'panel-' + tab);
+            });
+
+            if (tab === 'chart') {
+                var chartSection = document.getElementById('chart-section');
+                if (chartSection) {
+                    htmx.trigger(chartSection, 'load-chart');
+                }
+            }
+        }
+
+        function toggleBiasCalc() {
+            var el = document.getElementById('forecast-explain');
+            var btn = document.getElementById('bias-toggle-btn');
+            if (!el) return;
+            var next = !el.classList.contains('show');
+            el.classList.toggle('show', next);
+            window.wwState.biasOpen = next;
+            if (btn) {
+                btn.setAttribute('aria-expanded', String(next));
+                btn.textContent = next ? 'Hide math' : 'Bias calc';
+            }
+        }
+
         document.body.addEventListener('htmx:afterSwap', function(e) {
-            if (e.detail.target.id === 'current') {
-                var hero = document.querySelector('.hero');
-                if (hero) {
-                    hero.style.backgroundImage = 'url(' + weatherImageUrl + ')';
+            if (e.detail.target && e.detail.target.id === 'current') {
+                applyWeatherBanner();
+                selectTelemetryTab(window.wwState.tab);
+                if (window.wwState.biasOpen) {
+                    var el = document.getElementById('forecast-explain');
+                    var btn = document.getElementById('bias-toggle-btn');
+                    if (el) el.classList.add('show');
+                    if (btn) {
+                        btn.setAttribute('aria-expanded', 'true');
+                        btn.textContent = 'Hide math';
+                    }
                 }
             }
         });

@@ -5,104 +5,123 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Data Health - WandiWeather</title>
     <style>
+        :root {
+            --bg: {{.Palette.Background}};
+            --card: {{.Palette.Card}};
+            --card-border: {{.Palette.CardBorder}};
+            --text: {{.Palette.Text}};
+            --text-muted: {{.Palette.TextMuted}};
+            --accent: {{.Palette.Accent}};
+            --accent-alt: {{.Palette.AccentAlt}};
+            --ok: color-mix(in srgb, #15803d 82%, var(--text));
+            --warn: color-mix(in srgb, #b45309 85%, var(--text));
+            --err: color-mix(in srgb, #dc2626 85%, var(--text));
+        }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: #0f0f1a;
-            color: #eee;
+            font-variant-numeric: tabular-nums;
+            background: var(--bg);
+            color: var(--text);
             min-height: 100vh;
             padding: 1rem;
+            line-height: 1.45;
         }
-        .container { max-width: 700px; margin: 0 auto; }
-        
+        .container { max-width: 720px; margin: 0 auto; }
+
         header {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 1.5rem;
+            margin-bottom: 1.25rem;
         }
-        h1 { font-size: 1.25rem; font-weight: 600; }
-        .back { color: #4fc3f7; text-decoration: none; font-size: 0.9rem; }
+        h1 { font-size: 1.2rem; font-weight: 600; letter-spacing: -0.015em; }
+        .back { color: var(--accent); text-decoration: none; font-size: 0.88rem; font-weight: 500; }
         .back:hover { text-decoration: underline; }
-        
+
         .section-title {
-            font-size: 0.8rem;
-            color: #666;
+            font-size: 0.74rem;
+            font-weight: 600;
+            color: var(--text-muted);
             text-transform: uppercase;
-            letter-spacing: 0.05em;
-            margin-bottom: 0.75rem;
-            margin-top: 1.5rem;
+            letter-spacing: 0.04em;
+            margin-bottom: 0.65rem;
+            margin-top: 1.4rem;
         }
         .section-title:first-of-type { margin-top: 0; }
-        
+
         .card {
-            background: #1a1a2e;
-            border-radius: 10px;
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
             padding: 1rem;
             margin-bottom: 1rem;
+            overflow-x: auto;
         }
-        
+
         table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 0.85rem;
+            font-size: 0.84rem;
         }
         th, td {
             padding: 0.5rem;
             text-align: left;
-            border-bottom: 1px solid #2a2a4e;
+            border-bottom: 1px solid var(--card-border);
         }
         th {
-            color: #888;
-            font-weight: 500;
-            font-size: 0.75rem;
+            color: var(--text-muted);
+            font-weight: 600;
+            font-size: 0.72rem;
             text-transform: uppercase;
+            letter-spacing: 0.03em;
         }
         tr:last-child td { border-bottom: none; }
-        
-        .ok { color: #4caf50; }
-        .warn { color: #ff9800; }
-        .error { color: #f44336; }
-        
+
+        .ok { color: var(--ok); }
+        .warn { color: var(--warn); }
+        .error { color: var(--err); }
+
         .stat-row {
             display: flex;
             justify-content: space-between;
+            align-items: baseline;
             padding: 0.5rem 0;
-            border-bottom: 1px solid #2a2a4e;
+            border-bottom: 1px solid var(--card-border);
         }
         .stat-row:last-child { border-bottom: none; }
-        .stat-label { color: #888; }
+        .stat-label { color: var(--text-muted); font-size: 0.88rem; }
         .stat-value { font-weight: 500; }
-        
-        .mono { font-family: 'SF Mono', Monaco, monospace; font-size: 0.8rem; }
-        
+
+        .mono { font-family: 'SF Mono', Monaco, ui-monospace, monospace; font-size: 0.78rem; }
+
         .badge {
             display: inline-block;
-            padding: 0.15rem 0.4rem;
-            border-radius: 4px;
+            padding: 0.15rem 0.45rem;
+            border-radius: 999px;
             font-size: 0.7rem;
-            font-weight: 500;
+            font-weight: 600;
         }
-        .badge-ok { background: #1b4332; color: #4caf50; }
-        .badge-error { background: #4a1515; color: #f44336; }
-        .badge-warn { background: #4a3515; color: #ff9800; }
-        
+        .badge-ok { background: color-mix(in srgb, #15803d 14%, var(--card)); color: var(--ok); border: 1px solid color-mix(in srgb, #15803d 35%, var(--card-border)); }
+        .badge-error { background: color-mix(in srgb, #dc2626 14%, var(--card)); color: var(--err); border: 1px solid color-mix(in srgb, #dc2626 35%, var(--card-border)); }
+        .badge-warn { background: color-mix(in srgb, #b45309 14%, var(--card)); color: var(--warn); border: 1px solid color-mix(in srgb, #b45309 35%, var(--card-border)); }
+
         .error-msg {
-            color: #f44336;
+            color: var(--err);
             font-size: 0.75rem;
             margin-top: 0.25rem;
             word-break: break-all;
         }
-        
+
         .timestamp {
-            color: #666;
+            color: var(--text-muted);
             font-size: 0.75rem;
         }
-        
+
         .schema-version {
-            font-size: 2rem;
+            font-size: 1.65rem;
             font-weight: 600;
-            color: #4fc3f7;
+            color: var(--accent);
         }
     </style>
 </head>
@@ -161,7 +180,7 @@
                         <td>{{.TotalRecords}}</td>
                     </tr>
                     {{else}}
-                    <tr><td colspan="6" style="color: #666;">No ingest runs in last 24h</td></tr>
+                    <tr><td colspan="6" style="color: var(--text-muted);">No ingest runs in last 24h</td></tr>
                     {{end}}
                 </tbody>
             </table>
@@ -215,7 +234,7 @@
         <div class="section-title">Recent Errors</div>
         <div class="card">
             {{range .RecentErrors}}
-            <div style="padding: 0.5rem 0; border-bottom: 1px solid #2a2a4e;">
+            <div style="padding: 0.5rem 0; border-bottom: 1px solid var(--card-border);">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <span class="mono">{{.Source}}/{{.Endpoint}}</span>
                     <span class="badge badge-error">FAILED</span>
