@@ -8,7 +8,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lox/wandiweather/internal/forecast"
 	"golang.org/x/image/draw"
@@ -20,11 +19,11 @@ func isSafeConditionKey(condition forecast.WeatherCondition) bool {
 		return false
 	}
 	for _, r := range s {
-		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_') {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
 			return false
 		}
 	}
-	return !strings.Contains(s, "..")
+	return true
 }
 
 // ResizeBanner scales a banner image down to fit within maxWidth while preserving
@@ -47,7 +46,7 @@ func ResizeBanner(srcData []byte, maxWidth int, asJPEG bool) ([]byte, error) {
 		return nil, fmt.Errorf("invalid source dimensions: %dx%d", srcW, srcH)
 	}
 
-	var dst image.Image = src
+	dst := src
 	if maxWidth < srcW {
 		newW := maxWidth
 		newH := max(1, (srcH*newW+srcW/2)/srcW)
@@ -105,40 +104,12 @@ func (c *Cache) GetResized(condition forecast.WeatherCondition, width int, asJPE
 	return data, true
 }
 
-// SetResized stores a resized variant using atomic write under a dedicated
+// SetResized stores a resized variant using an atomic write under a dedicated
 // resized/ subdirectory so base cache listing and fallback lookup stay clean.
 func (c *Cache) SetResized(condition forecast.WeatherCondition, width int, asJPEG bool, data []byte) error {
 	if c.disabled || !isSafeConditionKey(condition) {
 		return nil
 	}
 
-	finalPath := c.resizedPath(condition, width, asJPEG)
-	dir := filepath.Dir(finalPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
-	tmpFile, err := os.CreateTemp(dir, "resized-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmpFile.Name()
-	if _, err := tmpFile.Write(data); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpPath)
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Chmod(tmpPath, 0644); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return writeFileAtomic(c.resizedPath(condition, width, asJPEG), data)
 }

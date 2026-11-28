@@ -89,18 +89,34 @@ func TestCacheResizedInvalidatesWhenBaseUpdated(t *testing.T) {
 		t.Fatalf("expected stale resized image to be invalidated after base update")
 	}
 
-	// Reject traversal/invalid keys safely.
+	// Reject traversal/invalid keys safely for both base and resized caches.
 	traversal := forecast.WeatherCondition("../../etc/passwd")
+	if err := cache.Set(traversal, []byte("bad")); err != nil {
+		t.Fatalf("Set traversal returned unexpected err: %v", err)
+	}
+	if _, ok := cache.Get(traversal); ok {
+		t.Fatalf("expected unsafe base condition key to be rejected")
+	}
 	if err := cache.SetResized(traversal, 640, true, []byte("bad")); err != nil {
 		t.Fatalf("SetResized traversal returned unexpected err: %v", err)
 	}
 	if _, ok := cache.GetResized(traversal, 640, true); ok {
-		t.Fatalf("expected unsafe condition key to be rejected")
+		t.Fatalf("expected unsafe resized condition key to be rejected")
 	}
 
-	// Resized files must not pollute List().
-	listed := cache.List()
-	if len(listed) != 1 || listed[0] != cond {
-		t.Fatalf("List() = %v, want [%v]", listed, cond)
+	// Resized files must stay under resized/ and not pollute base cache fallback lookups.
+	entries, err := os.ReadDir(cache.dir)
+	if err != nil {
+		t.Fatalf("ReadDir cache: %v", err)
+	}
+	var pngFiles []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			pngFiles = append(pngFiles, entry.Name())
+		}
+	}
+	wantName := "weather_" + string(cond) + ".png"
+	if len(pngFiles) != 1 || pngFiles[0] != wantName {
+		t.Fatalf("base cache files = %v, want [%s]", pngFiles, wantName)
 	}
 }
