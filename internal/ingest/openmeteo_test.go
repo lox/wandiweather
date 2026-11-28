@@ -102,10 +102,10 @@ func TestIngestOpenMeteoForecastStoresEachModelRunOnce(t *testing.T) {
 	periodStart := time.Now().UTC().Add(time.Hour).Truncate(time.Hour)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/data/ukmo_global_deterministic_10km/static/meta.json":
+		switch r.URL.Path {
+		case "/data/ukmo_global_deterministic_10km/static/meta.json":
 			_, _ = fmt.Fprintf(w, `{"last_run_initialisation_time": %d}`, currentRun.Load())
-		case r.URL.Path == "/v1/forecast":
+		case "/v1/forecast":
 			if got := r.URL.Query().Get("models"); got != "ukmo_seamless" {
 				t.Errorf("models = %q", got)
 			}

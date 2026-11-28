@@ -112,35 +112,37 @@ func (s *Scheduler) Run(ctx context.Context) {
 	// 11am, 5pm, 11pm: Regular updates throughout the day
 	s.cron = cron.New(cron.WithLocation(s.loc))
 
-	s.cron.AddFunc("0 5 * * *", func() {
+	s.addCronJob("0 5 * * *", "5am forecast fetch", func() {
 		log.Println("scheduler: 5am forecast fetch (pre-dawn)")
 		s.ingestForecasts()
 	})
-	s.cron.AddFunc("0 11 * * *", func() {
+	s.addCronJob("0 11 * * *", "11am forecast fetch", func() {
 		log.Println("scheduler: 11am forecast fetch")
 		s.ingestForecasts()
 	})
-	s.cron.AddFunc("0 17 * * *", func() {
+	s.addCronJob("0 17 * * *", "5pm forecast fetch", func() {
 		log.Println("scheduler: 5pm forecast fetch")
 		s.ingestForecasts()
 	})
-	s.cron.AddFunc("0 23 * * *", func() {
+	s.addCronJob("0 23 * * *", "11pm forecast fetch", func() {
 		log.Println("scheduler: 11pm forecast fetch")
 		s.ingestForecasts()
 	})
-	s.cron.AddFunc("5 * * * *", func() {
+	s.addCronJob("5 * * * *", "hourly BOM forecast fetch", func() {
 		log.Println("scheduler: hourly BOM forecast fetch")
 		s.ingestBOMHourlyForecasts()
 	})
-	s.cron.AddFunc("20 * * * *", func() {
+	s.addCronJob("20 * * * *", "Open-Meteo shadow forecast check", func() {
 		s.ingestOpenMeteoForecasts()
 	})
 
 	// Daily jobs at 6am
-	s.cron.AddFunc("0 6 * * *", func() {
+	s.addCronJob("0 6 * * *", "6am daily jobs", func() {
 		log.Println("scheduler: 6am daily jobs")
 		yesterday := time.Now().In(s.loc).AddDate(0, 0, -1)
-		s.daily.RunAll(yesterday)
+		if err := s.daily.RunAll(yesterday); err != nil {
+			log.Printf("scheduler: 6am daily jobs failed: %v", err)
+		}
 	})
 
 	s.cron.Start()
@@ -175,6 +177,87 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
+func (s *Scheduler) addCronJob(spec, label string, fn func()) {
+	if _, err := s.cron.AddFunc(spec, fn); err != nil {
+		log.Printf("scheduler: register cron job %q (%s): %v", label, spec, err)
+	}
+}
+
+func ecowittFetchResult(r *ecowitt.FetchResult) *FetchResult {
+	if r == nil {
+		return nil
+	}
+	return &FetchResult{
+		HTTPStatus:   r.HTTPStatus,
+		ResponseSize: r.ResponseSize,
+		RecordCount:  r.RecordCount,
+	}
+}
+
+func applyFetchOutcome(run *store.IngestRun, fetchResult *FetchResult, err error, logParseErrors bool, label string) {
+	if run == nil {
+		return
+	}
+	run.Success = err == nil
+	if fetchResult != nil {
+		run.HTTPStatus = sql.NullInt64{Int64: int64(fetchResult.HTTPStatus), Valid: fetchResult.HTTPStatus > 0}
+		run.ResponseSizeBytes = sql.NullInt64{Int64: int64(fetchResult.ResponseSize), Valid: fetchResult.ResponseSize > 0}
+		run.RecordsParsed = sql.NullInt64{Int64: int64(fetchResult.RecordCount), Valid: true}
+		if fetchResult.ParseErrors > 0 {
+			run.ParseErrors = sql.NullInt64{Int64: int64(fetchResult.ParseErrors), Valid: true}
+			run.ErrorMessage = sql.NullString{String: fetchResult.ParseError, Valid: true}
+			if logParseErrors {
+				log.Printf("scheduler: %s parse errors: %s", label, fetchResult.ParseError)
+			}
+		}
+	}
+	if err != nil {
+		run.ErrorMessage = sql.NullString{String: err.Error(), Valid: true}
+	}
+}
+
+func (s *Scheduler) storeRawPayload(run *store.IngestRun, source, endpoint string, stationID, locationID *string, rawBody, label string) {
+	if run == nil || rawBody == "" {
+		return
+	}
+	if _, err := s.store.StoreRawPayload(&run.ID, source, endpoint, stationID, locationID, []byte(rawBody)); err != nil {
+		log.Printf("scheduler: store %s raw payload: %v", label, err)
+	}
+}
+
+func (s *Scheduler) completeIngestRun(run *store.IngestRun, label string) {
+	if run == nil {
+		return
+	}
+	if err := s.store.CompleteIngestRun(run); err != nil {
+		log.Printf("scheduler: complete %s ingest run: %v", label, err)
+	}
+}
+
+func (s *Scheduler) recordForecastIngest(run *store.IngestRun, label, source, endpoint, locationID string, forecasts []models.Forecast, rawBody string, fetchResult *FetchResult, err error) {
+	applyFetchOutcome(run, fetchResult, err, true, label+" forecast")
+	s.storeRawPayload(run, source, endpoint, nil, &locationID, rawBody, label)
+
+	if err != nil {
+		log.Printf("scheduler: fetch %s forecast: %v", label, err)
+	} else {
+		inserted := 0
+		for _, fc := range forecasts {
+			if insertErr := s.store.InsertForecast(fc); insertErr != nil {
+				log.Printf("scheduler: insert %s forecast: %v", label, insertErr)
+				continue
+			}
+			inserted++
+		}
+		log.Printf("scheduler: inserted %d %s forecast days", inserted, label)
+		if run != nil {
+			run.RecordsStored = sql.NullInt64{Int64: int64(inserted), Valid: true}
+		}
+	}
+
+	s.completeIngestRun(run, label)
+}
+
 func (s *Scheduler) ingestForecasts() {
 	if s.forecast == nil {
 		return
@@ -185,50 +268,7 @@ func (s *Scheduler) ingestForecasts() {
 	log.Println("scheduler: ingesting WU forecasts")
 	run, _ := s.store.StartIngestRun("wu", "forecast/daily/5day", nil, &geocode)
 	forecasts, rawBody, fetchResult, err := s.forecast.Fetch5Day()
-
-	if run != nil {
-		run.Success = err == nil
-		if fetchResult != nil {
-			run.HTTPStatus = sql.NullInt64{Int64: int64(fetchResult.HTTPStatus), Valid: fetchResult.HTTPStatus > 0}
-			run.ResponseSizeBytes = sql.NullInt64{Int64: int64(fetchResult.ResponseSize), Valid: fetchResult.ResponseSize > 0}
-			run.RecordsParsed = sql.NullInt64{Int64: int64(fetchResult.RecordCount), Valid: true}
-			if fetchResult.ParseErrors > 0 {
-				run.ParseErrors = sql.NullInt64{Int64: int64(fetchResult.ParseErrors), Valid: true}
-				run.ErrorMessage = sql.NullString{String: fetchResult.ParseError, Valid: true}
-				log.Printf("scheduler: WU forecast parse errors: %s", fetchResult.ParseError)
-			}
-		}
-		if err != nil {
-			run.ErrorMessage = sql.NullString{String: err.Error(), Valid: true}
-		}
-	}
-
-	if len(rawBody) > 0 && run != nil {
-		if _, err := s.store.StoreRawPayload(&run.ID, "wu", "forecast/daily/5day", nil, &geocode, []byte(rawBody)); err != nil {
-			log.Printf("scheduler: store WU raw payload: %v", err)
-		}
-	}
-
-	if err != nil {
-		log.Printf("scheduler: fetch WU forecast: %v", err)
-	} else {
-		inserted := 0
-		for _, fc := range forecasts {
-			if err := s.store.InsertForecast(fc); err != nil {
-				log.Printf("scheduler: insert WU forecast: %v", err)
-				continue
-			}
-			inserted++
-		}
-		log.Printf("scheduler: inserted %d WU forecast days", inserted)
-		if run != nil {
-			run.RecordsStored = sql.NullInt64{Int64: int64(inserted), Valid: true}
-		}
-	}
-
-	if run != nil {
-		s.store.CompleteIngestRun(run)
-	}
+	s.recordForecastIngest(run, "WU", "wu", "forecast/daily/5day", geocode, forecasts, rawBody, fetchResult, err)
 
 	s.ingestBOMForecastSources()
 
@@ -267,19 +307,13 @@ func (s *Scheduler) ingestOpenMeteoForecast(client *OpenMeteoClient) {
 		log.Printf("scheduler: %s: %v", label, metaErr)
 		if run != nil {
 			run.ErrorMessage = sql.NullString{String: metaErr.Error(), Valid: true}
-			if completeErr := s.store.CompleteIngestRun(run); completeErr != nil {
-				log.Printf("scheduler: complete %s ingest run: %v", label, completeErr)
-			}
+			s.completeIngestRun(run, label)
 		}
 		return
 	}
 	// The forecast response does not identify its model run; keep the run
 	// metadata with the same ingest run so lead times can be recovered.
-	if run != nil {
-		if _, payloadErr := s.store.StoreRawPayload(&run.ID, client.Source(), client.MetaEndpoint(), nil, &locationID, []byte(metaBody)); payloadErr != nil {
-			log.Printf("scheduler: store %s run metadata: %v", label, payloadErr)
-		}
-	}
+	s.storeRawPayload(run, client.Source(), client.MetaEndpoint(), nil, &locationID, metaBody, label+" run metadata")
 
 	periods, rawBody, fetchResult, err := client.FetchForecastPeriods()
 	if s.storeForecastPeriods(run, label, client.Source(), client.Endpoint(), locationID, periods, rawBody, fetchResult, err) {
@@ -291,27 +325,8 @@ func (s *Scheduler) ingestOpenMeteoForecast(client *OpenMeteoClient) {
 // ingest run, keeps the raw payload, and inserts the periods. It reports
 // whether the fetch succeeded and every period was stored.
 func (s *Scheduler) storeForecastPeriods(run *store.IngestRun, label, source, endpoint, locationID string, periods []models.ForecastPeriod, rawBody string, fetchResult *FetchResult, err error) bool {
-	if run != nil {
-		run.Success = err == nil
-		if fetchResult != nil {
-			run.HTTPStatus = sql.NullInt64{Int64: int64(fetchResult.HTTPStatus), Valid: fetchResult.HTTPStatus > 0}
-			run.ResponseSizeBytes = sql.NullInt64{Int64: int64(fetchResult.ResponseSize), Valid: fetchResult.ResponseSize > 0}
-			run.RecordsParsed = sql.NullInt64{Int64: int64(fetchResult.RecordCount), Valid: true}
-			if fetchResult.ParseErrors > 0 {
-				run.ParseErrors = sql.NullInt64{Int64: int64(fetchResult.ParseErrors), Valid: true}
-				run.ErrorMessage = sql.NullString{String: fetchResult.ParseError, Valid: true}
-			}
-		}
-		if err != nil {
-			run.ErrorMessage = sql.NullString{String: err.Error(), Valid: true}
-		}
-	}
-
-	if rawBody != "" && run != nil {
-		if _, payloadErr := s.store.StoreRawPayload(&run.ID, source, endpoint, nil, &locationID, []byte(rawBody)); payloadErr != nil {
-			log.Printf("scheduler: store %s raw payload: %v", label, payloadErr)
-		}
-	}
+	applyFetchOutcome(run, fetchResult, err, false, label)
+	s.storeRawPayload(run, source, endpoint, nil, &locationID, rawBody, label)
 
 	inserted := 0
 	var storageErr error
@@ -336,9 +351,7 @@ func (s *Scheduler) storeForecastPeriods(run *store.IngestRun, label, source, en
 			run.Success = false
 			run.ErrorMessage = sql.NullString{String: storageErr.Error(), Valid: true}
 		}
-		if completeErr := s.store.CompleteIngestRun(run); completeErr != nil {
-			log.Printf("scheduler: complete %s ingest run: %v", label, completeErr)
-		}
+		s.completeIngestRun(run, label)
 	}
 	return err == nil && storageErr == nil
 }
@@ -380,49 +393,7 @@ func (s *Scheduler) ingestBOMForecastSources() {
 
 	for i, target := range targets {
 		outcome := outcomes[i]
-		if target.run != nil {
-			target.run.Success = outcome.err == nil
-			if outcome.fetchResult != nil {
-				target.run.HTTPStatus = sql.NullInt64{Int64: int64(outcome.fetchResult.HTTPStatus), Valid: outcome.fetchResult.HTTPStatus > 0}
-				target.run.ResponseSizeBytes = sql.NullInt64{Int64: int64(outcome.fetchResult.ResponseSize), Valid: outcome.fetchResult.ResponseSize > 0}
-				target.run.RecordsParsed = sql.NullInt64{Int64: int64(outcome.fetchResult.RecordCount), Valid: true}
-				if outcome.fetchResult.ParseErrors > 0 {
-					target.run.ParseErrors = sql.NullInt64{Int64: int64(outcome.fetchResult.ParseErrors), Valid: true}
-					target.run.ErrorMessage = sql.NullString{String: outcome.fetchResult.ParseError, Valid: true}
-					log.Printf("scheduler: %s forecast parse errors: %s", target.client.Source(), outcome.fetchResult.ParseError)
-				}
-			}
-			if outcome.err != nil {
-				target.run.ErrorMessage = sql.NullString{String: outcome.err.Error(), Valid: true}
-			}
-		}
-
-		if len(outcome.rawBody) > 0 && target.run != nil {
-			if _, err := s.store.StoreRawPayload(&target.run.ID, target.client.Source(), target.client.Endpoint(), nil, &target.locationID, []byte(outcome.rawBody)); err != nil {
-				log.Printf("scheduler: store %s raw payload: %v", target.client.Source(), err)
-			}
-		}
-
-		if outcome.err != nil {
-			log.Printf("scheduler: fetch %s forecast: %v", target.client.Source(), outcome.err)
-		} else {
-			inserted := 0
-			for _, fc := range outcome.forecasts {
-				if err := s.store.InsertForecast(fc); err != nil {
-					log.Printf("scheduler: insert %s forecast: %v", target.client.Source(), err)
-					continue
-				}
-				inserted++
-			}
-			log.Printf("scheduler: inserted %d %s forecast days", inserted, target.client.Source())
-			if target.run != nil {
-				target.run.RecordsStored = sql.NullInt64{Int64: int64(inserted), Valid: true}
-			}
-		}
-
-		if target.run != nil {
-			s.store.CompleteIngestRun(target.run)
-		}
+		s.recordForecastIngest(target.run, target.client.Source(), target.client.Source(), target.client.Endpoint(), target.locationID, outcome.forecasts, outcome.rawBody, outcome.fetchResult, outcome.err)
 	}
 }
 
@@ -603,30 +574,12 @@ func (s *Scheduler) ingestObservations() {
 		run, _ := s.store.StartIngestRun("wu", "pws/observations/current", &stationID, nil)
 
 		obs, rawJSON, fetchResult, err := s.pws.FetchCurrent(stationID)
-
-		if run != nil {
-			run.Success = err == nil
-			if fetchResult != nil {
-				run.HTTPStatus = sql.NullInt64{Int64: int64(fetchResult.HTTPStatus), Valid: fetchResult.HTTPStatus > 0}
-				run.ResponseSizeBytes = sql.NullInt64{Int64: int64(fetchResult.ResponseSize), Valid: fetchResult.ResponseSize > 0}
-				run.RecordsParsed = sql.NullInt64{Int64: int64(fetchResult.RecordCount), Valid: true}
-			}
-			if err != nil {
-				run.ErrorMessage = sql.NullString{String: err.Error(), Valid: true}
-			}
-		}
-
-		if len(rawJSON) > 0 && run != nil {
-			if _, err := s.store.StoreRawPayload(&run.ID, "wu", "pws/observations/current", &stationID, nil, []byte(rawJSON)); err != nil {
-				log.Printf("scheduler: store PWS raw payload %s: %v", stationID, err)
-			}
-		}
+		applyFetchOutcome(run, fetchResult, err, false, "PWS "+stationID)
+		s.storeRawPayload(run, "wu", "pws/observations/current", &stationID, nil, rawJSON, "PWS "+stationID)
 
 		if err != nil {
 			log.Printf("scheduler: fetch %s: %v", stationID, err)
-			if run != nil {
-				s.store.CompleteIngestRun(run)
-			}
+			s.completeIngestRun(run, "PWS "+stationID)
 			continue
 		}
 
@@ -636,15 +589,15 @@ func (s *Scheduler) ingestObservations() {
 			if run != nil {
 				run.Success = false
 				run.ErrorMessage = sql.NullString{String: fmt.Sprintf("insert: %v", err), Valid: true}
-				s.store.CompleteIngestRun(run)
 			}
+			s.completeIngestRun(run, "PWS "+stationID)
 			continue
 		}
 
 		if run != nil {
 			run.RecordsStored = sql.NullInt64{Int64: 1, Valid: true}
-			s.store.CompleteIngestRun(run)
 		}
+		s.completeIngestRun(run, "PWS "+stationID)
 
 		if obs.Temp.Valid {
 			log.Printf("scheduler: %s: %.1f°C", stationID, obs.Temp.Float64)
@@ -660,29 +613,12 @@ func (s *Scheduler) ingestAirQuality() {
 	run, _ := s.store.StartIngestRun("ecowitt", "device/real_time", nil, nil)
 
 	reading, rawBody, fetchResult, err := s.airQualityClient.FetchCurrentAirQuality()
-	if run != nil {
-		run.Success = err == nil
-		if fetchResult != nil {
-			run.HTTPStatus = sql.NullInt64{Int64: int64(fetchResult.HTTPStatus), Valid: fetchResult.HTTPStatus > 0}
-			run.ResponseSizeBytes = sql.NullInt64{Int64: int64(fetchResult.ResponseSize), Valid: fetchResult.ResponseSize > 0}
-			run.RecordsParsed = sql.NullInt64{Int64: int64(fetchResult.RecordCount), Valid: true}
-		}
-		if err != nil {
-			run.ErrorMessage = sql.NullString{String: err.Error(), Valid: true}
-		}
-	}
-
-	if len(rawBody) > 0 && run != nil {
-		if _, err := s.store.StoreRawPayload(&run.ID, "ecowitt", "device/real_time", nil, nil, []byte(rawBody)); err != nil {
-			log.Printf("scheduler: store Ecowitt raw payload: %v", err)
-		}
-	}
+	applyFetchOutcome(run, ecowittFetchResult(fetchResult), err, false, "Ecowitt")
+	s.storeRawPayload(run, "ecowitt", "device/real_time", nil, nil, rawBody, "Ecowitt")
 
 	if err != nil {
 		log.Printf("scheduler: fetch Ecowitt air quality: %v", err)
-		if run != nil {
-			s.store.CompleteIngestRun(run)
-		}
+		s.completeIngestRun(run, "Ecowitt")
 		return
 	}
 
@@ -692,15 +628,15 @@ func (s *Scheduler) ingestAirQuality() {
 		if run != nil {
 			run.Success = false
 			run.ErrorMessage = sql.NullString{String: fmt.Sprintf("store: %v", err), Valid: true}
-			s.store.CompleteIngestRun(run)
 		}
+		s.completeIngestRun(run, "Ecowitt")
 		return
 	}
 
 	if run != nil {
 		run.RecordsStored = sql.NullInt64{Int64: int64(stored), Valid: true}
-		s.store.CompleteIngestRun(run)
 	}
+	s.completeIngestRun(run, "Ecowitt")
 }
 
 func (s *Scheduler) IngestOnce() error {
@@ -758,29 +694,11 @@ func (s *Scheduler) BackfillAirQualityHistory(days int) error {
 
 		run, _ := s.store.StartIngestRun("ecowitt", "device/history", nil, nil)
 		readings, rawBody, fetchResult, err := s.airQualityClient.FetchAirQualityHistory(chunkStart, chunkEnd, ecowitt.HistoryCycle5Min)
-
-		if run != nil {
-			run.Success = err == nil
-			if fetchResult != nil {
-				run.HTTPStatus = sql.NullInt64{Int64: int64(fetchResult.HTTPStatus), Valid: fetchResult.HTTPStatus > 0}
-				run.ResponseSizeBytes = sql.NullInt64{Int64: int64(fetchResult.ResponseSize), Valid: fetchResult.ResponseSize > 0}
-				run.RecordsParsed = sql.NullInt64{Int64: int64(fetchResult.RecordCount), Valid: true}
-			}
-			if err != nil {
-				run.ErrorMessage = sql.NullString{String: err.Error(), Valid: true}
-			}
-		}
-
-		if len(rawBody) > 0 && run != nil {
-			if _, err := s.store.StoreRawPayload(&run.ID, "ecowitt", "device/history", nil, nil, []byte(rawBody)); err != nil {
-				log.Printf("scheduler: store Ecowitt history payload: %v", err)
-			}
-		}
+		applyFetchOutcome(run, ecowittFetchResult(fetchResult), err, false, "Ecowitt history")
+		s.storeRawPayload(run, "ecowitt", "device/history", nil, nil, rawBody, "Ecowitt history")
 
 		if err != nil {
-			if run != nil {
-				s.store.CompleteIngestRun(run)
-			}
+			s.completeIngestRun(run, "Ecowitt history")
 			return fmt.Errorf("fetch Ecowitt air quality history %s to %s: %w", chunkStart.Format(time.RFC3339), chunkEnd.Format(time.RFC3339), err)
 		}
 
@@ -789,8 +707,8 @@ func (s *Scheduler) BackfillAirQualityHistory(days int) error {
 			if run != nil {
 				run.Success = false
 				run.ErrorMessage = sql.NullString{String: fmt.Sprintf("store: %v", err), Valid: true}
-				s.store.CompleteIngestRun(run)
 			}
+			s.completeIngestRun(run, "Ecowitt history")
 			return fmt.Errorf("store Ecowitt air quality history %s to %s: %w", chunkStart.Format(time.RFC3339), chunkEnd.Format(time.RFC3339), err)
 		}
 

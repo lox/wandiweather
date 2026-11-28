@@ -11,12 +11,26 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jlaffaye/ftp"
 	"github.com/lox/wandiweather/internal/httputil"
 	"github.com/lox/wandiweather/internal/models"
 )
+
+var (
+	melbourneLocOnce sync.Once
+	melbourneLoc     *time.Location
+	melbourneLocErr  error
+)
+
+func melbourneLocation() (*time.Location, error) {
+	melbourneLocOnce.Do(func() {
+		melbourneLoc, melbourneLocErr = time.LoadLocation("Australia/Melbourne")
+	})
+	return melbourneLoc, melbourneLocErr
+}
 
 const (
 	bomFTPHost          = "ftp.bom.gov.au:21"
@@ -82,7 +96,7 @@ func NewBOMDailyAPIClient(locationID string) *BOMDailyAPIClient {
 	return &BOMDailyAPIClient{
 		locationID: locationID,
 		baseURL:    bomAPIBaseURL,
-		client:     newBOMDailyAPIHTTPClient(nil),
+		client:     newIPv4HTTPClient(nil),
 	}
 }
 
@@ -94,11 +108,11 @@ func NewBOMHourlyAPIClient(locationID string) *BOMHourlyAPIClient {
 	return &BOMHourlyAPIClient{
 		locationID: locationID,
 		baseURL:    bomAPIBaseURL,
-		client:     newBOMDailyAPIHTTPClient(nil),
+		client:     newIPv4HTTPClient(nil),
 	}
 }
 
-func newBOMDailyAPIHTTPClient(dialContext func(context.Context, string, string) (net.Conn, error)) *http.Client {
+func newIPv4HTTPClient(dialContext func(context.Context, string, string) (net.Conn, error)) *http.Client {
 	if dialContext == nil {
 		dialer := &net.Dialer{Timeout: httputil.DefaultTimeout}
 		dialContext = dialer.DialContext
@@ -342,7 +356,10 @@ func parseLegacyBOMForecasts(body []byte, areaCode string, fetchedAt time.Time) 
 		return nil, result, fmt.Errorf("area %s not found in forecast", areaCode)
 	}
 
-	mel, _ := time.LoadLocation("Australia/Melbourne")
+	mel, err := melbourneLocation()
+	if err != nil {
+		return nil, result, fmt.Errorf("load Melbourne timezone: %w", err)
+	}
 	var forecasts []models.Forecast
 	var parseErrors []string
 
@@ -415,7 +432,10 @@ func parseBOMDailyAPIForecasts(body []byte, locationID string, fetchedAt time.Ti
 		return nil, result, fmt.Errorf("unmarshal: %w", err)
 	}
 
-	mel, _ := time.LoadLocation("Australia/Melbourne")
+	mel, err := melbourneLocation()
+	if err != nil {
+		return nil, result, fmt.Errorf("load Melbourne timezone: %w", err)
+	}
 	var forecasts []models.Forecast
 	var parseErrors []string
 
@@ -489,7 +509,7 @@ func parseBOMHourlyAPIForecasts(body []byte, locationID string, fetchedAt time.T
 		return nil, result, fmt.Errorf("unmarshal hourly forecast: %w", err)
 	}
 
-	mel, err := time.LoadLocation("Australia/Melbourne")
+	mel, err := melbourneLocation()
 	if err != nil {
 		return nil, result, fmt.Errorf("load Melbourne timezone: %w", err)
 	}

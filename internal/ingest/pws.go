@@ -255,10 +255,6 @@ type HistoryObservation struct {
 	} `json:"metric"`
 }
 
-func (p *PWS) FetchHistory1Day(stationID string) ([]models.Observation, error) {
-	return p.fetchHistory(stationID, "all/1day")
-}
-
 func (p *PWS) FetchHistory7Day(stationID string) ([]models.Observation, error) {
 	return p.fetchHistory(stationID, "hourly/7day")
 }

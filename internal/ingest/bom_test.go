@@ -13,9 +13,9 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
-func TestBOMDailyAPIHTTPClientForcesIPv4(t *testing.T) {
+func TestIPv4HTTPClientForcesIPv4(t *testing.T) {
 	var gotNetwork string
-	client := newBOMDailyAPIHTTPClient(func(_ context.Context, network, _ string) (net.Conn, error) {
+	client := newIPv4HTTPClient(func(_ context.Context, network, _ string) (net.Conn, error) {
 		gotNetwork = network
 		return nil, errors.New("stop before dialing")
 	})
