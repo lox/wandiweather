@@ -44,7 +44,7 @@ fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --daily"
 - `internal/ingest/` - Weather data ingestion (PWS, forecasts, BOM)
 - `internal/ingest/pws.go` - PWS current observations and history
 - `internal/ingest/forecast.go` - WU forecast fetching (`Fetch5Day`)
-- `internal/ingest/bom.go` - BOM forecast fetching via FTP
+- `internal/ingest/bom.go` - BOM daily and hourly forecast fetching via API
 - `internal/ingest/daily.go` - Daily jobs (summaries, verification, cleanup)
 - `internal/ingest/scheduler.go` - Scheduler with cron-based forecast timing
 - `internal/forecast/` - Forecast correction (bias, regimes, nowcast)
@@ -98,7 +98,7 @@ The system is designed for future ML-based forecast correction:
 2. **Raw Payloads**: Compressed JSON/XML stored for re-parsing if needed
 3. **Observation Types**: `obs_type` column distinguishes instant vs aggregated readings
 4. **Parse Errors**: Tracked separately from fatal errors for data quality monitoring
-5. **Location IDs**: Forecasts tagged with geocode (WU) or AAC code (BOM) for multi-location
+5. **Location IDs**: Forecasts tagged with geocode (WU) or geohash (BOM) for multi-location
 6. **Quality Flags**: Observations validated and flagged for out-of-range values
 
 See `docs/plans/ml-data-collection.md` for the full plan (Phases 1-6 complete).

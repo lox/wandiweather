@@ -321,62 +321,6 @@ func TestBOMDailyAPIClientFetchForecasts_TracksParseErrors(t *testing.T) {
 	}
 }
 
-func TestParseLegacyBOMForecasts_UsesFTPLocationShape(t *testing.T) {
-	fetchedAt := time.Date(2026, 3, 1, 1, 2, 3, 0, time.UTC)
-	body := []byte(`
-		<product>
-		  <forecast>
-		    <area aac="VIC_PT075" description="Wangaratta" type="location">
-		      <forecast-period index="0" start-time-utc="2026-03-01T13:00:00Z" end-time-utc="2026-03-02T13:00:00Z">
-		        <element type="air_temperature_maximum" units="C">21</element>
-		        <element type="air_temperature_minimum" units="C">16</element>
-		        <element type="precipitation_range" units="mm">40 to 60 mm</element>
-		        <text type="precis">Rain. Heavy falls possible.</text>
-		        <text type="probability_of_precipitation">100%</text>
-		      </forecast-period>
-		    </area>
-		  </forecast>
-		</product>
-	`)
-
-	forecasts, result, err := parseLegacyBOMForecasts(body, "VIC_PT075", fetchedAt)
-	if err != nil {
-		t.Fatalf("parseLegacyBOMForecasts() error = %v", err)
-	}
-	if result.RecordCount != 1 {
-		t.Fatalf("RecordCount = %d, want 1", result.RecordCount)
-	}
-	if len(forecasts) != 1 {
-		t.Fatalf("len(forecasts) = %d, want 1", len(forecasts))
-	}
-
-	forecast := forecasts[0]
-	if forecast.Source != "bom" {
-		t.Fatalf("forecast.Source = %q, want bom", forecast.Source)
-	}
-	if !forecast.LocationID.Valid || forecast.LocationID.String != "VIC_PT075" {
-		t.Fatalf("forecast.LocationID = %+v, want VIC_PT075", forecast.LocationID)
-	}
-	if forecast.NarrativeShort.Valid {
-		t.Fatalf("forecast.NarrativeShort = %+v, want invalid for FTP feed", forecast.NarrativeShort)
-	}
-	if forecast.NarrativeExtended.Valid {
-		t.Fatalf("forecast.NarrativeExtended = %+v, want invalid for FTP feed", forecast.NarrativeExtended)
-	}
-	if forecast.PrecipMin.Valid {
-		t.Fatalf("forecast.PrecipMin = %+v, want invalid for FTP feed", forecast.PrecipMin)
-	}
-	if forecast.PrecipMax.Valid {
-		t.Fatalf("forecast.PrecipMax = %+v, want invalid for FTP feed", forecast.PrecipMax)
-	}
-	if forecast.PrecipUnits.Valid {
-		t.Fatalf("forecast.PrecipUnits = %+v, want invalid for FTP feed", forecast.PrecipUnits)
-	}
-	if !forecast.PrecipRange.Valid || forecast.PrecipRange.String != "40 to 60 mm" {
-		t.Fatalf("forecast.PrecipRange = %+v, want 40 to 60 mm", forecast.PrecipRange)
-	}
-}
-
 func mustMelbourneValidDate(t *testing.T, s string) time.Time {
 	t.Helper()
 

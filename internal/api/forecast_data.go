@@ -61,7 +61,7 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		}
 	}
 
-	for _, fc := range liveBOMForecasts(forecasts) {
+	for _, fc := range forecasts[liveBOMForecastSource] {
 		key := fc.ValidDate.Format("2006-01-02")
 		if dayMap[key] == nil {
 			dayMap[key] = &ForecastDay{
@@ -73,16 +73,15 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		}
 		f := fc
 		dayMap[key].BOM = &f
-		correctionSource := bomCorrectionSource(fc)
 
 		if fc.TempMax.Valid {
-			if bias := forecast.LookupBias(correctionStats, correctionSource, "tmax", fc.DayOfForecast); bias != 0 {
+			if bias := forecast.LookupBias(correctionStats, liveBOMForecastSource, "tmax", fc.DayOfForecast); bias != 0 {
 				corrected := fc.TempMax.Float64 - bias
 				dayMap[key].BOMCorrectedMax = &corrected
 			}
 		}
 		if fc.TempMin.Valid {
-			if bias := forecast.LookupBias(correctionStats, correctionSource, "tmin", fc.DayOfForecast); bias != 0 {
+			if bias := forecast.LookupBias(correctionStats, liveBOMForecastSource, "tmin", fc.DayOfForecast); bias != 0 {
 				corrected := fc.TempMin.Float64 - bias
 				dayMap[key].BOMCorrectedMin = &corrected
 			}
@@ -171,7 +170,7 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		data.WUStats = &wuStats
 		data.HasStats = true
 	}
-	if bomStats, ok := stats["bom"]; ok {
+	if bomStats, ok := stats[liveBOMForecastSource]; ok {
 		data.BOMStats = &bomStats
 		data.HasStats = true
 	}
@@ -339,15 +338,12 @@ func buildPrecipDisplay(day *ForecastDay, store precipRangeLookup) string {
 		return formatPrecipRange(day.BOM.PrecipRange.String)
 	}
 	if store != nil {
+		source := liveBOMForecastSource
 		if day.BOM != nil && day.BOM.Source != "" {
-			if r, err := store.GetLastForecastPrecipRange(day.BOM.Source, day.Date); err == nil && r != "" {
-				return formatPrecipRange(r)
-			}
+			source = day.BOM.Source
 		}
-		if day.BOM == nil || day.BOM.Source != legacyBOMForecastSource {
-			if r, err := store.GetLastForecastPrecipRange(legacyBOMForecastSource, day.Date); err == nil && r != "" {
-				return formatPrecipRange(r)
-			}
+		if r, err := store.GetLastForecastPrecipRange(source, day.Date); err == nil && r != "" {
+			return formatPrecipRange(r)
 		}
 	}
 	if day.WU != nil && day.WU.PrecipAmount.Valid && day.WU.PrecipAmount.Float64 > 0 {

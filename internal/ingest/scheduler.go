@@ -22,7 +22,6 @@ type Scheduler struct {
 	store            *store.Store
 	pws              *PWS
 	forecast         *ForecastClient
-	bom              *BOMClient
 	bomDailyAPI      *BOMDailyAPIClient
 	bomHourlyAPI     *BOMHourlyAPIClient
 	openMeteo        []*OpenMeteoClient
@@ -39,25 +38,11 @@ type Scheduler struct {
 	cron             *cron.Cron
 }
 
-type bomIngestTarget struct {
-	client     bomForecastSource
-	run        *store.IngestRun
-	locationID string
-}
-
-type bomFetchOutcome struct {
-	forecasts   []models.Forecast
-	rawBody     string
-	fetchResult *FetchResult
-	err         error
-}
-
 func NewScheduler(store *store.Store, pws *PWS, forecast *ForecastClient, stationIDs []string, loc *time.Location) *Scheduler {
 	return &Scheduler{
 		store:        store,
 		pws:          pws,
 		forecast:     forecast,
-		bom:          NewBOMClient(""),
 		bomDailyAPI:  NewBOMDailyAPIClient(""),
 		bomHourlyAPI: NewBOMHourlyAPIClient(""),
 		openMeteo: []*OpenMeteoClient{
@@ -270,7 +255,7 @@ func (s *Scheduler) ingestForecasts() {
 	forecasts, rawBody, fetchResult, err := s.forecast.Fetch5Day()
 	s.recordForecastIngest(run, "WU", "wu", "forecast/daily/5day", geocode, forecasts, rawBody, fetchResult, err)
 
-	s.ingestBOMForecastSources()
+	s.ingestBOMDailyForecasts()
 
 	s.ensureWeatherImage(forecasts)
 }
@@ -356,45 +341,16 @@ func (s *Scheduler) storeForecastPeriods(run *store.IngestRun, label, source, en
 	return err == nil && storageErr == nil
 }
 
-func (s *Scheduler) ingestBOMForecastSources() {
-	var targets []bomIngestTarget
-	if s.bom != nil {
-		locationID := s.bom.LocationID()
-		run, _ := s.store.StartIngestRun(s.bom.Source(), s.bom.Endpoint(), nil, &locationID)
-		targets = append(targets, bomIngestTarget{client: s.bom, run: run, locationID: locationID})
-	}
-	if s.bomDailyAPI != nil {
-		locationID := s.bomDailyAPI.LocationID()
-		run, _ := s.store.StartIngestRun(s.bomDailyAPI.Source(), s.bomDailyAPI.Endpoint(), nil, &locationID)
-		targets = append(targets, bomIngestTarget{client: s.bomDailyAPI, run: run, locationID: locationID})
-	}
-	if len(targets) == 0 {
+func (s *Scheduler) ingestBOMDailyForecasts() {
+	if s.bomDailyAPI == nil {
 		return
 	}
 
-	log.Println("scheduler: ingesting BOM forecast sources")
-
-	outcomes := make([]bomFetchOutcome, len(targets))
-	var wg sync.WaitGroup
-	for i := range targets {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			forecasts, rawBody, fetchResult, err := targets[i].client.FetchForecasts()
-			outcomes[i] = bomFetchOutcome{
-				forecasts:   forecasts,
-				rawBody:     rawBody,
-				fetchResult: fetchResult,
-				err:         err,
-			}
-		}(i)
-	}
-	wg.Wait()
-
-	for i, target := range targets {
-		outcome := outcomes[i]
-		s.recordForecastIngest(target.run, target.client.Source(), target.client.Source(), target.client.Endpoint(), target.locationID, outcome.forecasts, outcome.rawBody, outcome.fetchResult, outcome.err)
-	}
+	locationID := s.bomDailyAPI.LocationID()
+	run, _ := s.store.StartIngestRun(s.bomDailyAPI.Source(), s.bomDailyAPI.Endpoint(), nil, &locationID)
+	log.Println("scheduler: ingesting BOM daily forecasts")
+	forecasts, rawBody, fetchResult, err := s.bomDailyAPI.FetchForecasts()
+	s.recordForecastIngest(run, s.bomDailyAPI.Source(), s.bomDailyAPI.Source(), s.bomDailyAPI.Endpoint(), locationID, forecasts, rawBody, fetchResult, err)
 }
 
 // checkWeatherImage checks if the current time-of-day image is cached and generates if needed.
