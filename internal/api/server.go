@@ -34,6 +34,7 @@ type Server struct {
 	genMu           sync.Mutex // Prevents concurrent generation of same image
 	emergencyClient *emergency.Client
 	ogImageCache    *imagegen.OGImageCache
+	pushEnabled     bool
 	now             func() time.Time
 }
 
@@ -98,6 +99,11 @@ func (s *Server) EmergencyClient() *emergency.Client {
 	return s.emergencyClient
 }
 
+// SetPushEnabled marks whether APNs Live Activity delivery is configured on this server.
+func (s *Server) SetPushEnabled(enabled bool) {
+	s.pushEnabled = enabled
+}
+
 // Handler returns the HTTP handler with all routes registered.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -122,6 +128,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/forecast", s.handleAPIForecast)
 	mux.HandleFunc("/api/hourly", s.handleAPIHourly)
 	mux.HandleFunc("/api/widget", s.handleAPIWidget)
+	mux.HandleFunc("/api/push/register", s.handleAPIPushRegister)
+	mux.HandleFunc("/api/push/activity-token", s.handleAPIPushActivityToken)
+	mux.HandleFunc("/api/push/dismiss", s.handleAPIPushDismiss)
 
 	// Image endpoints
 	mux.HandleFunc("/weather-image", s.handleWeatherImage)

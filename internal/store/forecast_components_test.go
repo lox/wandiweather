@@ -87,8 +87,8 @@ func TestForecastComponentSchemaMigrationVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrationVersion: %v", err)
 	}
-	if version != 28 {
-		t.Errorf("MigrationVersion = %d, want 28", version)
+	if version < 28 {
+		t.Errorf("MigrationVersion = %d, want >= 28", version)
 	}
 }
 
@@ -134,7 +134,14 @@ func TestMigration28BackfillsForecastComponents(t *testing.T) {
 		t.Fatalf("insert BOM forecast: %v", err)
 	}
 
-	applyMigrationForTest(t, store, migrations[len(migrations)-1], migrations[len(migrations)-1].Description)
+	var migration28 migration
+	for _, m := range migrations {
+		if m.Version == 28 {
+			migration28 = m
+			break
+		}
+	}
+	applyMigrationForTest(t, store, migration28, migration28.Description)
 
 	assertScalarComponent := func(source, period, metric string, want float64) {
 		t.Helper()

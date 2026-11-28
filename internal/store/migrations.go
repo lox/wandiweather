@@ -538,6 +538,41 @@ ALTER TABLE forecasts ADD COLUMN precip_amount_night REAL;
 		Description: "Add normalized forecast component regime",
 		Apply:       createForecastDataRegime,
 	},
+	{
+		Version:     29,
+		Description: "Add APNs push devices and Live Activity state tables",
+		SQL: `
+CREATE TABLE IF NOT EXISTS push_devices (
+	device_id TEXT PRIMARY KEY,
+	push_to_start_token TEXT NOT NULL DEFAULT '',
+	sandbox INTEGER NOT NULL DEFAULT 0,
+	rain_enabled INTEGER NOT NULL DEFAULT 1,
+	rain_threshold_mmh REAL NOT NULL DEFAULT 1.0,
+	smoke_enabled INTEGER NOT NULL DEFAULT 1,
+	smoke_threshold_pm25 REAL NOT NULL DEFAULT 25.0,
+	emergency_enabled INTEGER NOT NULL DEFAULT 1,
+	emergency_radius_km REAL NOT NULL DEFAULT 25.0,
+	frost_enabled INTEGER NOT NULL DEFAULT 0,
+	frost_threshold_c REAL NOT NULL DEFAULT 2.0,
+	frost_mode TEXT NOT NULL DEFAULT 'frost',
+	updated_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_activities (
+	device_id TEXT NOT NULL,
+	event_kind TEXT NOT NULL,
+	activity_token TEXT NOT NULL DEFAULT '',
+	origin TEXT NOT NULL DEFAULT 'auto',
+	state TEXT NOT NULL,
+	started_at DATETIME NOT NULL,
+	last_pushed_at DATETIME,
+	condition_clear_since DATETIME,
+	ended_at DATETIME,
+	PRIMARY KEY (device_id, event_kind),
+	FOREIGN KEY (device_id) REFERENCES push_devices(device_id) ON DELETE CASCADE
+);
+`,
+	},
 }
 
 func createForecastDataRegime(tx *sql.Tx) error {
