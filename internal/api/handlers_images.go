@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,11 +12,58 @@ import (
 	"github.com/lox/wandiweather/internal/imagegen"
 )
 
+var allowedBannerWidths = []int{320, 480, 640, 800, 1024}
+
+func parseBannerOptions(r *http.Request) (width int, asJPEG bool, err error) {
+	if rawW := r.URL.Query().Get("w"); rawW != "" {
+		parsed, err := strconv.Atoi(rawW)
+		if err != nil || parsed < 160 || parsed > 1536 {
+			return 0, false, http.ErrNotSupported
+		}
+		// Snap to nearest preset width so disk cache stays bounded.
+		best := allowedBannerWidths[0]
+		bestDiff := absInt(parsed - best)
+		for _, preset := range allowedBannerWidths[1:] {
+			if diff := absInt(parsed - preset); diff < bestDiff {
+				best = preset
+				bestDiff = diff
+			}
+		}
+		width = best
+	}
+
+	if rawFmt := strings.ToLower(r.URL.Query().Get("format")); rawFmt != "" {
+		switch rawFmt {
+		case "jpg", "jpeg":
+			asJPEG = true
+		case "png":
+			asJPEG = false
+		default:
+			return 0, false, http.ErrNotSupported
+		}
+	}
+
+	return width, asJPEG, nil
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 // handleWeatherImage serves a weather-appropriate header image.
 // It checks cache first, generates on-demand if needed, and returns a placeholder while generating.
 // Supports ?weather=condition_time and ?smoke=level overrides for testing
 // (e.g., ?weather=storm_night&smoke=smoke).
 func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
+	reqWidth, asJPEG, optErr := parseBannerOptions(r)
+	if optErr != nil {
+		http.Error(w, "invalid image parameters", http.StatusBadRequest)
+		return
+	}
+
 	// Get current weather condition and time of day
 	loc := s.loc
 	now := s.nowTime().In(loc)
@@ -43,10 +91,23 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	condition := forecast.ConditionWithTimeAndSmoke(baseCondition, tod, smoke)
+	cacheable := r.URL.Query().Get("k") == string(condition)
+
+	// Fast path: resized variant already cached for exact condition
+	if reqWidth > 0 || asJPEG {
+		cacheWidth := reqWidth
+		if cacheWidth == 0 {
+			cacheWidth = 1536
+		}
+		if data, ok := s.imageCache.GetResized(condition, cacheWidth, asJPEG); ok {
+			s.serveBannerVariant(w, data, asJPEG, cacheable)
+			return
+		}
+	}
 
 	// Try cache first
 	if data, ok := s.imageCache.Get(condition); ok {
-		s.serveBannerImage(w, data)
+		s.serveOrResizeBanner(w, condition, data, reqWidth, asJPEG, cacheable, true)
 		return
 	}
 
@@ -55,7 +116,7 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 		if data, ok := s.imageCache.GetAny(); ok {
 			// Trigger async generation for the correct condition
 			go s.generateAndCache(baseCondition, tod, smoke, now)
-			s.serveBannerImage(w, data)
+			s.serveOrResizeBanner(w, condition, data, reqWidth, asJPEG, false, false)
 			return
 		}
 	}
@@ -71,7 +132,7 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 
 		// Double-check cache after acquiring lock
 		if data, ok := s.imageCache.Get(condition); ok {
-			s.serveBannerImage(w, data)
+			s.serveOrResizeBanner(w, condition, data, reqWidth, asJPEG, cacheable, true)
 			return
 		}
 
@@ -90,7 +151,7 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 			log.Printf("Failed to cache banner: %v", err)
 		}
 
-		s.serveBannerImage(w, data)
+		s.serveOrResizeBanner(w, condition, data, reqWidth, asJPEG, cacheable, true)
 		return
 	}
 
@@ -99,13 +160,50 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "Weather image service unavailable", http.StatusServiceUnavailable)
 }
 
-func (s *Server) serveBannerImage(w http.ResponseWriter, data []byte) {
-	w.Header().Set("Content-Type", "image/png")
-	// The `/weather-image` endpoint uses a stable URL while the underlying image
-	// can change as weather and smoke conditions evolve, so only the server-side
-	// cache should retain it.
-	w.Header().Set("Cache-Control", "no-store")
+func (s *Server) serveOrResizeBanner(w http.ResponseWriter, condition forecast.WeatherCondition, data []byte, reqWidth int, asJPEG bool, cacheable bool, persistResized bool) {
+	if reqWidth == 0 && !asJPEG {
+		if cacheable {
+			s.serveBannerVariant(w, data, false, true)
+			return
+		}
+		s.serveBannerImage(w, data)
+		return
+	}
+
+	targetWidth := reqWidth
+	if targetWidth == 0 {
+		targetWidth = 1536
+	}
+	resized, err := imagegen.ResizeBanner(data, targetWidth, asJPEG)
+	if err != nil {
+		log.Printf("weather-image: resize failed (serving original): %v", err)
+		s.serveBannerImage(w, data)
+		return
+	}
+	if persistResized {
+		if err := s.imageCache.SetResized(condition, targetWidth, asJPEG, resized); err != nil {
+			log.Printf("weather-image: cache resized banner: %v", err)
+		}
+	}
+	s.serveBannerVariant(w, resized, asJPEG, cacheable)
+}
+
+func (s *Server) serveBannerVariant(w http.ResponseWriter, data []byte, asJPEG bool, cacheable bool) {
+	if asJPEG {
+		w.Header().Set("Content-Type", "image/jpeg")
+	} else {
+		w.Header().Set("Content-Type", "image/png")
+	}
+	if cacheable {
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+	} else {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.Write(data)
+}
+
+func (s *Server) serveBannerImage(w http.ResponseWriter, data []byte) {
+	s.serveBannerVariant(w, data, false, false)
 }
 
 // handleOGImage serves a dynamic Open Graph image for social media sharing.

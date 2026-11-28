@@ -1,0 +1,254 @@
+package api
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/lox/wandiweather/internal/ecowitt"
+	"github.com/lox/wandiweather/internal/emergency"
+	"github.com/lox/wandiweather/internal/firedanger"
+	"github.com/lox/wandiweather/internal/forecast"
+	"github.com/lox/wandiweather/internal/models"
+	"github.com/lox/wandiweather/internal/store"
+
+	_ "modernc.org/sqlite"
+)
+
+func TestAPIWidget_ReturnsFlatPayload(t *testing.T) {
+	t.Parallel()
+
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load tz: %v", err)
+	}
+
+	st := store.New(db, loc)
+	if err := st.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	now := time.Now().In(loc)
+
+	// Stations: valley floor + upper (for inversion).
+	if err := st.UpsertStation(models.Station{
+		StationID:     "IWANDI23",
+		Name:          "Wandiligong",
+		Elevation:     380,
+		ElevationTier: "valley_floor",
+		IsPrimary:     true,
+		Active:        true,
+	}); err != nil {
+		t.Fatalf("UpsertStation valley: %v", err)
+	}
+	if err := st.UpsertStation(models.Station{
+		StationID:     "IHARRI6",
+		Name:          "Harrietville Upper",
+		Elevation:     700,
+		ElevationTier: "upper",
+		Active:        true,
+	}); err != nil {
+		t.Fatalf("UpsertStation upper: %v", err)
+	}
+
+	// Observations showing a clear temperature inversion (valley 4.2°C, upper 10.8°C) and light rain.
+	if err := st.InsertObservation(models.Observation{
+		StationID:   "IWANDI23",
+		ObservedAt:  now.Add(-5 * time.Minute).UTC(),
+		Temp:        sql.NullFloat64{Float64: 4.2, Valid: true},
+		Humidity:    sql.NullInt64{Int64: 88, Valid: true},
+		WindSpeed:   sql.NullFloat64{Float64: 8.5, Valid: true},
+		WindDir:     sql.NullInt64{Int64: 315, Valid: true},
+		PrecipRate:  sql.NullFloat64{Float64: 1.4, Valid: true},
+		PrecipTotal: sql.NullFloat64{Float64: 3.2, Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertObservation valley: %v", err)
+	}
+	if err := st.InsertObservation(models.Observation{
+		StationID:  "IHARRI6",
+		ObservedAt: now.Add(-5 * time.Minute).UTC(),
+		Temp:       sql.NullFloat64{Float64: 10.8, Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertObservation upper: %v", err)
+	}
+
+	// Air quality reading.
+	if _, err := st.UpsertAirQualityReadings([]ecowitt.AirQualityReading{{
+		ObservedAt:     now.Add(-4 * time.Minute).UTC(),
+		PM25:           28.5,
+		RealTimeAQI:    86,
+		HasRealTimeAQI: true,
+		Category:       "Moderate",
+		CategoryClass:  "moderate",
+		SourceFieldKey: "pm25_ch1",
+	}}); err != nil {
+		t.Fatalf("UpsertAirQualityReadings: %v", err)
+	}
+
+	// Fire danger.
+	if err := st.UpsertFireDanger(firedanger.DayForecast{
+		Date:         time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC),
+		Rating:       firedanger.RatingHigh,
+		TotalFireBan: true,
+		District:     "North East",
+	}, now.UTC()); err != nil {
+		t.Fatalf("UpsertFireDanger: %v", err)
+	}
+
+	// Active alert.
+	if err := st.UpsertAlert(emergency.Alert{
+		ID:       "alert-1",
+		Category: "Fire",
+		Name:     "Watch & Act",
+		Status:   "Going",
+		Location: "Bright",
+		Distance: 6.4,
+		Severity: emergency.SeverityWatchAct,
+		Created:  now.Add(-10 * time.Minute).UTC(),
+		Updated:  now.Add(-2 * time.Minute).UTC(),
+		Headline: "Bushfire near Bright",
+		URL:      "https://emergency.vic.gov.au/respond/",
+	}, now.UTC()); err != nil {
+		t.Fatalf("UpsertAlert: %v", err)
+	}
+
+	// Seed 2 BOM hourly forecast points.
+	for i := range 2 {
+		start := now.UTC().Truncate(time.Hour).Add(time.Duration(i) * time.Hour)
+		if err := st.InsertForecastPeriod(models.ForecastPeriod{
+			Source:        "bom_hourly_api",
+			FetchedAt:     now.Add(-15 * time.Minute).UTC(),
+			ValidDate:     time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC),
+			DayOfForecast: 0,
+			Period:        "hourly",
+			PeriodStart:   start,
+			PeriodEnd:     start.Add(time.Hour),
+			LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+			RawPeriodKey:  start.Format(time.RFC3339),
+			Components: []models.ForecastComponent{
+				{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: 6.0 + float64(i), Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
+				{Metric: models.ForecastMetricPrecipChance, Value: sql.NullFloat64{Float64: 65, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitPercent, Valid: true}},
+			},
+		}); err != nil {
+			t.Fatalf("InsertForecastPeriod %d: %v", i, err)
+		}
+	}
+
+	srv := NewServer(st, "8080", loc, nil, t.TempDir())
+	srv.now = func() time.Time { return now }
+
+	// Invalid hours returns 400.
+	badReq := httptest.NewRequest(http.MethodGet, "/api/widget?hours=0", nil)
+	badW := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(badW, badReq)
+	if badW.Code != http.StatusBadRequest {
+		t.Fatalf("GET /api/widget?hours=0 status = %d, want 400", badW.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/widget?hours=12", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/widget status = %d, want 200, body=%s", w.Code, w.Body.String())
+	}
+
+	var got WidgetResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode /api/widget: %v", err)
+	}
+
+	if got.Location != "Wandiligong" {
+		t.Fatalf("location = %q, want Wandiligong", got.Location)
+	}
+	if got.Current.Temp == nil || *got.Current.Temp != 4.2 {
+		t.Fatalf("current.temp = %v, want 4.2", got.Current.Temp)
+	}
+	if !got.Current.IsRaining || got.Current.PrecipRate == nil || *got.Current.PrecipRate != 1.4 {
+		t.Fatalf("expected active rain rate 1.4, got %+v", got.Current)
+	}
+	if got.Current.WindDir != "NW" {
+		t.Fatalf("wind_dir = %q, want NW", got.Current.WindDir)
+	}
+	if got.Inversion == nil || !got.Inversion.Active || len(got.Inversion.Stations) != 2 {
+		t.Fatalf("inversion = %+v, want active with 2 stations", got.Inversion)
+	}
+	if got.AirQuality == nil || got.AirQuality.PM25 != 28.5 || got.AirQuality.AQI == nil || *got.AirQuality.AQI != 86 {
+		t.Fatalf("air_quality = %+v, want PM2.5 28.5 / AQI 86", got.AirQuality)
+	}
+	if got.FireDanger == nil || !got.FireDanger.TotalFireBan || got.FireDanger.Rating != string(firedanger.RatingHigh) {
+		t.Fatalf("fire_danger = %+v, want %s + TFB", got.FireDanger, firedanger.RatingHigh)
+	}
+	if len(got.Alerts) != 1 || !got.Alerts[0].Urgent {
+		t.Fatalf("alerts = %+v, want 1 urgent alert", got.Alerts)
+	}
+	if len(got.Hourly) != 2 {
+		t.Fatalf("hourly len = %d, want 2", len(got.Hourly))
+	}
+	if got.Condition.SFSymbol == "" || got.Palette.Background == "" || got.ImageURL == "" {
+		t.Fatalf("missing visual metadata: condition=%+v palette=%+v image_url=%q", got.Condition, got.Palette, got.ImageURL)
+	}
+}
+
+func TestWeatherImage_ResizedJPEGAndCacheKey(t *testing.T) {
+	t.Parallel()
+
+	srv := setupImageTestServer(t, nil)
+	now := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
+	srv.now = func() time.Time { return now }
+
+	// Seed a real 1536x1024 PNG in the cache for clear_cool_day.
+	img := image.NewRGBA(image.Rect(0, 0, 1536, 1024))
+	img.Set(0, 0, color.RGBA{R: 120, G: 160, B: 200, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	cond := forecast.ConditionWithTimeAndSmoke(forecast.ConditionClearCool, forecast.TimeDay, forecast.SmokeClear)
+	if err := srv.imageCache.Set(cond, buf.Bytes()); err != nil {
+		t.Fatalf("seed cache: %v", err)
+	}
+
+	// Bad width returns 400.
+	badW := httptest.NewRecorder()
+	srv.handleWeatherImage(badW, httptest.NewRequest(http.MethodGet, "/weather-image?w=50", nil))
+	if badW.Code != http.StatusBadRequest {
+		t.Fatalf("w=50 status = %d, want 400", badW.Code)
+	}
+
+	// Valid resized JPEG with matching k returns cacheable 640x427 JPEG.
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/weather-image?weather=clear_cool_day&w=600&format=jpg&k="+string(cond), nil)
+	srv.handleWeatherImage(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	if got := w.Header().Get("Content-Type"); got != "image/jpeg" {
+		t.Fatalf("Content-Type = %q, want image/jpeg", got)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "public, max-age=3600" {
+		t.Fatalf("Cache-Control = %q, want public, max-age=3600", got)
+	}
+
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	if format != "jpeg" || cfg.Width != 640 || cfg.Height != 427 {
+		t.Fatalf("got %s %dx%d, want jpeg 640x427 (snapped from 600)", format, cfg.Width, cfg.Height)
+	}
+}
