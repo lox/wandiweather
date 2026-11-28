@@ -1,0 +1,75 @@
+{{if .HasData}}
+<div class="card hourly-card" data-default-readout="{{.SummaryReadout}}">
+    <div class="card-head">
+        <span class="card-title">{{.Title}}</span>
+        <span class="card-meta">{{.SourceMeta}}</span>
+    </div>
+    <div class="hourly-readout" aria-live="polite">{{.SummaryReadout}}</div>
+    <div class="hourly-chart-wrap">
+        <svg class="hourly-svg" viewBox="{{.ViewBox}}" role="img" aria-label="{{.Title}} temperature and 3-hour rain forecast" preserveAspectRatio="xMidYMid meet">
+            <defs>
+                <linearGradient id="hourly-temp-fill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="var(--accent-alt)" stop-opacity="0.22"></stop>
+                    <stop offset="100%" stop-color="var(--accent-alt)" stop-opacity="0.0"></stop>
+                </linearGradient>
+            </defs>
+
+            {{if .MidnightX}}
+            <line class="hourly-midnight-line" x1="{{printf "%.1f" (deref .MidnightX)}}" y1="16" x2="{{printf "%.1f" (deref .MidnightX)}}" y2="{{printf "%.1f" .RainBaselineY}}"></line>
+            {{end}}
+
+            {{range .RainBlocks}}
+            {{if gt .BarHeight 0.0}}
+            <rect class="hourly-rain-bar{{if .HasAmount}} has-amount{{end}}" data-block="{{.Index}}" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .BarY}}" width="{{printf "%.1f" .Width}}" height="{{printf "%.1f" .BarHeight}}" rx="3"></rect>
+            {{end}}
+            {{if .ShowBarLabel}}
+            <text class="hourly-rain-label" data-block="{{.Index}}" x="{{printf "%.1f" .LabelX}}" y="{{printf "%.1f" .LabelY}}" text-anchor="middle">{{.Chance}}%</text>
+            {{end}}
+            {{end}}
+
+            <line class="hourly-baseline" x1="14" y1="{{printf "%.1f" .RainBaselineY}}" x2="426" y2="{{printf "%.1f" .RainBaselineY}}"></line>
+
+            {{if .TempAreaPath}}
+            <path class="hourly-temp-area" d="{{.TempAreaPath}}"></path>
+            {{end}}
+            {{if .TempLinePath}}
+            <path class="hourly-temp-line" d="{{.TempLinePath}}"></path>
+            {{end}}
+
+            {{range .Points}}
+            {{if .HasTemp}}
+            <circle class="hourly-dot{{if .IsCurrent}} is-current{{end}}" data-idx="{{.Index}}" cx="{{printf "%.1f" .X}}" cy="{{printf "%.1f" .TempY}}" r="{{if .IsCurrent}}3.6{{else}}2.1{{end}}"></circle>
+            {{end}}
+            {{end}}
+
+            {{range .Callouts}}
+            <text class="hourly-temp-callout kind-{{.Kind}}" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .Y}}" text-anchor="middle">{{.Label}}</text>
+            {{end}}
+
+            {{range .AxisTicks}}
+            <text class="hourly-axis-label{{if .IsDayBreak}} is-day{{end}}" x="{{printf "%.1f" .X}}" y="{{printf "%.0f" $.AxisLabelY}}" text-anchor="{{.Anchor}}">{{.Label}}</text>
+            {{end}}
+
+            <line class="hourly-scrub-line" x1="0" y1="16" x2="0" y2="{{printf "%.1f" .RainBaselineY}}"></line>
+            <circle class="hourly-scrub-dot" cx="0" cy="0" r="4.4"></circle>
+
+            {{range .Points}}
+            <rect class="hourly-hit" tabindex="0" role="button" aria-label="{{.Readout}}" data-idx="{{.Index}}" data-x="{{printf "%.1f" .X}}" data-y="{{printf "%.1f" .TempY}}" data-has-temp="{{if .HasTemp}}1{{else}}0{{end}}" data-block="{{.BlockIndex}}" data-readout="{{.Readout}}" x="{{printf "%.1f" .SlotX}}" y="0" width="{{printf "%.1f" .SlotWidth}}" height="{{printf "%.0f" $.ViewHeight}}"></rect>
+            {{end}}
+        </svg>
+    </div>
+
+    {{if .WetBlocks}}
+    <div class="hourly-rain-windows" aria-label="3-hour rain windows">
+        <span class="hourly-rain-windows-label">3h rain</span>
+        {{range .WetBlocks}}
+        <button type="button" class="hourly-rain-chip{{if .HasAmount}} has-amount{{end}}" data-block="{{.Index}}" data-readout="{{.Readout}}">
+            <span class="hourly-chip-time">{{.Label}}</span>
+            <span class="hourly-chip-chance">{{.Chance}}%</span>
+            {{if .HasAmount}}<span class="hourly-chip-mm">{{.AmountDisplay}}</span>{{end}}
+        </button>
+        {{end}}
+    </div>
+    {{end}}
+</div>
+{{end}}

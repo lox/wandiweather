@@ -103,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/partials/current", s.handleCurrentPartial)
 	mux.HandleFunc("/partials/chart", s.handleChartPartial)
 	mux.HandleFunc("/partials/forecast", s.handleForecastPartial)
+	mux.HandleFunc("/partials/hourly", s.handleHourlyPartial)
 
 	// API endpoints
 	mux.HandleFunc("/api/current", s.handleAPICurrent)

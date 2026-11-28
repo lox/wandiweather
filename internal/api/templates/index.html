@@ -380,7 +380,205 @@
             color: var(--text);
         }
 
-        /* Today Forecast Card (also hosts future hourly slot) */
+        /* Hourly Forecast Card */
+        .hourly-section {
+            display: block;
+            width: 100%;
+            min-width: 0;
+        }
+        .hourly-section:empty {
+            display: none;
+        }
+        .hourly-card .card-head {
+            margin-bottom: 0.3rem;
+        }
+        .hourly-readout {
+            font-size: 0.78rem;
+            color: var(--text);
+            min-height: 1.25rem;
+            margin-bottom: 0.45rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .hourly-chart-wrap {
+            width: 100%;
+            overflow: hidden;
+        }
+        .hourly-svg {
+            display: block;
+            width: 100%;
+            height: auto;
+            overflow: visible;
+            touch-action: pan-y;
+        }
+        .hourly-baseline {
+            stroke: var(--card-border);
+            stroke-width: 1;
+        }
+        .hourly-midnight-line {
+            stroke: var(--card-border);
+            stroke-width: 1;
+            stroke-dasharray: 3 3;
+        }
+        .hourly-rain-bar {
+            fill: var(--accent);
+            fill-opacity: 0.22;
+            transition: fill-opacity 0.12s ease-out;
+        }
+        .hourly-rain-bar.has-amount {
+            fill-opacity: 0.34;
+        }
+        .hourly-rain-bar.is-active {
+            fill-opacity: 0.58;
+        }
+        .hourly-rain-label {
+            font-size: 9.5px;
+            font-weight: 600;
+            fill: var(--accent);
+            pointer-events: none;
+            transition: opacity 0.12s ease-out;
+        }
+        .hourly-temp-area {
+            fill: url(#hourly-temp-fill);
+            pointer-events: none;
+        }
+        .hourly-temp-line {
+            fill: none;
+            stroke: var(--accent-alt);
+            stroke-width: 2.2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            pointer-events: none;
+        }
+        .hourly-dot {
+            fill: var(--card);
+            stroke: var(--accent-alt);
+            stroke-width: 1.6;
+            pointer-events: none;
+        }
+        .hourly-dot.is-current {
+            fill: var(--accent-alt);
+            stroke: var(--card);
+            stroke-width: 1.8;
+        }
+        .hourly-temp-callout {
+            font-size: 10.5px;
+            font-weight: 600;
+            fill: var(--text);
+            pointer-events: none;
+        }
+        .hourly-temp-callout.kind-peak {
+            fill: var(--accent-alt);
+        }
+        .hourly-temp-callout.kind-trough {
+            fill: var(--accent);
+        }
+        .hourly-axis-label {
+            font-size: 9.5px;
+            fill: var(--text-muted);
+            pointer-events: none;
+        }
+        .hourly-axis-label.is-day {
+            font-weight: 600;
+            fill: var(--text);
+        }
+        .hourly-scrub-line {
+            stroke: var(--text-muted);
+            stroke-width: 1;
+            stroke-dasharray: 2 2;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .hourly-scrub-dot {
+            fill: var(--accent-alt);
+            stroke: var(--card);
+            stroke-width: 2;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .hourly-card.is-scrubbing .hourly-scrub-line,
+        .hourly-card.is-scrubbing .hourly-scrub-dot.has-temp {
+            opacity: 1;
+        }
+        .hourly-hit {
+            fill: transparent;
+            cursor: crosshair;
+            outline: none;
+        }
+        .hourly-hit:focus-visible {
+            fill: color-mix(in srgb, var(--accent) 10%, transparent);
+        }
+        .hourly-rain-windows {
+            display: flex;
+            flex-wrap: nowrap;
+            align-items: center;
+            gap: 0.35rem;
+            margin-top: 0.6rem;
+            padding-top: 0.6rem;
+            padding-right: 1.25rem;
+            border-top: 1px solid var(--card-border);
+            overflow-x: auto;
+            scrollbar-width: none;
+            -webkit-overflow-scrolling: touch;
+            -webkit-mask-image: linear-gradient(to right, #000 0%, #000 92%, transparent 100%);
+            mask-image: linear-gradient(to right, #000 0%, #000 92%, transparent 100%);
+        }
+        .hourly-rain-windows::-webkit-scrollbar {
+            display: none;
+        }
+        .hourly-rain-windows-label {
+            font-size: 0.68rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            margin-right: 0.15rem;
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
+        .hourly-rain-chip {
+            display: inline-flex;
+            align-items: center;
+            flex-shrink: 0;
+            gap: 0.3rem;
+            padding: 0.22rem 0.52rem;
+            border-radius: 999px;
+            border: 1px solid var(--card-border);
+            background: var(--chip);
+            color: var(--text-muted);
+            font: inherit;
+            font-size: 0.72rem;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: border-color 0.12s ease-out, background 0.12s ease-out;
+        }
+        .hourly-rain-chip.has-amount {
+            border-color: color-mix(in srgb, var(--accent) 38%, var(--card-border));
+        }
+        .hourly-rain-chip:hover,
+        .hourly-rain-chip.is-active {
+            border-color: var(--accent);
+            background: color-mix(in srgb, var(--accent) 14%, var(--card));
+            color: var(--text);
+        }
+        .hourly-rain-chip:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 1px;
+        }
+        .hourly-chip-time {
+            color: var(--text);
+            font-weight: 500;
+        }
+        .hourly-chip-chance {
+            color: var(--accent);
+            font-weight: 600;
+        }
+        .hourly-chip-mm {
+            color: var(--text-muted);
+        }
+
+        /* Today Forecast Card */
         .text-btn {
             background: none;
             border: 0;
@@ -786,6 +984,118 @@
                 btn.textContent = next ? 'Hide math' : 'Bias calc';
             }
         }
+
+        function clearHourlyHighlight(card) {
+            if (!card) return;
+            card.classList.remove('is-scrubbing');
+            var readout = card.querySelector('.hourly-readout');
+            if (readout) readout.textContent = card.dataset.defaultReadout || '';
+            var dot = card.querySelector('.hourly-scrub-dot');
+            if (dot) dot.classList.remove('has-temp');
+            card.querySelectorAll('.hourly-rain-bar.is-active, .hourly-rain-chip.is-active').forEach(function(el) {
+                el.classList.remove('is-active');
+            });
+        }
+
+        function highlightHourlyPoint(card, hit) {
+            if (!card || !hit) return;
+            var x = hit.dataset.x;
+            var y = hit.dataset.y;
+            var block = hit.dataset.block;
+            var line = card.querySelector('.hourly-scrub-line');
+            var dot = card.querySelector('.hourly-scrub-dot');
+            var readout = card.querySelector('.hourly-readout');
+            if (line) {
+                line.setAttribute('x1', x);
+                line.setAttribute('x2', x);
+            }
+            if (dot) {
+                dot.setAttribute('cx', x);
+                dot.setAttribute('cy', y);
+                dot.classList.toggle('has-temp', hit.dataset.hasTemp === '1');
+            }
+            if (readout) {
+                readout.textContent = hit.dataset.readout || card.dataset.defaultReadout || '';
+            }
+            card.classList.add('is-scrubbing');
+            card.querySelectorAll('.hourly-rain-bar, .hourly-rain-chip').forEach(function(el) {
+                el.classList.toggle('is-active', el.dataset.block === block);
+            });
+        }
+
+        function highlightHourlyBlock(card, chip) {
+            if (!card || !chip) return;
+            var block = chip.dataset.block;
+            card.classList.remove('is-scrubbing');
+            var dot = card.querySelector('.hourly-scrub-dot');
+            if (dot) dot.classList.remove('has-temp');
+            var readout = card.querySelector('.hourly-readout');
+            if (readout) {
+                readout.textContent = chip.dataset.readout || card.dataset.defaultReadout || '';
+            }
+            card.querySelectorAll('.hourly-rain-bar, .hourly-rain-chip').forEach(function(el) {
+                el.classList.toggle('is-active', el.dataset.block === block);
+            });
+        }
+
+        document.body.addEventListener('pointerover', function(e) {
+            if (e.pointerType === 'touch' || !e.target || !e.target.closest) return;
+            var hit = e.target.closest('.hourly-hit');
+            if (hit) {
+                highlightHourlyPoint(hit.closest('.hourly-card'), hit);
+                return;
+            }
+            var chip = e.target.closest('.hourly-rain-chip');
+            if (chip) {
+                highlightHourlyBlock(chip.closest('.hourly-card'), chip);
+            }
+        });
+
+        document.body.addEventListener('click', function(e) {
+            if (!e.target || !e.target.closest) return;
+            var hit = e.target.closest('.hourly-hit');
+            if (hit) {
+                highlightHourlyPoint(hit.closest('.hourly-card'), hit);
+                return;
+            }
+            var chip = e.target.closest('.hourly-rain-chip');
+            if (chip) {
+                highlightHourlyBlock(chip.closest('.hourly-card'), chip);
+                return;
+            }
+            document.querySelectorAll('.hourly-card').forEach(clearHourlyHighlight);
+        });
+
+        document.body.addEventListener('focusin', function(e) {
+            if (!e.target || !e.target.closest) return;
+            var hit = e.target.closest('.hourly-hit');
+            if (hit) {
+                highlightHourlyPoint(hit.closest('.hourly-card'), hit);
+                return;
+            }
+            var chip = e.target.closest('.hourly-rain-chip');
+            if (chip) {
+                highlightHourlyBlock(chip.closest('.hourly-card'), chip);
+            }
+        });
+
+        document.body.addEventListener('pointerout', function(e) {
+            if (e.pointerType === 'touch' || !e.target || !e.target.closest) return;
+            var card = e.target.closest('.hourly-card');
+            if (!card) return;
+            if (!e.relatedTarget || !card.contains(e.relatedTarget)) {
+                clearHourlyHighlight(card);
+            }
+        });
+
+        document.body.addEventListener('focusout', function(e) {
+            if (!e.target || !e.target.closest) return;
+            var card = e.target.closest('.hourly-card');
+            if (!card) return;
+            if (!e.relatedTarget || !card.contains(e.relatedTarget)) {
+                clearHourlyHighlight(card);
+            }
+        });
 
         document.body.addEventListener('htmx:afterSwap', function(e) {
             if (e.detail.target && e.detail.target.id === 'current') {
