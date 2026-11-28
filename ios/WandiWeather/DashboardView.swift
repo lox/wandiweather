@@ -1,0 +1,670 @@
+import Charts
+import SwiftUI
+
+struct RootTabView: View {
+    @Bindable var store: WeatherStore
+
+    var body: some View {
+        TabView(selection: $store.selectedTab) {
+            Tab("Valley", systemImage: "mountain.2.fill", value: .valley) {
+                ValleyDashboardView(store: store)
+            }
+            Tab("Widgets", systemImage: "square.grid.2x2.fill", value: .widgets) {
+                WidgetsPreviewTab(store: store)
+            }
+            Tab("Live", systemImage: "waveform.path.ecg.rectangle.fill", value: .live) {
+                LiveActivityTab(store: store)
+            }
+        }
+        .tint(store.weather.palette.accentColor)
+    }
+}
+
+struct ValleyDashboardView: View {
+    @Bindable var store: WeatherStore
+    @State private var selectedHour: HourlyForecastPoint?
+    @State private var webSheetURL: URL?
+    @State private var showAllIncidents = false
+
+    var body: some View {
+        let w = store.weather
+        let palette = w.palette
+        let urgentAlerts = w.alerts.filter(\.urgent)
+        let localAlerts = w.alerts.filter { !$0.urgent }
+
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    if !urgentAlerts.isEmpty {
+                        alertsSection(urgentAlerts)
+                    }
+
+                    heroPostcard(snapshot: store.snapshot)
+
+                    if !localAlerts.isEmpty {
+                        localAlertsBar(localAlerts, palette: palette)
+                    }
+
+                    if !w.hourly.isEmpty {
+                        hourlyCard(w: w, palette: palette)
+                    }
+
+                    telemetryGrid(w: w, palette: palette)
+
+                    if let inv = w.inversion {
+                        inversionCard(inv: inv, palette: palette)
+                    }
+
+                    if !w.daily.isEmpty {
+                        dailyForecastCard(days: w.daily, palette: palette)
+                    }
+
+                    webLinksFooter(palette: palette)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .background(palette.backgroundColor.ignoresSafeArea())
+            .refreshable {
+                await store.refresh()
+            }
+            .navigationTitle("WandiWeather")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await store.refresh() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(store.isLoading)
+                }
+            }
+            .sheet(item: $webSheetURL) { url in
+                SafariView(url: url)
+                    .ignoresSafeArea()
+            }
+        }
+    }
+
+    // MARK: - Alerts
+
+    private func alertsSection(_ alerts: [WidgetAlert]) -> some View {
+        VStack(spacing: 8) {
+            ForEach(alerts) { alert in
+                alertRow(alert)
+            }
+        }
+    }
+
+    private func localAlertsBar(_ alerts: [WidgetAlert], palette: WidgetPalette) -> some View {
+        VStack(spacing: 8) {
+            Button {
+                withAnimation(.snappy) { showAllIncidents.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(Color(hex: "#c2410c"))
+                    Text("\(alerts.count) VicEmergency \(alerts.count == 1 ? "notice" : "notices") nearby")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.textColor)
+                    if let first = alerts.first {
+                        Text("· \(first.displayTitle) (\(Int(first.distanceKM.rounded())) km)")
+                            .font(.caption)
+                            .foregroundStyle(palette.textMutedColor)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: showAllIncidents ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.textMutedColor)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#c2410c").opacity(0.35), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            if showAllIncidents {
+                ForEach(alerts) { alert in
+                    alertRow(alert)
+                }
+            }
+        }
+    }
+
+    private func alertRow(_ alert: WidgetAlert) -> some View {
+        Button {
+            if let raw = alert.url, let url = URL(string: raw) {
+                webSheetURL = url
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(alert.displayTitle) · \(alert.location ?? "Nearby") (\(Int(alert.distanceKM.rounded())) km)")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                    if let headline = alert.headline, !headline.isEmpty {
+                        Text(headline)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(2)
+                    }
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+            .padding(12)
+            .background(
+                alert.urgent ? Color(hex: "#b91c1c") : Color(hex: "#c2410c"),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Watercolor Hero Postcard
+
+    private func heroPostcard(snapshot: WandiSnapshot) -> some View {
+        let w = snapshot.response
+        return ZStack(alignment: .bottomLeading) {
+            WatercolorBackdropView(imageData: snapshot.watercolorImageData, palette: w.palette, scrimOpacity: 0.56)
+                .frame(height: 248)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("WANDILIGONG VALLEY")
+                            .font(.caption2.weight(.bold))
+                            .tracking(1.0)
+                            .foregroundStyle(.white.opacity(0.88))
+                        Text(WandiClock.shortTime(w.updatedAt))
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    Spacer()
+                    if let fd = w.fireDanger {
+                        HStack(spacing: 4) {
+                            Image(systemName: "flame.fill")
+                                .font(.caption2.weight(.bold))
+                            Text(fd.totalFireBan ? "TFB · \(fd.displayRating)" : fd.displayRating)
+                                .font(.caption2.weight(.bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            (fd.totalFireBan ? Color(hex: "#b91c1c") : Color.black.opacity(0.45)),
+                            in: Capsule()
+                        )
+                    }
+                }
+
+                Spacer()
+
+                HStack(alignment: .lastTextBaseline, spacing: 8) {
+                    Text(w.formattedTempPrecise)
+                        .font(.system(size: 56, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Image(systemName: w.condition.sfSymbol)
+                                .symbolRenderingMode(.multicolor)
+                            Text(w.condition.label)
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        HStack(spacing: 8) {
+                            if let hl = w.highLowText {
+                                Text(hl)
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white.opacity(0.9))
+                            }
+                            if let feels = w.current.feelsLike {
+                                Text(String(format: "Feels %.0f°", feels))
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.82))
+                            }
+                        }
+                    }
+                    Spacer()
+                }
+
+                if !w.statusPills.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(w.statusPills) { pill in
+                                Label(pill.text, systemImage: pill.icon)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(pill.tone.backgroundColor.opacity(0.92), in: Capsule())
+                            }
+                        }
+                    }
+                }
+
+                if let narrative = w.today?.narrative, !narrative.isEmpty {
+                    Text(narrative)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(2)
+                }
+            }
+            .padding(16)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+    }
+
+    // MARK: - Hourly Chart Card
+
+    private func hourlyCard(w: WidgetResponse, palette: WidgetPalette) -> some View {
+        let points = Array(w.hourly.prefix(18))
+        let temps = points.compactMap(\.temp)
+        let minT = (temps.min() ?? 5) - 2
+        let maxT = (temps.max() ?? 20) + 2
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("HOURLY · BOM 3H RAIN")
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.6)
+                    .foregroundStyle(palette.textMutedColor)
+                Spacer()
+                if let pt = selectedHour {
+                    Text(hourReadout(pt))
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.accentColor)
+                } else if let wet = w.nextWetWindow {
+                    Text("Next rain: \(wet.chance)%\(wet.amountDisplay.map { " (\($0))" } ?? "")")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accentColor)
+                } else {
+                    Text("Mostly dry next 18h")
+                        .font(.caption)
+                        .foregroundStyle(palette.textMutedColor)
+                }
+            }
+
+            Chart {
+                ForEach(points) { pt in
+                    if let chance = pt.precipChance, chance >= 15 {
+                        let barTop = minT + (Double(chance) / 100.0) * (maxT - minT) * 0.65
+                        BarMark(
+                            x: .value("Hour", pt.time, unit: .hour),
+                            yStart: .value("Base", minT),
+                            yEnd: .value("Rain", barTop)
+                        )
+                        .foregroundStyle(palette.accentColor.opacity(0.28))
+                        .cornerRadius(3)
+                    }
+                    if let temp = pt.temp {
+                        AreaMark(
+                            x: .value("Hour", pt.time, unit: .hour),
+                            yStart: .value("Floor", minT),
+                            yEnd: .value("Temp", temp)
+                        )
+                        .interpolationMethod(.catmullRom)
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [palette.accentAltColor.opacity(0.24), palette.accentAltColor.opacity(0.02)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        LineMark(
+                            x: .value("Hour", pt.time, unit: .hour),
+                            y: .value("Temp", temp)
+                        )
+                        .interpolationMethod(.catmullRom)
+                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .foregroundStyle(palette.accentAltColor)
+                    }
+                }
+                if let sel = selectedHour, let t = sel.temp {
+                    RuleMark(x: .value("Selected", sel.time))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .foregroundStyle(palette.textMutedColor)
+                    PointMark(x: .value("Selected", sel.time), y: .value("Temp", t))
+                        .foregroundStyle(palette.accentAltColor)
+                        .symbolSize(55)
+                }
+            }
+            .chartYScale(domain: minT...maxT)
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { val in
+                    AxisGridLine().foregroundStyle(palette.cardBorderColor.opacity(0.6))
+                    AxisValueLabel {
+                        if let d = val.as(Double.self) {
+                            Text("\(Int(d.rounded()))°")
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(palette.textMutedColor)
+                        }
+                    }
+                }
+            }
+            .chartXAxis {
+                AxisMarks(values: .stride(by: .hour, count: 3)) { val in
+                    AxisValueLabel {
+                        if let date = val.as(Date.self) {
+                            Text(WandiClock.hourLabel(date))
+                                .font(.caption2)
+                                .foregroundStyle(palette.textMutedColor)
+                        }
+                    }
+                }
+            }
+            .chartOverlay { proxy in
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(.clear)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    guard let plotFrame = proxy.plotFrame else { return }
+                                    let xPos = value.location.x - geo[plotFrame].origin.x
+                                    if let date: Date = proxy.value(atX: xPos) {
+                                        selectedHour = points.min(by: {
+                                            abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date))
+                                        })
+                                    }
+                                }
+                                .onEnded { _ in selectedHour = nil }
+                        )
+                }
+            }
+            .frame(height: 150)
+
+            let wetWindows = w.rainWindows.filter { $0.chance >= 20 || $0.maxMM > 0 }
+            if !wetWindows.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(wetWindows.prefix(6)) { win in
+                            HStack(spacing: 4) {
+                                Text(WandiClock.hourLabel(win.start))
+                                    .font(.caption2.weight(.semibold))
+                                Text("\(win.chance)%")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(palette.accentColor)
+                                if let mm = win.amountDisplay {
+                                    Text(mm)
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.textMutedColor)
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(palette.backgroundColor, in: Capsule())
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
+        )
+    }
+
+    private func hourReadout(_ pt: HourlyForecastPoint) -> String {
+        let timeStr = WandiClock.hourLabel(pt.time)
+        let tempStr = pt.temp.map { String(format: "%.1f°", $0) } ?? "--°"
+        let rainStr = pt.precipChance.map { "\($0)% rain" } ?? ""
+        return [timeStr, tempStr, rainStr].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    // MARK: - Telemetry Grid
+
+    private func telemetryGrid(w: WidgetResponse, palette: WidgetPalette) -> some View {
+        let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return LazyVGrid(columns: cols, spacing: 10) {
+            metricTile(
+                title: "AIR QUALITY",
+                value: w.airQuality.map { String(format: "%.1f µg/m³", $0.pm25) } ?? "—",
+                subtitle: w.airQuality.map { "\($0.category)\($0.aqi.map { " · AQI \($0)" } ?? "")" } ?? "Ecowitt offline",
+                icon: "aqi.medium",
+                palette: palette
+            )
+            metricTile(
+                title: "WIND",
+                value: w.current.windSpeed.map { String(format: "%.0f km/h %@", $0, w.current.windDir ?? "") } ?? "Calm",
+                subtitle: w.current.windGust.map { String(format: "Gusts %.0f km/h", $0) } ?? "Valley floor",
+                icon: "wind",
+                palette: palette
+            )
+            metricTile(
+                title: "RAINFALL",
+                value: String(format: "%.1f mm", w.current.precipToday ?? 0),
+                subtitle: w.today?.rain7d.map { String(format: "7d: %.1f mm · 30d: %.0f mm", $0, w.today?.rain30d ?? 0) } ?? "Today",
+                icon: "drop.fill",
+                palette: palette
+            )
+            metricTile(
+                title: "HUMIDITY & MOON",
+                value: w.current.humidity.map { "\($0)%" } ?? "—",
+                subtitle: w.moon.map { "\($0.emoji) \($0.phase)" } ?? (w.current.pressure.map { String(format: "%.0f hPa", $0) } ?? ""),
+                icon: "humidity.fill",
+                palette: palette
+            )
+        }
+    }
+
+    private func metricTile(title: String, value: String, subtitle: String, icon: String, palette: WidgetPalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.accentColor)
+                Text(title)
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.4)
+                    .foregroundStyle(palette.textMutedColor)
+            }
+            Text(value)
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(palette.textColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(subtitle)
+                .font(.caption2)
+                .foregroundStyle(palette.textMutedColor)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Elevation & Inversion Card
+
+    private func inversionCard(inv: WidgetInversion, palette: WidgetPalette) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(
+                    inv.active ? String(format: "TEMPERATURE INVERSION (+%.1f°C)", inv.strength) : "VALLEY ELEVATION PROFILE",
+                    systemImage: "mountain.2.fill"
+                )
+                .font(.caption2.weight(.bold))
+                .tracking(0.5)
+                .foregroundStyle(inv.active ? Color(hex: "#6366f1") : palette.textMutedColor)
+                Spacer()
+            }
+
+            HStack(spacing: 10) {
+                elevationPill(name: "Valley Floor", elev: "~380m", temp: inv.valleyAvg, highlight: inv.active, palette: palette)
+                elevationPill(name: "Mid-Slope", elev: "~520m", temp: inv.midAvg > 0 ? inv.midAvg : (inv.valleyAvg + inv.upperAvg) / 2, highlight: false, palette: palette)
+                elevationPill(name: "Upper Ridge", elev: "~710m", temp: inv.upperAvg, highlight: inv.active, palette: palette)
+            }
+
+            if let stations = inv.stations, !stations.isEmpty {
+                Divider().overlay(palette.cardBorderColor)
+                ForEach(stations.sorted(by: { $0.elevation > $1.elevation })) { st in
+                    HStack {
+                        Text(st.name)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.textColor)
+                        Text("\(Int(st.elevation))m")
+                            .font(.caption2)
+                            .foregroundStyle(palette.textMutedColor)
+                        Spacer()
+                        Text(st.temp.map { String(format: "%.1f°", $0) } ?? "—")
+                            .font(.caption.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.textColor)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(inv.active ? Color(hex: "#6366f1").opacity(0.6) : palette.cardBorderColor, lineWidth: 1)
+        )
+    }
+
+    private func elevationPill(name: String, elev: String, temp: Double, highlight: Bool, palette: WidgetPalette) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.textMutedColor)
+            Text(String(format: "%.1f°", temp))
+                .font(.headline.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(highlight ? palette.accentAltColor : palette.textColor)
+            Text(elev)
+                .font(.caption2)
+                .foregroundStyle(palette.textMutedColor)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(palette.backgroundColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    // MARK: - 5-Day Forecast Card
+
+    private func dailyForecastCard(days: [WidgetDailyDay], palette: WidgetPalette) -> some View {
+        let allMins = days.compactMap(\.tempMin)
+        let allMaxs = days.compactMap(\.tempMax)
+        let globalMin = allMins.min() ?? 0
+        let globalMax = max(globalMin + 1, allMaxs.max() ?? 30)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("5-DAY FORECAST (BIAS-CORRECTED)")
+                .font(.caption2.weight(.bold))
+                .tracking(0.5)
+                .foregroundStyle(palette.textMutedColor)
+
+            ForEach(days) { day in
+                HStack(spacing: 10) {
+                    Text(day.isToday ? "Today" : day.dayName)
+                        .font(.subheadline.weight(day.isToday ? .bold : .medium))
+                        .foregroundStyle(palette.textColor)
+                        .frame(width: 48, alignment: .leading)
+
+                    if let chance = day.precipChance, chance >= 20 {
+                        Label("\(chance)%", systemImage: "drop.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accentColor)
+                            .frame(width: 52, alignment: .leading)
+                    } else {
+                        Text("Dry")
+                            .font(.caption)
+                            .foregroundStyle(palette.textMutedColor)
+                            .frame(width: 52, alignment: .leading)
+                    }
+
+                    Text(day.tempMin.map { "\(Int($0.rounded()))°" } ?? "—")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.textMutedColor)
+                        .frame(width: 28, alignment: .trailing)
+
+                    GeometryReader { geo in
+                        let lo = day.tempMin ?? globalMin
+                        let hi = day.tempMax ?? globalMax
+                        let startFrac = max(0, (lo - globalMin) / (globalMax - globalMin))
+                        let widthFrac = max(0.08, (hi - lo) / (globalMax - globalMin))
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(palette.cardBorderColor.opacity(0.6))
+                            Capsule()
+                                .fill(LinearGradient(colors: [palette.accentColor, palette.accentAltColor], startPoint: .leading, endPoint: .trailing))
+                                .frame(width: geo.size.width * widthFrac)
+                                .offset(x: geo.size.width * startFrac)
+                        }
+                    }
+                    .frame(height: 6)
+
+                    Text(day.tempMax.map { "\(Int($0.rounded()))°" } ?? "—")
+                        .font(.caption.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.textColor)
+                        .frame(width: 28, alignment: .trailing)
+                }
+            }
+        }
+        .padding(14)
+        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
+        )
+    }
+
+    private func webLinksFooter(palette: WidgetPalette) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                webSheetURL = URL(string: "https://wandiweather.com/accuracy")
+            } label: {
+                Label("Forecast Accuracy", systemImage: "chart.bar.xaxis")
+                    .font(.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorderColor, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                webSheetURL = URL(string: "https://wandiweather.com/data")
+            } label: {
+                Label("Station Health", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorderColor, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(palette.textColor)
+    }
+}
+
+extension URL: @retroactive Identifiable {
+    public var id: String { absoluteString }
+}

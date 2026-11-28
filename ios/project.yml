@@ -1,0 +1,108 @@
+name: WandiWeather
+options:
+  bundleIdPrefix: com.wandiweather
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+targets:
+  WandiWeather:
+    type: application
+    platform: iOS
+    sources:
+      - path: WandiWeather
+      - path: Shared
+    info:
+      path: WandiWeather/Info.plist
+      properties:
+        CFBundleDisplayName: WandiWeather
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: com.wandiweather.app
+            CFBundleURLSchemes:
+              - wandiweather
+    entitlements:
+      path: WandiWeather/WandiWeather.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.wandiweather.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wandiweather.app
+        INFOPLIST_FILE: WandiWeather/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_STRICT_CONCURRENCY: minimal
+    dependencies:
+      - target: WandiWeatherWidgets
+        embed: true
+        codeSign: true
+
+  WandiWeatherWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: WandiWeatherWidgets
+      - path: Shared
+    info:
+      path: WandiWeatherWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: WandiWeather Widgets
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: WandiWeatherWidgets/WandiWeatherWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.wandiweather.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wandiweather.app.widgets
+        INFOPLIST_FILE: WandiWeatherWidgets/Info.plist
+        SKIP_INSTALL: YES
+        SWIFT_STRICT_CONCURRENCY: minimal
+
+  WandiWeatherTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: WandiWeatherTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wandiweather.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: minimal
+    dependencies:
+      - target: WandiWeather
+
+schemes:
+  WandiWeather:
+    build:
+      targets:
+        WandiWeather: all
+        WandiWeatherWidgets: all
+        WandiWeatherTests: [test]
+    test:
+      targets:
+        - WandiWeatherTests

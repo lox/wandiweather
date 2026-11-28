@@ -3,3 +3,5 @@ data/
 mise.local.toml
 /wandiweather
 .amp/portals/*
+xcuserdata/
+DerivedData/
