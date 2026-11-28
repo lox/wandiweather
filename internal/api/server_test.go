@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1201,6 +1202,118 @@ func TestCurrentPartial_RendersZeroAndSubZeroValleyTemp(t *testing.T) {
 			}
 			if !strings.Contains(w.Body.String(), tc.wantHTML) {
 				t.Errorf("body missing %q; got:\n%s", tc.wantHTML, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestAPICurrent_InversionUsesStationElevations(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		valleyElevs  []float64
+		valleyTemps  []float64
+		upperElev    float64
+		upperTemp    float64
+		wantActive   bool
+		wantStrength float64
+	}{
+		{
+			name:         "normal lapse rate is not an inversion",
+			valleyElevs:  []float64{386, 313},
+			valleyTemps:  []float64{20.0, 20.0},
+			upperElev:    464,
+			upperTemp:    19.25,
+			wantActive:   false,
+			wantStrength: (19.25 - 20.0) + ((464.0 - 349.5) / 1000.0 * 6.5),
+		},
+		{
+			name:         "real inversion with Smoko elevation triggers above threshold",
+			valleyElevs:  []float64{386, 313},
+			valleyTemps:  []float64{4.0, 4.0},
+			upperElev:    464,
+			upperTemp:    5.5,
+			wantActive:   true,
+			wantStrength: 1.5 + ((464.0 - 349.5) / 1000.0 * 6.5),
+		},
+		{
+			name:         "mild warming below threshold stays inactive",
+			valleyElevs:  []float64{386, 313},
+			valleyTemps:  []float64{4.0, 4.0},
+			upperElev:    464,
+			upperTemp:    5.0,
+			wantActive:   false,
+			wantStrength: 1.0 + ((464.0 - 349.5) / 1000.0 * 6.5),
+		},
+		{
+			name:         "isothermal across large elevation delta is not an inversion",
+			valleyElevs:  []float64{380},
+			valleyTemps:  []float64{10.0},
+			upperElev:    700,
+			upperTemp:    10.0,
+			wantActive:   false,
+			wantStrength: (700.0 - 380.0) / 1000.0 * 6.5,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			s, loc := setupTestStore(t)
+			now := time.Date(2026, 7, 15, 6, 0, 0, 0, loc)
+			for i, elev := range tc.valleyElevs {
+				id := "IWANDI23"
+				if i > 0 {
+					id = "IBRIGH180"
+				}
+				if err := s.UpsertStation(models.Station{
+					StationID:     id,
+					Name:          id,
+					Elevation:     elev,
+					ElevationTier: "valley_floor",
+					IsPrimary:     i == 0,
+					Active:        true,
+				}); err != nil {
+					t.Fatalf("UpsertStation %s: %v", id, err)
+				}
+				insertObservation(t, s, id, now.Add(-5*time.Minute), tc.valleyTemps[i])
+			}
+			if err := s.UpsertStation(models.Station{
+				StationID:     "ISMOKO2",
+				Name:          "Smoko",
+				Elevation:     tc.upperElev,
+				ElevationTier: "upper",
+				Active:        true,
+			}); err != nil {
+				t.Fatalf("UpsertStation ISMOKO2: %v", err)
+			}
+			insertObservation(t, s, "ISMOKO2", now.Add(-5*time.Minute), tc.upperTemp)
+
+			srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+			srv.SetNowFunc(func() time.Time { return now })
+
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/current", nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", w.Code)
+			}
+
+			var resp struct {
+				Inversion *api.InversionStatus `json:"Inversion"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if resp.Inversion == nil {
+				t.Fatal("expected non-nil Inversion")
+			}
+			if resp.Inversion.Active != tc.wantActive {
+				t.Errorf("Inversion.Active = %v, want %v (strength=%.3f)", resp.Inversion.Active, tc.wantActive, resp.Inversion.Strength)
+			}
+			if math.Abs(resp.Inversion.Strength-tc.wantStrength) > 1e-6 {
+				t.Errorf("Inversion.Strength = %.4f, want %.4f", resp.Inversion.Strength, tc.wantStrength)
 			}
 		})
 	}

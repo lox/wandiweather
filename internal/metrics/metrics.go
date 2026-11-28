@@ -22,20 +22,4 @@ var (
 		},
 		[]string{"station", "endpoint"},
 	)
-
-	ObservationsIngested = promauto.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "wandiweather_observations_ingested_total",
-			Help: "Total observations successfully ingested",
-		},
-		[]string{"station"},
-	)
-
-	ForecastsIngested = promauto.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "wandiweather_forecasts_ingested_total",
-			Help: "Total forecasts successfully ingested",
-		},
-		[]string{"station"},
-	)
 )
