@@ -1,0 +1,629 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0045FE0DBEB5BFB4BBAA69E3 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A98CD5D8389F998D334F6B8 /* DashboardView.swift */; };
+		14490ABD99E789545AFF7B9B /* WidgetsPreviewTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = F536EDD193B45E4F43CE6CDE /* WidgetsPreviewTab.swift */; };
+		293B6FD9B3C352B4617EEB53 /* WandiAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3813E8375DF9D1BE43AE42B7 /* WandiAppIntents.swift */; };
+		33A2814147A93E9A8565689F /* LiveActivityTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62364ABBE0D36847FF16D0B /* LiveActivityTab.swift */; };
+		43D7F05A34D530C84649496A /* WeatherStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1934278FC2058434D9409088 /* WeatherStore.swift */; };
+		4EBF229B19C85B6F3BE9E240 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED2581E2D1E9DE5FFCC532F /* Theme.swift */; };
+		5638F3C5F9B2FBFCF9C792F3 /* WandiWeatherActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65A5F5126D270B888D55E072 /* WandiWeatherActivityAttributes.swift */; };
+		651DB0CA7290C9E19A749530 /* WandiWeatherActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65A5F5126D270B888D55E072 /* WandiWeatherActivityAttributes.swift */; };
+		6AB51D211FE97F359EC70504 /* WidgetSharedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13621378D0D16EF2AC817953 /* WidgetSharedState.swift */; };
+		70630E1854AD42E3C773C633 /* WandiAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3813E8375DF9D1BE43AE42B7 /* WandiAppIntents.swift */; };
+		72384A7CD9E362EE1E51737B /* WandiWeatherWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5582E0552DACB6D8BE0FE5 /* WandiWeatherWidgetsBundle.swift */; };
+		797B354B64A9520859E0CB25 /* WandiWeatherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A3F8376162D963099A5678 /* WandiWeatherTests.swift */; };
+		87F1A0BFDEF0AE85A347AA2B /* WandiWeatherWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = DB67DDCD1DE1167CBFF01DDB /* WandiWeatherWidgets.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		881D52281334413A697EBA66 /* WandiAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F2F9B8A2364265A8771D5FA /* WandiAPIClient.swift */; };
+		8EFF80A2D5092A9D4630B000 /* WandiWeatherApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 575F13BED2922723B5226DBB /* WandiWeatherApp.swift */; };
+		926C7E439AB0548CCA41CA9B /* WandiWeatherWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EB513055FD2ED00F510C568 /* WandiWeatherWidget.swift */; };
+		95CF1F951F611BB181461A83 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED2581E2D1E9DE5FFCC532F /* Theme.swift */; };
+		AAF7403D9CC103A990F884B6 /* WandiAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F2F9B8A2364265A8771D5FA /* WandiAPIClient.swift */; };
+		AD16C4AF0409777C39B5C36B /* WandiControlWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3DEF51B3BFF399EC66D42EF /* WandiControlWidgets.swift */; };
+		ADD2F412A1DDB59F1E1B82B1 /* WandiWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 576A9A111BDA1BB38A5BF0C2 /* WandiWidgetViews.swift */; };
+		D4D7EA90B42D0967A91552B7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E4F5B04D3A6D534C794627E1 /* Assets.xcassets */; };
+		D747FF52FD6208437AFF3610 /* SafariView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2FF75E368F6D855A1965FD9 /* SafariView.swift */; };
+		E210ADDF6A2BE600BFABC2B6 /* WidgetModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85CB57D63463DFACFF759AB /* WidgetModels.swift */; };
+		EF2F576266394EA9629F0F33 /* WidgetSharedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13621378D0D16EF2AC817953 /* WidgetSharedState.swift */; };
+		F0657ACA0AFD88DD7453E57B /* WandiLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6286041A746FC6BE757C2DFB /* WandiLiveActivityWidget.swift */; };
+		F387D84A07DC99964D184E66 /* WidgetModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85CB57D63463DFACFF759AB /* WidgetModels.swift */; };
+		FDEAF9B3907B77C5D8617312 /* WandiWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 576A9A111BDA1BB38A5BF0C2 /* WandiWidgetViews.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		6E0B62270C391175C9101C86 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 69CE46DEA1B7BC34F38F4E96 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E13BFB877156DFCB0427663A;
+			remoteInfo = WandiWeather;
+		};
+		C341CDED5EC808DB4C6BFDC3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 69CE46DEA1B7BC34F38F4E96 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A7D735CF8C304D87DD51F699;
+			remoteInfo = WandiWeatherWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B6F4D0201A4FDF390D703989 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				87F1A0BFDEF0AE85A347AA2B /* WandiWeatherWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0A98CD5D8389F998D334F6B8 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		0EB513055FD2ED00F510C568 /* WandiWeatherWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherWidget.swift; sourceTree = "<group>"; };
+		13621378D0D16EF2AC817953 /* WidgetSharedState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSharedState.swift; sourceTree = "<group>"; };
+		1934278FC2058434D9409088 /* WeatherStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherStore.swift; sourceTree = "<group>"; };
+		2ED2581E2D1E9DE5FFCC532F /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		34D6CAF8C623341E4A986EA5 /* WandiWeatherTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WandiWeatherTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		3813E8375DF9D1BE43AE42B7 /* WandiAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiAppIntents.swift; sourceTree = "<group>"; };
+		42D16E51A6E5DBDB8932304C /* WandiWeather.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = WandiWeather.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		44A3F8376162D963099A5678 /* WandiWeatherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherTests.swift; sourceTree = "<group>"; };
+		575F13BED2922723B5226DBB /* WandiWeatherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherApp.swift; sourceTree = "<group>"; };
+		576A9A111BDA1BB38A5BF0C2 /* WandiWidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWidgetViews.swift; sourceTree = "<group>"; };
+		6286041A746FC6BE757C2DFB /* WandiLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiLiveActivityWidget.swift; sourceTree = "<group>"; };
+		65A5F5126D270B888D55E072 /* WandiWeatherActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherActivityAttributes.swift; sourceTree = "<group>"; };
+		6616304BD0ECE0CDFB69FB85 /* WandiWeather.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WandiWeather.entitlements; sourceTree = "<group>"; };
+		6F2F9B8A2364265A8771D5FA /* WandiAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiAPIClient.swift; sourceTree = "<group>"; };
+		7AF848B7952C259EE3DE86AF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		AE5582E0552DACB6D8BE0FE5 /* WandiWeatherWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherWidgetsBundle.swift; sourceTree = "<group>"; };
+		AF9E72048B2AD8AC8E6006C7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		B2FF75E368F6D855A1965FD9 /* SafariView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariView.swift; sourceTree = "<group>"; };
+		B85CB57D63463DFACFF759AB /* WidgetModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetModels.swift; sourceTree = "<group>"; };
+		C33D34F22EC49F271A74A626 /* WandiWeatherWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WandiWeatherWidgets.entitlements; sourceTree = "<group>"; };
+		C62364ABBE0D36847FF16D0B /* LiveActivityTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityTab.swift; sourceTree = "<group>"; };
+		DB67DDCD1DE1167CBFF01DDB /* WandiWeatherWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = WandiWeatherWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E4F5B04D3A6D534C794627E1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F3DEF51B3BFF399EC66D42EF /* WandiControlWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiControlWidgets.swift; sourceTree = "<group>"; };
+		F536EDD193B45E4F43CE6CDE /* WidgetsPreviewTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetsPreviewTab.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		1EC4CEE1839981B5444258A9 /* WandiWeatherTests */ = {
+			isa = PBXGroup;
+			children = (
+				44A3F8376162D963099A5678 /* WandiWeatherTests.swift */,
+			);
+			path = WandiWeatherTests;
+			sourceTree = "<group>";
+		};
+		4DA0E991A85A133E3A7AB3AA /* WandiWeatherWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				AF9E72048B2AD8AC8E6006C7 /* Info.plist */,
+				F3DEF51B3BFF399EC66D42EF /* WandiControlWidgets.swift */,
+				6286041A746FC6BE757C2DFB /* WandiLiveActivityWidget.swift */,
+				0EB513055FD2ED00F510C568 /* WandiWeatherWidget.swift */,
+				C33D34F22EC49F271A74A626 /* WandiWeatherWidgets.entitlements */,
+				AE5582E0552DACB6D8BE0FE5 /* WandiWeatherWidgetsBundle.swift */,
+			);
+			path = WandiWeatherWidgets;
+			sourceTree = "<group>";
+		};
+		5022C7C7870F89115D78A2DD /* WandiWeather */ = {
+			isa = PBXGroup;
+			children = (
+				E4F5B04D3A6D534C794627E1 /* Assets.xcassets */,
+				0A98CD5D8389F998D334F6B8 /* DashboardView.swift */,
+				7AF848B7952C259EE3DE86AF /* Info.plist */,
+				C62364ABBE0D36847FF16D0B /* LiveActivityTab.swift */,
+				B2FF75E368F6D855A1965FD9 /* SafariView.swift */,
+				6616304BD0ECE0CDFB69FB85 /* WandiWeather.entitlements */,
+				575F13BED2922723B5226DBB /* WandiWeatherApp.swift */,
+				1934278FC2058434D9409088 /* WeatherStore.swift */,
+				F536EDD193B45E4F43CE6CDE /* WidgetsPreviewTab.swift */,
+			);
+			path = WandiWeather;
+			sourceTree = "<group>";
+		};
+		BDF1F34A8503E0DBF2C657E0 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				2ED2581E2D1E9DE5FFCC532F /* Theme.swift */,
+				6F2F9B8A2364265A8771D5FA /* WandiAPIClient.swift */,
+				3813E8375DF9D1BE43AE42B7 /* WandiAppIntents.swift */,
+				65A5F5126D270B888D55E072 /* WandiWeatherActivityAttributes.swift */,
+				576A9A111BDA1BB38A5BF0C2 /* WandiWidgetViews.swift */,
+				B85CB57D63463DFACFF759AB /* WidgetModels.swift */,
+				13621378D0D16EF2AC817953 /* WidgetSharedState.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		EE108296815DC22158F93600 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				42D16E51A6E5DBDB8932304C /* WandiWeather.app */,
+				34D6CAF8C623341E4A986EA5 /* WandiWeatherTests.xctest */,
+				DB67DDCD1DE1167CBFF01DDB /* WandiWeatherWidgets.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		FE85638B4B497A3B1A7B0075 = {
+			isa = PBXGroup;
+			children = (
+				BDF1F34A8503E0DBF2C657E0 /* Shared */,
+				5022C7C7870F89115D78A2DD /* WandiWeather */,
+				1EC4CEE1839981B5444258A9 /* WandiWeatherTests */,
+				4DA0E991A85A133E3A7AB3AA /* WandiWeatherWidgets */,
+				EE108296815DC22158F93600 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A2637DDFF5DA90703136D612 /* WandiWeatherTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2B55E8303DFD4A5E900C6758 /* Build configuration list for PBXNativeTarget "WandiWeatherTests" */;
+			buildPhases = (
+				0707D9E741A7BBDFBFA9AECF /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D05CCF560CE1A4E4D8C9B024 /* PBXTargetDependency */,
+			);
+			name = WandiWeatherTests;
+			packageProductDependencies = (
+			);
+			productName = WandiWeatherTests;
+			productReference = 34D6CAF8C623341E4A986EA5 /* WandiWeatherTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		A7D735CF8C304D87DD51F699 /* WandiWeatherWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5AE275B3D67800DF038F3FB1 /* Build configuration list for PBXNativeTarget "WandiWeatherWidgets" */;
+			buildPhases = (
+				5BA3F8E9A3E08AD7FA6FF19C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = WandiWeatherWidgets;
+			packageProductDependencies = (
+			);
+			productName = WandiWeatherWidgets;
+			productReference = DB67DDCD1DE1167CBFF01DDB /* WandiWeatherWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		E13BFB877156DFCB0427663A /* WandiWeather */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B99BDA4A0BE320B2F236D1AB /* Build configuration list for PBXNativeTarget "WandiWeather" */;
+			buildPhases = (
+				81A633E17BAB99CAD95D0BB7 /* Sources */,
+				C74A53A7EE5CBA77654D4549 /* Resources */,
+				B6F4D0201A4FDF390D703989 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7E710C16833AA7025FCDA744 /* PBXTargetDependency */,
+			);
+			name = WandiWeather;
+			packageProductDependencies = (
+			);
+			productName = WandiWeather;
+			productReference = 42D16E51A6E5DBDB8932304C /* WandiWeather.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		69CE46DEA1B7BC34F38F4E96 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					A2637DDFF5DA90703136D612 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					A7D735CF8C304D87DD51F699 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					E13BFB877156DFCB0427663A = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 05CD5EFD7430F77214BC6233 /* Build configuration list for PBXProject "WandiWeather" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = FE85638B4B497A3B1A7B0075;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = EE108296815DC22158F93600 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				E13BFB877156DFCB0427663A /* WandiWeather */,
+				A7D735CF8C304D87DD51F699 /* WandiWeatherWidgets */,
+				A2637DDFF5DA90703136D612 /* WandiWeatherTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C74A53A7EE5CBA77654D4549 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D4D7EA90B42D0967A91552B7 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0707D9E741A7BBDFBFA9AECF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				797B354B64A9520859E0CB25 /* WandiWeatherTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5BA3F8E9A3E08AD7FA6FF19C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4EBF229B19C85B6F3BE9E240 /* Theme.swift in Sources */,
+				881D52281334413A697EBA66 /* WandiAPIClient.swift in Sources */,
+				293B6FD9B3C352B4617EEB53 /* WandiAppIntents.swift in Sources */,
+				AD16C4AF0409777C39B5C36B /* WandiControlWidgets.swift in Sources */,
+				F0657ACA0AFD88DD7453E57B /* WandiLiveActivityWidget.swift in Sources */,
+				5638F3C5F9B2FBFCF9C792F3 /* WandiWeatherActivityAttributes.swift in Sources */,
+				926C7E439AB0548CCA41CA9B /* WandiWeatherWidget.swift in Sources */,
+				72384A7CD9E362EE1E51737B /* WandiWeatherWidgetsBundle.swift in Sources */,
+				ADD2F412A1DDB59F1E1B82B1 /* WandiWidgetViews.swift in Sources */,
+				F387D84A07DC99964D184E66 /* WidgetModels.swift in Sources */,
+				6AB51D211FE97F359EC70504 /* WidgetSharedState.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		81A633E17BAB99CAD95D0BB7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0045FE0DBEB5BFB4BBAA69E3 /* DashboardView.swift in Sources */,
+				33A2814147A93E9A8565689F /* LiveActivityTab.swift in Sources */,
+				D747FF52FD6208437AFF3610 /* SafariView.swift in Sources */,
+				95CF1F951F611BB181461A83 /* Theme.swift in Sources */,
+				AAF7403D9CC103A990F884B6 /* WandiAPIClient.swift in Sources */,
+				70630E1854AD42E3C773C633 /* WandiAppIntents.swift in Sources */,
+				651DB0CA7290C9E19A749530 /* WandiWeatherActivityAttributes.swift in Sources */,
+				8EFF80A2D5092A9D4630B000 /* WandiWeatherApp.swift in Sources */,
+				FDEAF9B3907B77C5D8617312 /* WandiWidgetViews.swift in Sources */,
+				43D7F05A34D530C84649496A /* WeatherStore.swift in Sources */,
+				E210ADDF6A2BE600BFABC2B6 /* WidgetModels.swift in Sources */,
+				EF2F576266394EA9629F0F33 /* WidgetSharedState.swift in Sources */,
+				14490ABD99E789545AFF7B9B /* WidgetsPreviewTab.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7E710C16833AA7025FCDA744 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A7D735CF8C304D87DD51F699 /* WandiWeatherWidgets */;
+			targetProxy = C341CDED5EC808DB4C6BFDC3 /* PBXContainerItemProxy */;
+		};
+		D05CCF560CE1A4E4D8C9B024 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E13BFB877156DFCB0427663A /* WandiWeather */;
+			targetProxy = 6E0B62270C391175C9101C86 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		04D996D07187DA2B02792B11 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app.tests;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/WandiWeather.app/WandiWeather";
+			};
+			name = Debug;
+		};
+		1F2C7AFC84E0574E3723BA92 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = WandiWeather/WandiWeather.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = WandiWeather/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		521942A0A9B653BB81507D1B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		7729BDA25630D8E6E2082AD3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WandiWeatherWidgets/WandiWeatherWidgets.entitlements;
+				INFOPLIST_FILE = WandiWeatherWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		970BF446A55F850EFF5AA5D0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = WandiWeather/WandiWeather.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = WandiWeather/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B9873FDC3AD344B8AF2F3A4F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C18A79394BB06B2F649E019A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WandiWeatherWidgets/WandiWeatherWidgets.entitlements;
+				INFOPLIST_FILE = WandiWeatherWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D2D73B369E5EF66EA0A4BC9F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app.tests;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/WandiWeather.app/WandiWeather";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		05CD5EFD7430F77214BC6233 /* Build configuration list for PBXProject "WandiWeather" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B9873FDC3AD344B8AF2F3A4F /* Debug */,
+				521942A0A9B653BB81507D1B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		2B55E8303DFD4A5E900C6758 /* Build configuration list for PBXNativeTarget "WandiWeatherTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				04D996D07187DA2B02792B11 /* Debug */,
+				D2D73B369E5EF66EA0A4BC9F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5AE275B3D67800DF038F3FB1 /* Build configuration list for PBXNativeTarget "WandiWeatherWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7729BDA25630D8E6E2082AD3 /* Debug */,
+				C18A79394BB06B2F649E019A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B99BDA4A0BE320B2F236D1AB /* Build configuration list for PBXNativeTarget "WandiWeather" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				970BF446A55F850EFF5AA5D0 /* Debug */,
+				1F2C7AFC84E0574E3723BA92 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 69CE46DEA1B7BC34F38F4E96 /* Project object */;
+}
