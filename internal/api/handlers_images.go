@@ -18,7 +18,7 @@ import (
 func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 	// Get current weather condition and time of day
 	loc := s.loc
-	now := time.Now().In(loc)
+	now := s.nowTime().In(loc)
 	tod := forecast.GetTimeOfDay(now)
 	baseCondition := s.getCurrentCondition()
 	smoke := s.getCurrentSmokeLevel(now)
@@ -155,7 +155,7 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 
 	// Get current weather image
 	loc := s.loc
-	now := time.Now().In(loc)
+	now := s.nowTime().In(loc)
 	tod := forecast.GetTimeOfDay(now)
 	baseCondition := s.getCurrentCondition()
 	smoke := s.getCurrentSmokeLevel(now)

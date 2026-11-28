@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Server) resolvePalette(r *http.Request) forecast.Palette {
-	now := time.Now().In(s.loc)
+	now := s.nowTime().In(s.loc)
 	tod := forecast.GetTimeOfDay(now)
 	condition := s.getCurrentCondition()
 

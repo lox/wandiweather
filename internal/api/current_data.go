@@ -67,7 +67,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		StationMeta: make(map[string]models.Station),
 	}
 
-	now := time.Now()
+	now := s.nowTime()
 	var valleyTemps, midTemps, upperTemps []float64
 
 	for _, st := range stations {

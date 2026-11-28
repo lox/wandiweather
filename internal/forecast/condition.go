@@ -43,19 +43,87 @@ const (
 	SmokeDense   SmokeLevel = "dense_smoke"
 )
 
-// GetTimeOfDay returns the current time-of-day category for the given location.
+const (
+	// Wandiligong coordinates (matching primary station IWANDI23).
+	wandiligongLat = -36.794
+	wandiligongLon = 146.977
+
+	// Standard solar elevation thresholds (degrees):
+	// -0.833° is official sunrise/sunset (upper limb at horizon plus atmospheric refraction),
+	// -6.0° is civil twilight (dawn/dusk boundary).
+	sunriseElevationDeg       = -0.833
+	civilTwilightElevationDeg = -6.0
+)
+
+// GetTimeOfDay returns the time-of-day category for Wandiligong based on
+// astronomical solar elevation (civil twilight at -6° and sunrise/sunset at -0.833°).
 func GetTimeOfDay(t time.Time) TimeOfDay {
-	hour := t.Hour()
+	elevation, hourAngle := solarPosition(t, wandiligongLat, wandiligongLon)
 	switch {
-	case hour >= 5 && hour < 7:
-		return TimeDawn
-	case hour >= 7 && hour < 17:
+	case elevation >= sunriseElevationDeg:
 		return TimeDay
-	case hour >= 17 && hour < 20:
+	case elevation >= civilTwilightElevationDeg:
+		if hourAngle < 0 {
+			return TimeDawn
+		}
 		return TimeDusk
 	default:
 		return TimeNight
 	}
+}
+
+// solarPosition returns the geometric solar elevation angle and solar hour angle
+// (both in degrees) at instant t for the given latitude/longitude using NOAA solar
+// equations. Negative hourAngle means solar morning (sun rising); non-negative means
+// solar afternoon (sun setting).
+func solarPosition(t time.Time, lat, lon float64) (elevationDeg, hourAngleDeg float64) {
+	u := t.UTC()
+	jd := float64(u.Unix())/86400.0 + float64(u.Nanosecond())/86400e9 + 2440587.5
+	jc := (jd - 2451545.0) / 36525.0
+
+	l0 := math.Mod(280.46646+jc*(36000.76983+0.0003032*jc), 360.0)
+	if l0 < 0 {
+		l0 += 360.0
+	}
+	m := 357.52911 + jc*(35999.05029-0.0001537*jc)
+	e := 0.016708634 - jc*(0.000042037+0.0000001267*jc)
+
+	l0Rad := l0 * math.Pi / 180.0
+	mRad := m * math.Pi / 180.0
+
+	center := math.Sin(mRad)*(1.914602-jc*(0.004817+0.000014*jc)) +
+		math.Sin(2*mRad)*(0.019993-0.000101*jc) +
+		math.Sin(3*mRad)*0.000289
+
+	sunLon := l0 + center
+	omegaRad := (125.04 - 1934.136*jc) * math.Pi / 180.0
+	appLonRad := (sunLon - 0.00569 - 0.00478*math.Sin(omegaRad)) * math.Pi / 180.0
+
+	eps0 := 23.0 + (26.0+(21.448-jc*(46.815+jc*(0.00059-jc*0.001813)))/60.0)/60.0
+	epsRad := (eps0 + 0.00256*math.Cos(omegaRad)) * math.Pi / 180.0
+
+	dec := math.Asin(math.Sin(epsRad) * math.Sin(appLonRad))
+
+	y := math.Tan(epsRad / 2.0)
+	y *= y
+	eqTime := 4.0 * (180.0 / math.Pi) * (y*math.Sin(2*l0Rad) -
+		2*e*math.Sin(mRad) +
+		4*e*y*math.Sin(mRad)*math.Cos(2*l0Rad) -
+		0.5*y*y*math.Sin(4*l0Rad) -
+		1.25*e*e*math.Sin(2*mRad))
+
+	utcMin := float64(u.Hour()*60+u.Minute()) + float64(u.Second())/60.0 + float64(u.Nanosecond())/60e9
+	tst := math.Mod(utcMin+eqTime+4.0*lon, 1440.0)
+	if tst < 0 {
+		tst += 1440.0
+	}
+	ha := tst/4.0 - 180.0
+
+	latRad := lat * math.Pi / 180.0
+	sinAlt := math.Sin(latRad)*math.Sin(dec) + math.Cos(latRad)*math.Cos(dec)*math.Cos(ha*math.Pi/180.0)
+	sinAlt = math.Max(-1.0, math.Min(1.0, sinAlt))
+
+	return math.Asin(sinAlt) * 180.0 / math.Pi, ha
 }
 
 // MoonPhase represents the current lunar phase.

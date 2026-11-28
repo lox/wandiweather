@@ -34,6 +34,7 @@ type Server struct {
 	genMu           sync.Mutex // Prevents concurrent generation of same image
 	emergencyClient *emergency.Client
 	ogImageCache    *imagegen.OGImageCache
+	now             func() time.Time
 }
 
 // NewServer creates a new Server instance.
@@ -65,7 +66,15 @@ func NewServer(store *store.Store, port string, loc *time.Location, airQuality a
 		imageGen:        imageGen,
 		emergencyClient: emergencyClient,
 		ogImageCache:    imagegen.NewOGImageCache(5 * time.Minute),
+		now:             time.Now,
 	}
+}
+
+func (s *Server) nowTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // ImageGenerator returns the image generator for use by the scheduler.
