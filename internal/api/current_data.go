@@ -68,7 +68,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 	}
 
 	now := s.nowTime()
-	var valleyTemps, midTemps, upperTemps []float64
+	var valleyTemps, valleyElevs, midTemps, upperTemps, upperElevs []float64
 	var primaryStationID string
 
 	for _, st := range stations {
@@ -108,6 +108,9 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			data.ValleyFloor = append(data.ValleyFloor, reading)
 			if obs.Temp.Valid {
 				valleyTemps = append(valleyTemps, obs.Temp.Float64)
+				if st.Elevation > 0 {
+					valleyElevs = append(valleyElevs, st.Elevation)
+				}
 			}
 		case "mid_slope":
 			data.MidSlope = append(data.MidSlope, reading)
@@ -118,6 +121,9 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			data.Upper = append(data.Upper, reading)
 			if obs.Temp.Valid {
 				upperTemps = append(upperTemps, obs.Temp.Float64)
+				if st.Elevation > 0 {
+					upperElevs = append(upperElevs, st.Elevation)
+				}
 			}
 		}
 	}
@@ -125,22 +131,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 	if len(valleyTemps) > 0 {
 		data.ValleyTemp = median(valleyTemps)
 		data.HasValleyTemp = true
-
-		if len(upperTemps) > 0 {
-			valleyAvg := avg(valleyTemps)
-			midAvg := avg(midTemps)
-			upperAvg := avg(upperTemps)
-			expectedDiff := (400.0 - 117.0) / 1000.0 * 6.5
-			actualDiff := upperAvg - valleyAvg
-
-			data.Inversion = &InversionStatus{
-				Active:    actualDiff > expectedDiff+2,
-				Strength:  actualDiff - expectedDiff,
-				ValleyAvg: valleyAvg,
-				MidAvg:    midAvg,
-				UpperAvg:  upperAvg,
-			}
-		}
+		data.Inversion = computeInversionStatus(valleyTemps, valleyElevs, midTemps, upperTemps, upperElevs)
 	}
 
 	loc := s.loc
@@ -442,6 +433,38 @@ func moonEmoji(phase forecast.MoonPhase) string {
 		return "🌘"
 	default:
 		return "🌙"
+	}
+}
+
+const (
+	standardLapseRateCPerKm    = 6.5
+	inversionStrengthThreshold = 2.0
+)
+
+func computeInversionStatus(valleyTemps, valleyElevs, midTemps, upperTemps, upperElevs []float64) *InversionStatus {
+	if len(valleyTemps) == 0 || len(upperTemps) == 0 {
+		return nil
+	}
+
+	valleyAvg := avg(valleyTemps)
+	midAvg := avg(midTemps)
+	upperAvg := avg(upperTemps)
+	expectedDiff := 0.0
+	if len(valleyElevs) > 0 && len(upperElevs) > 0 {
+		if elevDiff := avg(upperElevs) - avg(valleyElevs); elevDiff > 0 {
+			// Standard environmental lapse rate: upper stations are normally cooler.
+			expectedDiff = -(elevDiff / 1000.0) * standardLapseRateCPerKm
+		}
+	}
+	actualDiff := upperAvg - valleyAvg
+	strength := actualDiff - expectedDiff
+
+	return &InversionStatus{
+		Active:    actualDiff > 0 && strength > inversionStrengthThreshold,
+		Strength:  strength,
+		ValleyAvg: valleyAvg,
+		MidAvg:    midAvg,
+		UpperAvg:  upperAvg,
 	}
 }
 
