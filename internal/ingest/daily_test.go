@@ -162,3 +162,62 @@ func TestVerifyRainTiming_SkipsPeriodWithUnsafeGaugeReset(t *testing.T) {
 		t.Fatalf("created %d verification rows across an unsafe reset, want 0", len(rows))
 	}
 }
+
+func TestComputeDailySummariesInversionUnknownWithoutUpperStation(t *testing.T) {
+	cases := []struct {
+		name         string
+		upperOffset  *float64 // upper station temp relative to valley; nil means no upper readings
+		wantValid    bool
+		wantDetected bool
+	}{
+		{name: "no upper readings", upperOffset: nil, wantValid: false},
+		{name: "upper warmer overnight", upperOffset: ptr(3.0), wantValid: true, wantDetected: true},
+		{name: "upper colder overnight", upperOffset: ptr(-2.0), wantValid: true, wantDetected: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			jobs, s, loc := setupDailyJobsTest(t)
+			for _, st := range []models.Station{
+				{StationID: "PRIMARY", ElevationTier: "valley_floor", IsPrimary: true, Active: true},
+				{StationID: "UPPER", ElevationTier: "upper", Active: true},
+			} {
+				if err := s.UpsertStation(st); err != nil {
+					t.Fatalf("upsert station: %v", err)
+				}
+			}
+			day := time.Date(2026, time.July, 10, 0, 0, 0, 0, loc)
+			for at := day.Add(-3 * time.Hour); at.Before(day.Add(24 * time.Hour)); at = at.Add(time.Hour) {
+				valleyTemp := 5.0
+				if at.Hour() >= 9 && at.Hour() < 18 {
+					valleyTemp = 12
+				}
+				obs := []models.Observation{{StationID: "PRIMARY", ObservedAt: at.UTC(), Temp: sql.NullFloat64{Float64: valleyTemp, Valid: true}}}
+				if tc.upperOffset != nil {
+					obs = append(obs, models.Observation{StationID: "UPPER", ObservedAt: at.UTC(), Temp: sql.NullFloat64{Float64: valleyTemp + *tc.upperOffset, Valid: true}})
+				}
+				for _, o := range obs {
+					if err := s.InsertObservation(o); err != nil {
+						t.Fatalf("insert observation: %v", err)
+					}
+				}
+			}
+
+			if err := jobs.ComputeDailySummaries(day); err != nil {
+				t.Fatalf("ComputeDailySummaries: %v", err)
+			}
+			summaries, err := s.GetRecentDailySummaries("PRIMARY", 1)
+			if err != nil || len(summaries) != 1 {
+				t.Fatalf("GetRecentDailySummaries = %v, %v", summaries, err)
+			}
+			got := summaries[0]
+			if got.InversionDetected.Valid != tc.wantValid || got.InversionDetected.Bool != tc.wantDetected {
+				t.Errorf("inversion_detected = %+v, want valid=%v detected=%v", got.InversionDetected, tc.wantValid, tc.wantDetected)
+			}
+			if got.RegimeInversion.Valid != tc.wantValid || got.RegimeInversion.Bool != tc.wantDetected {
+				t.Errorf("regime_inversion = %+v, want valid=%v inversion=%v", got.RegimeInversion, tc.wantValid, tc.wantDetected)
+			}
+		})
+	}
+}
+
+func ptr(v float64) *float64 { return &v }
