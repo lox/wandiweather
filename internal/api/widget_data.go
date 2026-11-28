@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -168,9 +167,8 @@ func (s *Server) handleAPIWidget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "public, max-age=60")
-	json.NewEncoder(w).Encode(resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
@@ -181,9 +179,9 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 		return nil, err
 	}
 
-	baseCondition := s.getCurrentCondition()
+	baseCondition := current.BaseCondition
 	tod := forecast.GetTimeOfDay(now)
-	smoke := s.getCurrentSmokeLevel(now)
+	smoke := smokeLevelFromReading(current.AirQuality)
 	condKey := string(forecast.ConditionWithTimeAndSmoke(baseCondition, tod, smoke))
 	palette := forecast.GetPalette(baseCondition, tod)
 
@@ -226,7 +224,7 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 		WindDir:        current.WindDirCompass,
 		IsRaining:      current.HasPrecipRate,
 	}
-	if len(current.ValleyFloor) > 0 {
+	if current.HasValleyTemp {
 		vt := current.ValleyTemp
 		wc.ValleyTemp = &vt
 	}

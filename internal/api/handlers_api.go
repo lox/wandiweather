@@ -2,10 +2,21 @@ package api
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
 )
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("api: write json response: %v", err)
+	}
+}
 
 func (s *Server) handleAPICurrent(w http.ResponseWriter, r *http.Request) {
 	data, err := s.getCurrentData()
@@ -13,8 +24,7 @@ func (s *Server) handleAPICurrent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(data)
+	writeJSON(w, http.StatusOK, data)
 }
 
 func (s *Server) handleAPIHistory(w http.ResponseWriter, r *http.Request) {
@@ -24,7 +34,7 @@ func (s *Server) handleAPIHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hours := 24
-	end := time.Now()
+	end := s.nowTime()
 	start := end.Add(-time.Duration(hours) * time.Hour)
 
 	observations, err := s.store.GetObservations(stationID, start, end)
@@ -33,8 +43,7 @@ func (s *Server) handleAPIHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(observations)
+	writeJSON(w, http.StatusOK, observations)
 }
 
 func (s *Server) handleAPIAirQuality(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +57,7 @@ func (s *Server) handleAPIAirQuality(w http.ResponseWriter, r *http.Request) {
 		hours = parsed
 	}
 
-	end := time.Now()
+	end := s.nowTime()
 	start := end.Add(-time.Duration(hours) * time.Hour)
 
 	readings, err := s.store.GetAirQualityReadings(start, end)
@@ -57,8 +66,7 @@ func (s *Server) handleAPIAirQuality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(readings)
+	writeJSON(w, http.StatusOK, readings)
 }
 
 func (s *Server) handleAPIStations(w http.ResponseWriter, r *http.Request) {
@@ -67,8 +75,7 @@ func (s *Server) handleAPIStations(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(stations)
+	writeJSON(w, http.StatusOK, stations)
 }
 
 func (s *Server) handleAPIForecast(w http.ResponseWriter, r *http.Request) {
@@ -77,8 +84,7 @@ func (s *Server) handleAPIForecast(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(data)
+	writeJSON(w, http.StatusOK, data)
 }
 
 func (s *Server) handleAPIHourly(w http.ResponseWriter, r *http.Request) {
@@ -92,11 +98,10 @@ func (s *Server) handleAPIHourly(w http.ResponseWriter, r *http.Request) {
 		hours = parsed
 	}
 
-	data, err := s.getHourlyForecastData(time.Now(), hours)
+	data, err := s.getHourlyForecastData(s.nowTime(), hours)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(data)
+	writeJSON(w, http.StatusOK, data)
 }

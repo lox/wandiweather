@@ -492,24 +492,6 @@ func (s *Store) GetDailySummaries(stationID string, start, end time.Time) ([]mod
 	return summaries, rows.Err()
 }
 
-func (s *Store) GetStationsByTier(tier string) ([]models.Station, error) {
-	rows, err := s.db.Query(`SELECT station_id, name, latitude, longitude, elevation, elevation_tier, is_primary, active FROM stations WHERE elevation_tier = ? AND active = TRUE ORDER BY elevation ASC`, tier)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var stations []models.Station
-	for rows.Next() {
-		var st models.Station
-		if err := rows.Scan(&st.StationID, &st.Name, &st.Latitude, &st.Longitude, &st.Elevation, &st.ElevationTier, &st.IsPrimary, &st.Active); err != nil {
-			return nil, err
-		}
-		stations = append(stations, st)
-	}
-	return stations, rows.Err()
-}
-
 func (s *Store) GetObservationDates(stationID string) ([]time.Time, error) {
 	rows, err := s.db.Query(`SELECT DISTINCT SUBSTR(observed_at, 1, 10) as date FROM observations WHERE station_id = ? ORDER BY date ASC`, stationID)
 	if err != nil {
@@ -740,14 +722,6 @@ type TodayStatsResult struct {
 	MaxGust     sql.NullFloat64
 }
 
-func (s *Store) GetTodayStats(stationID string, localDate time.Time) (minTemp, maxTemp, rainTotal, maxWind, maxGust sql.NullFloat64, err error) {
-	result, err := s.GetTodayStatsExtended(stationID, localDate)
-	if err != nil {
-		return
-	}
-	return result.MinTemp, result.MaxTemp, result.RainTotal, result.MaxWind, result.MaxGust, nil
-}
-
 func (s *Store) GetTodayStatsExtended(stationID string, localDate time.Time) (*TodayStatsResult, error) {
 	dayStart := time.Date(localDate.Year(), localDate.Month(), localDate.Day(), 0, 0, 0, 0, s.loc)
 	startUTC := dayStart.UTC()
@@ -838,11 +812,6 @@ func (s *Store) GetLastForecastPrecipRange(source string, validDate time.Time) (
 		return "", nil
 	}
 	return result.String, err
-}
-
-// GetLastBOMPrecipRange returns the most recent legacy BOM precip_range for a valid date.
-func (s *Store) GetLastBOMPrecipRange(validDate time.Time) (string, error) {
-	return s.GetLastForecastPrecipRange("bom", validDate)
 }
 
 func (s *Store) GetLatestForecasts() (map[string][]models.Forecast, error) {
@@ -959,100 +928,11 @@ func (s *Store) GetDay1VerificationStats() (map[string]models.VerificationStats,
 	return result, rows.Err()
 }
 
-func (s *Store) GetVerificationHistory(source string, limit int) ([]models.ForecastVerification, error) {
-	rows, err := s.db.Query(`
-		SELECT v.id, v.forecast_id, v.valid_date, v.forecast_temp_max, v.forecast_temp_min,
-		       v.actual_temp_max, v.actual_temp_min, v.bias_temp_max, v.bias_temp_min, v.created_at
-		FROM forecast_verification v
-		JOIN forecasts f ON v.forecast_id = f.id
-		WHERE f.source = ? AND v.bias_temp_max IS NOT NULL
-		ORDER BY v.valid_date DESC
-		LIMIT ?
-	`, source, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var results []models.ForecastVerification
-	for rows.Next() {
-		var v models.ForecastVerification
-		if err := rows.Scan(&v.ID, &v.ForecastID, &v.ValidDate, &v.ForecastTempMax, &v.ForecastTempMin,
-			&v.ActualTempMax, &v.ActualTempMin, &v.BiasTempMax, &v.BiasTempMin, &v.CreatedAt); err != nil {
-			return nil, err
-		}
-		results = append(results, v)
-	}
-	return results, rows.Err()
-}
-
 // VerificationHistoryRow includes source and lead time info for display
 type VerificationHistoryRow struct {
 	models.ForecastVerification
 	Source        string
 	DayOfForecast int
-}
-
-// GetDay1VerificationHistory returns day-1 verification records for all sources, one per date per source
-func (s *Store) GetDay1VerificationHistory(limit int) ([]VerificationHistoryRow, error) {
-	rows, err := s.db.Query(`
-		SELECT v.id, v.forecast_id, v.valid_date, v.forecast_temp_max, v.forecast_temp_min,
-		       v.actual_temp_max, v.actual_temp_min, v.bias_temp_max, v.bias_temp_min, v.created_at,
-		       f.source, f.day_of_forecast
-		FROM forecast_verification v
-		JOIN forecasts f ON v.forecast_id = f.id
-		WHERE v.bias_temp_max IS NOT NULL AND f.day_of_forecast = 1
-		ORDER BY v.valid_date DESC, f.source
-		LIMIT ?
-	`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var results []VerificationHistoryRow
-	for rows.Next() {
-		var r VerificationHistoryRow
-		if err := rows.Scan(&r.ID, &r.ForecastID, &r.ValidDate, &r.ForecastTempMax, &r.ForecastTempMin,
-			&r.ActualTempMax, &r.ActualTempMin, &r.BiasTempMax, &r.BiasTempMin, &r.CreatedAt,
-			&r.Source, &r.DayOfForecast); err != nil {
-			return nil, err
-		}
-		results = append(results, r)
-	}
-	return results, rows.Err()
-}
-
-// GetBestLeadVerificationHistory returns the best available lead time for each source:
-// D+1 for WU, D+2 for BOM (since BOM doesn't reliably have D+1 before cutoff)
-func (s *Store) GetBestLeadVerificationHistory(limit int) ([]VerificationHistoryRow, error) {
-	rows, err := s.db.Query(`
-		SELECT v.id, v.forecast_id, v.valid_date, v.forecast_temp_max, v.forecast_temp_min,
-		       v.actual_temp_max, v.actual_temp_min, v.bias_temp_max, v.bias_temp_min, v.created_at,
-		       f.source, f.day_of_forecast
-		FROM forecast_verification v
-		JOIN forecasts f ON v.forecast_id = f.id
-		WHERE v.bias_temp_max IS NOT NULL 
-		  AND ((f.source = 'wu' AND f.day_of_forecast = 1) OR (f.source = 'bom' AND f.day_of_forecast = 2))
-		ORDER BY v.valid_date DESC, f.source
-		LIMIT ?
-	`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var results []VerificationHistoryRow
-	for rows.Next() {
-		var r VerificationHistoryRow
-		if err := rows.Scan(&r.ID, &r.ForecastID, &r.ValidDate, &r.ForecastTempMax, &r.ForecastTempMin,
-			&r.ActualTempMax, &r.ActualTempMin, &r.BiasTempMax, &r.BiasTempMin, &r.CreatedAt,
-			&r.Source, &r.DayOfForecast); err != nil {
-			return nil, err
-		}
-		results = append(results, r)
-	}
-	return results, rows.Err()
 }
 
 type BiasRow struct {
@@ -1420,11 +1300,12 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 			regimeOrder = append(regimeOrder, regime)
 		}
 		rs := regimeMap[regime]
-		if source == "wu" {
+		switch source {
+		case "wu":
 			rs.WUMAEMax = maeMax
 			rs.WUMAEMin = maeMin
 			rs.WUDays = count
-		} else if source == "bom" {
+		case "bom":
 			rs.BOMMAEMax = maeMax
 			rs.BOMMAEMin = maeMin
 			rs.BOMDays = count
@@ -1579,63 +1460,6 @@ func (s *Store) GetCorrectedAccuracyStats(stationID string, days int) (*Correcte
 		return nil, err
 	}
 	return &stats, nil
-}
-
-// CorrectedVerificationRow is a single row of corrected forecast verification.
-type CorrectedVerificationRow struct {
-	ValidDate        time.Time
-	CorrectedTempMax sql.NullFloat64
-	CorrectedTempMin sql.NullFloat64
-	ActualTempMax    sql.NullFloat64
-	ActualTempMin    sql.NullFloat64
-	BiasTempMax      sql.NullFloat64
-	BiasTempMin      sql.NullFloat64
-}
-
-// GetCorrectedVerificationHistory returns recent corrected forecast verification records.
-// Uses a CTE to select one row per valid_date (latest displayed) to avoid duplicates.
-func (s *Store) GetCorrectedVerificationHistory(stationID string, limit int) ([]CorrectedVerificationRow, error) {
-	rows, err := s.db.Query(`
-		WITH latest AS (
-			SELECT df.*,
-				ROW_NUMBER() OVER (
-					PARTITION BY SUBSTR(df.valid_date, 1, 10)
-					ORDER BY df.displayed_at DESC
-				) AS rn
-			FROM displayed_forecasts df
-		)
-		SELECT 
-			latest.valid_date,
-			latest.corrected_temp_max,
-			latest.corrected_temp_min,
-			ds.temp_max,
-			ds.temp_min,
-			latest.corrected_temp_max - ds.temp_max as bias_max,
-			latest.corrected_temp_min - ds.temp_min as bias_min
-		FROM latest
-		JOIN daily_summaries ds ON SUBSTR(latest.valid_date, 1, 10) = SUBSTR(ds.date, 1, 10)
-		WHERE latest.rn = 1
-			AND ds.station_id = ?
-			AND latest.corrected_temp_max IS NOT NULL
-			AND ds.temp_max IS NOT NULL
-		ORDER BY latest.valid_date DESC
-		LIMIT ?
-	`, stationID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var results []CorrectedVerificationRow
-	for rows.Next() {
-		var r CorrectedVerificationRow
-		if err := rows.Scan(&r.ValidDate, &r.CorrectedTempMax, &r.CorrectedTempMin,
-			&r.ActualTempMax, &r.ActualTempMin, &r.BiasTempMax, &r.BiasTempMin); err != nil {
-			return nil, err
-		}
-		results = append(results, r)
-	}
-	return results, rows.Err()
 }
 
 // DataHealthStats contains data quality metrics for the /data page.

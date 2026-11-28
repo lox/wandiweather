@@ -47,35 +47,3 @@ func (s *Store) GetTodayFireDanger(loc *time.Location) (*firedanger.DayForecast,
 	today := time.Now().In(loc)
 	return s.GetFireDanger(today, "North East")
 }
-
-// GetFireDangerForecast returns the multi-day fire danger forecast.
-func (s *Store) GetFireDangerForecast(district string, days int) ([]firedanger.DayForecast, error) {
-	rows, err := s.db.Query(`
-		SELECT date, district, rating, total_fire_ban
-		FROM fire_danger_ratings
-		WHERE district = ? AND date >= date('now')
-		ORDER BY date ASC
-		LIMIT ?
-	`, district, days)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var forecasts []firedanger.DayForecast
-	for rows.Next() {
-		var f firedanger.DayForecast
-		var dateStr string
-		var rating string
-		if err := rows.Scan(&dateStr, &f.District, &rating, &f.TotalFireBan); err != nil {
-			return nil, err
-		}
-		f.Rating = firedanger.Rating(rating)
-		if t, err := time.Parse("2006-01-02", dateStr); err == nil {
-			f.Date = t
-		}
-		forecasts = append(forecasts, f)
-	}
-
-	return forecasts, rows.Err()
-}

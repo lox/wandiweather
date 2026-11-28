@@ -37,7 +37,7 @@
                     <path d="M0,168 Q115,134 235,160 T400,142 L400,225 L0,225 Z" fill="currentColor" opacity="0.18" />
                 </svg>
                 <div class="hero-overlay">
-                    {{if gt .ValleyTemp 0.0}}
+                    {{if .HasValleyTemp}}
                     <div class="temp-now">{{printf "%.0f" .ValleyTemp}}<span class="unit">°</span></div>
                     {{else}}
                     <div class="temp-now">—<span class="unit">°</span></div>

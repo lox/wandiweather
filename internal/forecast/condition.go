@@ -23,6 +23,12 @@ const (
 	ConditionFrost        WeatherCondition = "frost"
 )
 
+// IsValidCondition reports whether c is one of the known base weather conditions.
+func IsValidCondition(c WeatherCondition) bool {
+	_, ok := conditionPrompts[c]
+	return ok
+}
+
 // TimeOfDay represents the lighting period.
 type TimeOfDay string
 

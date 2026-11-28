@@ -48,7 +48,7 @@ func NewOpenMeteoClient(model, metaModel string) *OpenMeteoClient {
 		metaModel: metaModel,
 		baseURL:   openMeteoBaseURL,
 		// IPv6 to api.open-meteo.com can hang, as with the BOM API.
-		client: newBOMDailyAPIHTTPClient(nil),
+		client: newIPv4HTTPClient(nil),
 	}
 }
 
@@ -161,7 +161,7 @@ func parseOpenMeteoForecast(body []byte, source string, fetchedAt time.Time) ([]
 	if err := json.Unmarshal(body, &data); err != nil {
 		return nil, result, fmt.Errorf("unmarshal open-meteo forecast: %w", err)
 	}
-	mel, err := time.LoadLocation("Australia/Melbourne")
+	mel, err := melbourneLocation()
 	if err != nil {
 		return nil, result, fmt.Errorf("load Melbourne timezone: %w", err)
 	}

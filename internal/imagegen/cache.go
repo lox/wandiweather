@@ -38,7 +38,7 @@ func (c *Cache) path(condition forecast.WeatherCondition) string {
 // Get retrieves a cached image if it exists and is not stale.
 // Returns the image bytes and true if found, or nil and false if not cached or stale.
 func (c *Cache) Get(condition forecast.WeatherCondition) ([]byte, bool) {
-	if c.disabled {
+	if c.disabled || !isSafeConditionKey(condition) {
 		return nil, false
 	}
 
@@ -61,20 +61,48 @@ func (c *Cache) Get(condition forecast.WeatherCondition) ([]byte, bool) {
 	return data, true
 }
 
-// Set stores an image in the cache using atomic write (temp file + rename).
+// Set stores an image in the cache using an atomic write (temp file + rename).
 func (c *Cache) Set(condition forecast.WeatherCondition, data []byte) error {
-	if c.disabled {
+	if c.disabled || !isSafeConditionKey(condition) {
 		return nil
 	}
 
-	finalPath := c.path(condition)
-	tmpPath := finalPath + ".tmp"
+	return writeFileAtomic(c.path(condition), data)
+}
 
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
+func writeFileAtomic(finalPath string, data []byte) error {
+	dir := filepath.Dir(finalPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
 
-	return os.Rename(tmpPath, finalPath)
+	tmpFile, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := func() {
+		_ = os.Remove(tmpPath)
+	}
+
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
 }
 
 // GetAny returns any non-stale cached image as a fallback.
@@ -112,30 +140,4 @@ func (c *Cache) GetAny() ([]byte, bool) {
 	}
 
 	return nil, false
-}
-
-// List returns all cached conditions.
-func (c *Cache) List() []forecast.WeatherCondition {
-	if c.disabled {
-		return nil
-	}
-
-	entries, err := os.ReadDir(c.dir)
-	if err != nil {
-		return nil
-	}
-
-	var conditions []forecast.WeatherCondition
-	for _, entry := range entries {
-		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".png" {
-			// Extract condition from filename: weather_<condition>.png
-			name := entry.Name()
-			if len(name) > 12 { // "weather_" + ".png"
-				condition := name[8 : len(name)-4]
-				conditions = append(conditions, forecast.WeatherCondition(condition))
-			}
-		}
-	}
-
-	return conditions
 }

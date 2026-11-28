@@ -69,9 +69,15 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 
 	now := s.nowTime()
 	var valleyTemps, midTemps, upperTemps []float64
+	var primaryStationID string
 
 	for _, st := range stations {
 		data.StationMeta[st.StationID] = st
+		if st.IsPrimary {
+			primaryStationID = st.StationID
+			data.PrimaryElev = st.Elevation
+		}
+
 		obs, err := s.store.GetLatestObservation(st.StationID)
 		if err != nil {
 			log.Printf("get latest %s: %v", st.StationID, err)
@@ -83,7 +89,6 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 
 		if st.IsPrimary {
 			data.LastUpdated = obs.ObservedAt.In(s.loc)
-			data.PrimaryElev = st.Elevation
 		}
 
 		if observationIsStale(obs, now) {
@@ -99,7 +104,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		reading := StationReading{Station: st, Obs: obs}
 		data.AllStations = append(data.AllStations, reading)
 		switch st.ElevationTier {
-		case "valley_floor":
+		case "valley_floor", "local":
 			data.ValleyFloor = append(data.ValleyFloor, reading)
 			if obs.Temp.Valid {
 				valleyTemps = append(valleyTemps, obs.Temp.Float64)
@@ -114,16 +119,12 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			if obs.Temp.Valid {
 				upperTemps = append(upperTemps, obs.Temp.Float64)
 			}
-		case "local":
-			data.ValleyFloor = append(data.ValleyFloor, reading)
-			if obs.Temp.Valid {
-				valleyTemps = append(valleyTemps, obs.Temp.Float64)
-			}
 		}
 	}
 
 	if len(valleyTemps) > 0 {
 		data.ValleyTemp = median(valleyTemps)
+		data.HasValleyTemp = true
 
 		if len(upperTemps) > 0 {
 			valleyAvg := avg(valleyTemps)
@@ -156,7 +157,12 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		Emoji:        moonEmoji(phase),
 	}
 
-	todayStats, err := s.store.GetTodayStatsExtended("IWANDI23", now)
+	statsStationID := primaryStationID
+	if statsStationID == "" {
+		statsStationID = "IWANDI23"
+	}
+
+	todayStats, err := s.store.GetTodayStatsExtended(statsStationID, now)
 	if err == nil {
 		ts := &TodayStats{}
 		if todayStats.MinTemp.Valid {
@@ -185,11 +191,11 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		data.TodayStats = ts
 	}
 
-	if rate, err := s.store.GetTempChangeRate("IWANDI23"); err == nil && rate.Valid {
+	if rate, err := s.store.GetTempChangeRate(statsStationID); err == nil && rate.Valid {
 		data.TempChangeRate = &rate.Float64
 	}
 
-	if rh, err := s.store.GetRainHistory("IWANDI23"); err == nil {
+	if rh, err := s.store.GetRainHistory(statsStationID); err == nil {
 		data.RainHistory = rh
 	}
 
@@ -219,19 +225,13 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		}
 	}
 
+	data.BaseCondition = forecast.ConditionClearCool
 	forecasts, err := s.store.GetLatestForecasts()
 	if err == nil {
+		data.BaseCondition = conditionFromForecasts(forecasts, now, loc)
 		correctionStats, _ := s.store.GetAllCorrectionStats()
 		nowcaster := forecast.NewNowcaster(s.store, s.loc)
 		biasCorrector := forecast.NewBiasCorrector(s.store)
-
-		var primaryStationID string
-		for _, st := range stations {
-			if st.IsPrimary {
-				primaryStationID = st.StationID
-				break
-			}
-		}
 
 		todayStr := todayDate.Format("2006-01-02")
 
@@ -329,13 +329,13 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			if wuForecast != nil && bomForecast != nil {
 				dayOfForecast := bomForecast.DayOfForecast
 				df := models.DisplayedForecast{
-					DisplayedAt:   time.Now().UTC(),
+					DisplayedAt:   now.UTC(),
 					ValidDate:     todayDate,
 					DayOfForecast: dayOfForecast,
 				}
 				exp := tf.Explanation
-				df.WUForecastID = sql.NullInt64{Int64: wuForecast.ID, Valid: wuForecast != nil}
-				df.BOMForecastID = sql.NullInt64{Int64: bomForecast.ID, Valid: bomForecast != nil}
+				df.WUForecastID = sql.NullInt64{Int64: wuForecast.ID, Valid: true}
+				df.BOMForecastID = sql.NullInt64{Int64: bomForecast.ID, Valid: true}
 				df.RawTempMax = sql.NullFloat64{Float64: exp.MaxRaw, Valid: exp.MaxSource != ""}
 				df.RawTempMin = sql.NullFloat64{Float64: exp.MinRaw, Valid: exp.MinSource != ""}
 				df.CorrectedTempMax = sql.NullFloat64{Float64: exp.MaxFinal, Valid: exp.MaxSource != ""}
@@ -376,7 +376,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 	}
 
 	if data.ConditionLabel == "" {
-		data.ConditionLabel = conditionToReadable(s.getCurrentCondition())
+		data.ConditionLabel = conditionToReadable(data.BaseCondition)
 	}
 
 	return data, nil
