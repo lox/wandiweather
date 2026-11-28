@@ -305,11 +305,11 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			// Build narrative
 			day := &ForecastDay{Date: todayDate, WU: wuForecast, BOM: bomForecast}
 			tf.PrecipDisplay = buildPrecipDisplay(day, s.store)
-			if bomForecast != nil && bomForecast.TempMax.Valid {
-				day.BOMCorrectedMax = &tf.TempMax
+			if tempResult.HaveMax {
+				day.DisplayMax = &tf.TempMax
 			}
-			if wuForecast != nil && wuForecast.TempMin.Valid {
-				day.WUCorrectedMin = &tf.TempMin
+			if tempResult.HaveMin {
+				day.DisplayMin = &tf.TempMin
 			}
 			tf.Narrative = buildGeneratedNarrative(day)
 			data.ConditionLabel = shortConditionLabel(chooseCondition(day))

@@ -132,6 +132,36 @@ func TestChooseTemps(t *testing.T) {
 		wantHave bool
 	}{
 		{
+			name: "display temps take precedence over corrected and raw",
+			day: &ForecastDay{
+				DisplayMax:     ptr(31),
+				DisplayMin:     ptr(9),
+				WUCorrectedMax: ptr(35),
+				WUCorrectedMin: ptr(11),
+				WU: &models.Forecast{
+					TempMax: sql.NullFloat64{Float64: 29, Valid: true},
+					TempMin: sql.NullFloat64{Float64: 10, Valid: true},
+				},
+			},
+			wantHi:   31,
+			wantLo:   9,
+			wantHave: true,
+		},
+		{
+			name: "corrected BOM beats raw WU",
+			day: &ForecastDay{
+				BOMCorrectedMax: ptr(33),
+				BOMCorrectedMin: ptr(12),
+				WU: &models.Forecast{
+					TempMax: sql.NullFloat64{Float64: 29, Valid: true},
+					TempMin: sql.NullFloat64{Float64: 10, Valid: true},
+				},
+			},
+			wantHi:   33,
+			wantLo:   12,
+			wantHave: true,
+		},
+		{
 			name: "corrected WU temps",
 			day: &ForecastDay{
 				WUCorrectedMax: ptr(35),
@@ -189,9 +219,16 @@ func TestChooseTemps(t *testing.T) {
 				if lo != tt.wantLo {
 					t.Errorf("chooseTemps() lo = %v, want %v", lo, tt.wantLo)
 				}
+				minVal, maxVal, ok := dayTempBounds(*tt.day)
+				if !ok || minVal != tt.wantLo || maxVal != tt.wantHi {
+					t.Errorf("dayTempBounds() = (%v, %v, %v), want (%v, %v, true)", minVal, maxVal, ok, tt.wantLo, tt.wantHi)
+				}
 			} else {
 				if haveHi || haveLo {
 					t.Errorf("chooseTemps() should not have temps")
+				}
+				if _, _, ok := dayTempBounds(*tt.day); ok {
+					t.Errorf("dayTempBounds() should return ok=false when temps are missing")
 				}
 			}
 		})

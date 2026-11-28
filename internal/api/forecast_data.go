@@ -180,35 +180,8 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 }
 
 func dayTempBounds(day ForecastDay) (minVal, maxVal float64, ok bool) {
-	var hasMin, hasMax bool
-
-	switch {
-	case day.DisplayMin != nil:
-		minVal, hasMin = *day.DisplayMin, true
-	case day.WUCorrectedMin != nil:
-		minVal, hasMin = *day.WUCorrectedMin, true
-	case day.WU != nil && day.WU.TempMin.Valid:
-		minVal, hasMin = day.WU.TempMin.Float64, true
-	case day.BOMCorrectedMin != nil:
-		minVal, hasMin = *day.BOMCorrectedMin, true
-	case day.BOM != nil && day.BOM.TempMin.Valid:
-		minVal, hasMin = day.BOM.TempMin.Float64, true
-	}
-
-	switch {
-	case day.DisplayMax != nil:
-		maxVal, hasMax = *day.DisplayMax, true
-	case day.WUCorrectedMax != nil:
-		maxVal, hasMax = *day.WUCorrectedMax, true
-	case day.WU != nil && day.WU.TempMax.Valid:
-		maxVal, hasMax = day.WU.TempMax.Float64, true
-	case day.BOMCorrectedMax != nil:
-		maxVal, hasMax = *day.BOMCorrectedMax, true
-	case day.BOM != nil && day.BOM.TempMax.Valid:
-		maxVal, hasMax = day.BOM.TempMax.Float64, true
-	}
-
-	return minVal, maxVal, hasMin && hasMax && maxVal >= minVal
+	hi, lo, haveHi, haveLo := chooseTemps(&day)
+	return lo, hi, haveLo && haveHi && hi >= lo
 }
 
 func populateRangeBars(days []ForecastDay) {
@@ -327,27 +300,32 @@ func chooseCondition(day *ForecastDay) string {
 	return wuCond
 }
 
-// chooseTemps returns the best available temps, preferring corrected values.
+// chooseTemps returns the best available temps, preferring computed display temps,
+// then bias-corrected values (WU then BOM), then raw values (WU then BOM).
 func chooseTemps(day *ForecastDay) (hi, lo float64, haveHi, haveLo bool) {
-	// Max: prefer corrected WU, then corrected BOM, then raw
-	if day.WUCorrectedMax != nil {
+	switch {
+	case day.DisplayMax != nil:
+		hi, haveHi = *day.DisplayMax, true
+	case day.WUCorrectedMax != nil:
 		hi, haveHi = *day.WUCorrectedMax, true
-	} else if day.BOMCorrectedMax != nil {
+	case day.BOMCorrectedMax != nil:
 		hi, haveHi = *day.BOMCorrectedMax, true
-	} else if day.WU != nil && day.WU.TempMax.Valid {
+	case day.WU != nil && day.WU.TempMax.Valid:
 		hi, haveHi = day.WU.TempMax.Float64, true
-	} else if day.BOM != nil && day.BOM.TempMax.Valid {
+	case day.BOM != nil && day.BOM.TempMax.Valid:
 		hi, haveHi = day.BOM.TempMax.Float64, true
 	}
 
-	// Min: prefer corrected WU, then corrected BOM, then raw
-	if day.WUCorrectedMin != nil {
+	switch {
+	case day.DisplayMin != nil:
+		lo, haveLo = *day.DisplayMin, true
+	case day.WUCorrectedMin != nil:
 		lo, haveLo = *day.WUCorrectedMin, true
-	} else if day.BOMCorrectedMin != nil {
+	case day.BOMCorrectedMin != nil:
 		lo, haveLo = *day.BOMCorrectedMin, true
-	} else if day.WU != nil && day.WU.TempMin.Valid {
+	case day.WU != nil && day.WU.TempMin.Valid:
 		lo, haveLo = day.WU.TempMin.Float64, true
-	} else if day.BOM != nil && day.BOM.TempMin.Valid {
+	case day.BOM != nil && day.BOM.TempMin.Valid:
 		lo, haveLo = day.BOM.TempMin.Float64, true
 	}
 
