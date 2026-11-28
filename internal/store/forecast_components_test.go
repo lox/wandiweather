@@ -313,3 +313,60 @@ func TestForecastComponentVerification_IsIdempotent(t *testing.T) {
 		t.Fatalf("versioned rows after V1 delete = %+v, want only V2", rows)
 	}
 }
+
+func TestGetLatestForecastPeriodsForLocation_IsolatesLocations(t *testing.T) {
+	store := setupTestStore(t)
+	hourStart := time.Date(2026, time.November, 28, 2, 0, 0, 0, time.UTC)
+	validDate := time.Date(2026, time.November, 28, 0, 0, 0, 0, time.UTC)
+
+	wandiPeriod := models.ForecastPeriod{
+		Source:        "bom_hourly_api",
+		FetchedAt:     hourStart.Add(-30 * time.Minute),
+		ValidDate:     validDate,
+		DayOfForecast: 0,
+		Period:        "hourly",
+		PeriodStart:   hourStart,
+		PeriodEnd:     hourStart.Add(time.Hour),
+		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+		RawPeriodKey:  hourStart.Format(time.RFC3339),
+		Components: []models.ForecastComponent{
+			{
+				Metric: models.ForecastMetricTemperature,
+				Value:  sql.NullFloat64{Float64: 20, Valid: true},
+				Unit:   sql.NullString{String: models.ForecastUnitCelsius, Valid: true},
+			},
+		},
+	}
+	wangPeriod := wandiPeriod
+	wangPeriod.FetchedAt = hourStart.Add(-10 * time.Minute) // Newer fetch for different location
+	wangPeriod.LocationID = sql.NullString{String: "r3811m", Valid: true}
+	wangPeriod.Components = []models.ForecastComponent{
+		{
+			Metric: models.ForecastMetricTemperature,
+			Value:  sql.NullFloat64{Float64: 25, Valid: true},
+			Unit:   sql.NullString{String: models.ForecastUnitCelsius, Valid: true},
+		},
+	}
+
+	if err := store.InsertForecastPeriod(wandiPeriod); err != nil {
+		t.Fatalf("InsertForecastPeriod(r32wbd): %v", err)
+	}
+	if err := store.InsertForecastPeriod(wangPeriod); err != nil {
+		t.Fatalf("InsertForecastPeriod(r3811m): %v", err)
+	}
+
+	got, err := store.GetLatestForecastPeriodsForLocation("bom_hourly_api", "r32wbd", "hourly", hourStart, hourStart.Add(2*time.Hour), 24)
+	if err != nil {
+		t.Fatalf("GetLatestForecastPeriodsForLocation: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("len(got) = %d, want 1", len(got))
+	}
+	if !got[0].LocationID.Valid || got[0].LocationID.String != "r32wbd" {
+		t.Fatalf("location_id = %+v, want r32wbd", got[0].LocationID)
+	}
+	temp, ok := got[0].Component(models.ForecastMetricTemperature)
+	if !ok || !temp.Value.Valid || temp.Value.Float64 != 20 {
+		t.Fatalf("temperature = %+v, %v; want 20", temp, ok)
+	}
+}

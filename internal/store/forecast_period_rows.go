@@ -306,12 +306,35 @@ func (s *Store) insertForecastPeriodsForForecast(tx *sql.Tx, forecast models.For
 }
 
 func (s *Store) GetLatestForecastPeriods(source, period string, start, end time.Time, limit int) ([]models.ForecastPeriod, error) {
+	return s.GetLatestForecastPeriodsForLocation(source, "", period, start, end, limit)
+}
+
+func (s *Store) GetLatestForecastPeriodsForLocation(source, locationID, period string, start, end time.Time, limit int) ([]models.ForecastPeriod, error) {
+	locationID = strings.TrimSpace(locationID)
+
+	locationFilter := ""
+	args := make([]any, 0, 9)
+	args = append(args, source, period)
+	if locationID != "" {
+		locationFilter = " AND location_id = ?"
+		args = append(args, locationID)
+	}
+	args = append(args, source, period)
+	if locationID != "" {
+		args = append(args, locationID)
+	}
+	args = append(args, start, end, limit)
+
 	rows, err := s.db.Query(`
 		WITH selected_periods AS (
 			SELECT id
 			FROM forecast_periods
-			WHERE source = ? AND period = ?
-			  AND fetched_at = (SELECT MAX(fetched_at) FROM forecast_periods WHERE source = ? AND period = ?)
+			WHERE source = ? AND period = ?`+locationFilter+`
+			  AND fetched_at = (
+				SELECT MAX(fetched_at)
+				FROM forecast_periods
+				WHERE source = ? AND period = ?`+locationFilter+`
+			  )
 			  AND period_start >= ? AND period_start < ?
 			ORDER BY period_start
 			LIMIT ?
@@ -321,7 +344,7 @@ func (s *Store) GetLatestForecastPeriods(source, period string, start, end time.
 		JOIN forecast_components c ON c.forecast_period_id = p.id
 		WHERE p.id IN (SELECT id FROM selected_periods)
 		ORDER BY p.period_start, c.metric
-	`, source, period, source, period, start, end, limit)
+	`, args...)
 	if err != nil {
 		return nil, err
 	}

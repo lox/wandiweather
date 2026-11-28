@@ -106,6 +106,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/history", s.handleAPIHistory)
 	mux.HandleFunc("/api/stations", s.handleAPIStations)
 	mux.HandleFunc("/api/forecast", s.handleAPIForecast)
+	mux.HandleFunc("/api/hourly", s.handleAPIHourly)
 
 	// Image endpoints
 	mux.HandleFunc("/weather-image", s.handleWeatherImage)

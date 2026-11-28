@@ -243,6 +243,49 @@ func TestParseBOMHourlyAPIForecasts(t *testing.T) {
 	}
 }
 
+func TestNewBOMAPIClientDefaults(t *testing.T) {
+	daily := NewBOMDailyAPIClient("")
+	if daily.LocationID() != "r3811m" || daily.Endpoint() != "locations/r3811m/forecasts/daily" {
+		t.Fatalf("daily client = (%q, %q), want Wangaratta r3811m", daily.LocationID(), daily.Endpoint())
+	}
+
+	hourly := NewBOMHourlyAPIClient("")
+	if hourly.LocationID() != "r32wbd" || hourly.Endpoint() != "locations/r32wbd/forecasts/hourly" {
+		t.Fatalf("hourly client = (%q, %q), want Wandiligong r32wbd", hourly.LocationID(), hourly.Endpoint())
+	}
+}
+
+func TestParseBOMHourlyAPIForecasts_SkipsPriorDayAfterMidnight(t *testing.T) {
+	// 2026-07-15T14:05:00Z is 2026-07-16 00:05 AEST (just after local midnight).
+	fetchedAt := time.Date(2026, time.July, 15, 14, 5, 0, 0, time.UTC)
+	body := []byte(`{
+		"data": [
+			{
+				"time": "2026-07-15T13:00:00Z",
+				"temp": 6
+			},
+			{
+				"time": "2026-07-15T14:00:00Z",
+				"temp": 5
+			}
+		]
+	}`)
+
+	periods, result, err := parseBOMHourlyAPIForecasts(body, "r32wbd", fetchedAt)
+	if err != nil {
+		t.Fatalf("parseBOMHourlyAPIForecasts: %v", err)
+	}
+	if result.ParseErrors != 0 {
+		t.Fatalf("ParseErrors = %d, want 0", result.ParseErrors)
+	}
+	if len(periods) != 1 {
+		t.Fatalf("len(periods) = %d, want 1", len(periods))
+	}
+	if periods[0].DayOfForecast != 0 || periods[0].PeriodStart != time.Date(2026, time.July, 15, 14, 0, 0, 0, time.UTC) {
+		t.Fatalf("kept period = %+v, want 14:00Z day 0", periods[0])
+	}
+}
+
 func TestBOMDailyAPIClientFetchForecasts_TracksParseErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
