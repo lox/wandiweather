@@ -21,24 +21,42 @@ type DataHealthStats struct {
 func (s *Store) GetDataHealthStats() (*DataHealthStats, error) {
 	stats := &DataHealthStats{}
 
-	s.db.QueryRow("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&stats.SchemaVersion)
-	s.db.QueryRow("SELECT COUNT(*) FROM observations").Scan(&stats.TotalObservations)
-	s.db.QueryRow("SELECT COUNT(*) FROM forecasts").Scan(&stats.TotalForecasts)
-	s.db.QueryRow("SELECT COUNT(*), COALESCE(SUM(LENGTH(payload_compressed))/1024, 0) FROM raw_payloads").
-		Scan(&stats.RawPayloadCount, &stats.RawPayloadSizeKB)
-	s.db.QueryRow("SELECT COUNT(*) FROM observations WHERE quality_flags IS NOT NULL AND quality_flags != '' AND quality_flags != '[]'").
-		Scan(&stats.ObsWithFlags)
-	s.db.QueryRow(`SELECT COUNT(*) FROM observations 
+	if err := s.db.QueryRow("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&stats.SchemaVersion); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM observations").Scan(&stats.TotalObservations); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM forecasts").Scan(&stats.TotalForecasts); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*), COALESCE(SUM(LENGTH(payload_compressed))/1024, 0) FROM raw_payloads").
+		Scan(&stats.RawPayloadCount, &stats.RawPayloadSizeKB); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM observations WHERE quality_flags IS NOT NULL AND quality_flags != '' AND quality_flags != '[]'").
+		Scan(&stats.ObsWithFlags); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM observations 
 		WHERE qc_status IN (0, 1) 
 		AND (quality_flags IS NULL OR quality_flags = '' OR quality_flags = '[]')
 		AND obs_type IN ('instant', 'hourly_aggregate')`).
-		Scan(&stats.CleanObservations)
-	s.db.QueryRow("SELECT COALESCE(SUM(parse_errors), 0) FROM ingest_runs WHERE started_at > datetime('now', '-1 day')").
-		Scan(&stats.ParseErrors24h)
+		Scan(&stats.CleanObservations); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow("SELECT COALESCE(SUM(parse_errors), 0) FROM ingest_runs WHERE started_at > datetime('now', '-1 day')").
+		Scan(&stats.ParseErrors24h); err != nil {
+		return nil, err
+	}
 
 	var pageCount, pageSize int64
-	s.db.QueryRow("PRAGMA page_count").Scan(&pageCount)
-	s.db.QueryRow("PRAGMA page_size").Scan(&pageSize)
+	if err := s.db.QueryRow("PRAGMA page_count").Scan(&pageCount); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow("PRAGMA page_size").Scan(&pageSize); err != nil {
+		return nil, err
+	}
 	stats.DatabaseSizeKB = (pageCount * pageSize) / 1024
 
 	return stats, nil
