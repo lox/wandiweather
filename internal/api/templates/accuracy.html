@@ -6,162 +6,182 @@
     <title>Forecast Accuracy - WandiWeather</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
+        :root {
+            --bg: {{.Palette.Background}};
+            --card: {{.Palette.Card}};
+            --card-border: {{.Palette.CardBorder}};
+            --text: {{.Palette.Text}};
+            --text-muted: {{.Palette.TextMuted}};
+            --accent: {{.Palette.Accent}};
+            --accent-alt: {{.Palette.AccentAlt}};
+            --chip: color-mix(in srgb, var(--bg) 55%, var(--card));
+            --good: color-mix(in srgb, #15803d 80%, var(--text));
+            --warn: color-mix(in srgb, #b45309 85%, var(--text));
+            --bad: color-mix(in srgb, #dc2626 85%, var(--text));
+        }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: #0f0f1a;
-            color: #eee;
+            font-variant-numeric: tabular-nums;
+            background: var(--bg);
+            color: var(--text);
             min-height: 100vh;
             padding: 1rem;
+            line-height: 1.45;
         }
-        .container { max-width: 600px; margin: 0 auto; }
-        
+        .container { max-width: 680px; margin: 0 auto; }
+
         header {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 1.5rem;
+            margin-bottom: 1.25rem;
         }
-        h1 { font-size: 1.25rem; font-weight: 600; }
-        .back { color: #4fc3f7; text-decoration: none; font-size: 0.9rem; }
+        h1 { font-size: 1.2rem; font-weight: 600; letter-spacing: -0.015em; }
+        .back { color: var(--accent); text-decoration: none; font-size: 0.88rem; font-weight: 500; }
         .back:hover { text-decoration: underline; }
-        
+
         .intro {
-            background: #1a1a2e;
+            background: var(--card);
+            border: 1px solid var(--card-border);
             border-radius: 12px;
-            padding: 1.25rem;
-            margin-bottom: 1.5rem;
+            padding: 1rem 1.15rem;
+            margin-bottom: 1.25rem;
         }
-        .intro p { color: #aaa; font-size: 0.9rem; line-height: 1.5; }
-        
+        .intro p { color: var(--text-muted); font-size: 0.88rem; line-height: 1.5; }
+        .intro strong { color: var(--text); }
+
         .section-title {
-            font-size: 0.8rem;
-            color: #666;
+            font-size: 0.74rem;
+            font-weight: 600;
+            color: var(--text-muted);
             text-transform: uppercase;
-            letter-spacing: 0.05em;
-            margin-bottom: 0.75rem;
-            margin-top: 1.5rem;
+            letter-spacing: 0.04em;
+            margin-bottom: 0.65rem;
+            margin-top: 1.4rem;
         }
-        
+
         .stats-card {
-            background: #1a1a2e;
-            border-radius: 10px;
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
             padding: 1rem;
         }
-        
+
         .source-compare {
             display: grid;
             grid-template-columns: 1fr 1fr;
-            gap: 1rem;
+            gap: 0.85rem;
         }
         .source-box {
             text-align: center;
-            padding: 0.75rem;
-            background: #121227;
-            border-radius: 8px;
+            padding: 0.8rem;
+            background: var(--chip);
+            border: 1px solid var(--card-border);
+            border-radius: 9px;
         }
         .source-label {
             font-size: 0.7rem;
-            color: #888;
+            font-weight: 600;
+            color: var(--text-muted);
             text-transform: uppercase;
             letter-spacing: 0.05em;
-            margin-bottom: 0.5rem;
+            margin-bottom: 0.45rem;
         }
-        .source-label.wu { color: #4fc3f7; }
-        .source-label.bom { color: #ff7043; }
-        
-        .stat-value { font-size: 1.75rem; font-weight: 300; }
-        .stat-value.good { color: #4ecdc4; }
-        .stat-value.warn { color: #ffd93d; }
-        .stat-value.bad { color: #ff7043; }
-        .stat-label { font-size: 0.7rem; color: #666; margin-top: 0.25rem; }
-        .stat-sublabel { font-size: 0.65rem; color: #555; }
-        .stat-count { font-size: 0.75rem; color: #555; margin-top: 1rem; text-align: center; }
-        
+        .source-label.wu { color: var(--accent); }
+        .source-label.bom { color: var(--accent-alt); }
+
+        .stat-value { font-size: 1.65rem; font-weight: 400; }
+        .stat-value.good { color: var(--good); }
+        .stat-value.warn { color: var(--warn); }
+        .stat-value.bad { color: var(--bad); }
+        .stat-label { font-size: 0.72rem; color: var(--text-muted); margin-top: 0.2rem; }
+        .stat-sublabel { font-size: 0.68rem; color: var(--text-muted); opacity: 0.85; }
+        .stat-count { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.85rem; text-align: center; }
+
         .stat-row {
             display: flex;
             justify-content: space-around;
             margin-top: 0.75rem;
         }
-        .stat-mini {
-            text-align: center;
-        }
-        .stat-mini .value {
-            font-size: 1.1rem;
-            font-weight: 400;
-        }
-        .stat-mini .label {
-            font-size: 0.6rem;
-            color: #555;
-        }
-        
+        .stat-mini { text-align: center; }
+        .stat-mini .value { font-size: 1.05rem; font-weight: 500; }
+        .stat-mini .label { font-size: 0.66rem; color: var(--text-muted); }
+
         .lead-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 0.8rem;
-            margin-top: 0.5rem;
+            font-size: 0.82rem;
+            margin-top: 0.35rem;
         }
         .lead-table th {
             text-align: center;
-            color: #666;
-            font-weight: 500;
-            padding: 0.4rem;
-            border-bottom: 1px solid #2a2a4e;
+            color: var(--text-muted);
+            font-weight: 600;
+            padding: 0.45rem;
+            border-bottom: 1px solid var(--card-border);
         }
-        .lead-table th.wu { color: #4fc3f7; }
-        .lead-table th.bom { color: #ff7043; }
+        .lead-table th.wu { color: var(--accent); }
+        .lead-table th.bom { color: var(--accent-alt); }
         .lead-table td {
-            padding: 0.4rem;
+            padding: 0.45rem;
             text-align: center;
-            border-bottom: 1px solid #1a1a2e;
+            border-bottom: 1px solid var(--card-border);
         }
-        .lead-table .lead { color: #888; text-align: left; }
-        
+        .lead-table tr:last-child td { border-bottom: 0; }
+        .lead-table .lead { color: var(--text-muted); text-align: left; }
+
         .history-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 0.85rem;
+            font-size: 0.84rem;
         }
         .history-table th {
             text-align: left;
-            color: #666;
-            font-weight: 500;
-            padding: 0.5rem;
-            border-bottom: 1px solid #2a2a4e;
+            color: var(--text-muted);
+            font-weight: 600;
+            padding: 0.55rem 0.6rem;
+            border-bottom: 1px solid var(--card-border);
+            font-size: 0.72rem;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
         }
         .history-table td {
-            padding: 0.5rem;
-            border-bottom: 1px solid #1a1a2e;
+            padding: 0.5rem 0.6rem;
+            border-bottom: 1px solid var(--card-border);
         }
-        .history-table .date { color: #888; }
-        .history-table .source { font-size: 0.7rem; text-transform: uppercase; }
-        .history-table .source.wu { color: #4fc3f7; }
-        .history-table .source.bom { color: #ff7043; }
-        .history-table .actual { color: #eee; }
-        .history-table .forecast { color: #888; }
-        .history-table .bias { font-weight: 500; }
-        .history-table .bias.good { color: #4ecdc4; }
-        .history-table .bias.ok { color: #ffd93d; }
-        .history-table .bias.bad { color: #ff7043; }
-        
+        .history-table tr:last-child td { border-bottom: 0; }
+        .history-table .date { color: var(--text-muted); }
+        .history-table .source { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; }
+        .history-table .source.wu { color: var(--accent); }
+        .history-table .source.bom { color: var(--accent-alt); }
+        .history-table .actual { color: var(--text); font-weight: 500; }
+        .history-table .forecast { color: var(--text-muted); }
+        .history-table .bias { font-weight: 600; }
+        .history-table .bias.good { color: var(--good); }
+        .history-table .bias.ok { color: var(--warn); }
+        .history-table .bias.bad { color: var(--bad); }
+
         .table-wrap {
-            background: #1a1a2e;
-            border-radius: 8px;
-            overflow: hidden;
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
+            overflow-x: auto;
         }
-        
+
         .footer {
             text-align: center;
             font-size: 0.75rem;
-            color: #444;
-            margin-top: 2rem;
+            color: var(--text-muted);
+            margin-top: 1.75rem;
             padding-top: 1rem;
-            border-top: 1px solid #1a1a2e;
+            border-top: 1px solid var(--card-border);
         }
-        .footer a { color: #4fc3f7; text-decoration: none; }
-        
+        .footer a { color: var(--accent); text-decoration: none; }
+        .footer a:hover { text-decoration: underline; }
+
         .no-data {
-            color: #555;
+            color: var(--text-muted);
             font-style: italic;
         }
     </style>
@@ -228,7 +248,7 @@
         </div>
         {{else}}
         <div class="stats-card">
-            <p style="color: #666; text-align: center;">Not enough data yet. Check back after a few days of verification.</p>
+            <p style="color: var(--text-muted); text-align: center;">Not enough data yet. Check back after a few days of verification.</p>
         </div>
         {{end}}
         
@@ -237,7 +257,7 @@
         <div class="stats-card">
             <div class="source-compare">
                 <div class="source-box" style="grid-column: span 2;">
-                    <div class="source-label" style="color: #4ecdc4;">CORRECTED</div>
+                    <div class="source-label" style="color: var(--good);">CORRECTED</div>
                     <div class="stat-value {{if le .CorrectedStats.MAEMax.Float64 2.0}}good{{else if le .CorrectedStats.MAEMax.Float64 3.0}}warn{{else}}bad{{end}}">±{{printf "%.1f" .CorrectedStats.MAEMax.Float64}}°</div>
                     <div class="stat-label">Max temp error</div>
                     <div class="stat-sublabel">avg {{printf "%+.1f" .CorrectedStats.AvgMaxBias.Float64}}° bias</div>
@@ -388,11 +408,17 @@
     {{if .ChartLabels}}
     <script>
     (function() {
+        const styles = getComputedStyle(document.documentElement);
+        const textColor = styles.getPropertyValue('--text-muted').trim() || '#64748b';
+        const gridColor = styles.getPropertyValue('--card-border').trim() || '#d5dce5';
+        const wuColor = styles.getPropertyValue('--accent').trim() || '#1d63b8';
+        const bomColor = styles.getPropertyValue('--accent-alt').trim() || '#c2410c';
+
         const ctx = document.getElementById('biasChart').getContext('2d');
         const labels = [{{range $i, $l := .ChartLabels}}{{if $i}},{{end}}"{{$l}}"{{end}}];
         const wuData = [{{range $i, $v := .ChartWUMax}}{{if $i}},{{end}}{{printf "%.1f" $v}}{{end}}];
         const bomData = [{{range $i, $v := .ChartBOMMax}}{{if $i}},{{end}}{{printf "%.1f" $v}}{{end}}];
-        
+
         new Chart(ctx, {
             type: 'bar',
             data: {
@@ -401,15 +427,15 @@
                     {
                         label: 'WU',
                         data: wuData,
-                        backgroundColor: '#4fc3f788',
-                        borderColor: '#4fc3f7',
+                        backgroundColor: wuColor + '88',
+                        borderColor: wuColor,
                         borderWidth: 1
                     },
                     {
                         label: 'BOM',
                         data: bomData,
-                        backgroundColor: '#ff704388',
-                        borderColor: '#ff7043',
+                        backgroundColor: bomColor + '88',
+                        borderColor: bomColor,
                         borderWidth: 1
                     }
                 ]
@@ -421,7 +447,7 @@
                     legend: {
                         display: true,
                         position: 'top',
-                        labels: { color: '#888', boxWidth: 12 }
+                        labels: { color: textColor, boxWidth: 12 }
                     },
                     tooltip: {
                         callbacks: {
@@ -433,19 +459,19 @@
                 },
                 scales: {
                     x: {
-                        ticks: { color: '#888' },
-                        grid: { color: '#1f4068' }
+                        ticks: { color: textColor },
+                        grid: { color: gridColor }
                     },
                     y: {
                         ticks: {
-                            color: '#888',
+                            color: textColor,
                             callback: function(value) { return (value > 0 ? '+' : '') + value + '°'; }
                         },
-                        grid: { color: '#1f4068' },
+                        grid: { color: gridColor },
                         title: {
                             display: true,
                             text: 'Forecast - Actual',
-                            color: '#666'
+                            color: textColor
                         }
                     }
                 }

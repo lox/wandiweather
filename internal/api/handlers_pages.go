@@ -12,6 +12,24 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
+func (s *Server) resolvePalette(r *http.Request) forecast.Palette {
+	now := time.Now().In(s.loc)
+	tod := forecast.GetTimeOfDay(now)
+	condition := s.getCurrentCondition()
+
+	// Check for override query param: ?weather=storm_night
+	if override := r.URL.Query().Get("weather"); override != "" {
+		if overrideCond, overrideTod, ok := parseWeatherOverride(override); ok {
+			condition = overrideCond
+			tod = overrideTod
+		} else {
+			condition = overrideCond
+		}
+	}
+
+	return forecast.GetPalette(condition, tod)
+}
+
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -23,27 +41,9 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get current weather condition and time of day for palette
-	now := time.Now().In(s.loc)
-	tod := forecast.GetTimeOfDay(now)
-	condition := s.getCurrentCondition()
-
-	// Check for override query param: ?weather=storm_night
-	if override := r.URL.Query().Get("weather"); override != "" {
-		if overrideCond, overrideTod, ok := parseWeatherOverride(override); ok {
-			condition = overrideCond
-			tod = overrideTod
-		} else {
-			// Just condition, keep current time of day
-			condition = overrideCond
-		}
-	}
-
-	palette := forecast.GetPalette(condition, tod)
-
 	indexData := IndexData{
 		CurrentData:     data,
-		Palette:         palette,
+		Palette:         s.resolvePalette(r),
 		WeatherOverride: r.URL.Query().Get("weather"),
 	}
 
@@ -129,7 +129,9 @@ func (s *Server) handleForecastPartial(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
-	data := &AccuracyData{}
+	data := &AccuracyData{
+		Palette: s.resolvePalette(r),
+	}
 
 	// Get day-1 stats for WU, day-2 for BOM (BOM doesn't have reliable day-1 data)
 	day1Stats, err := s.store.GetDay1VerificationStats()
@@ -347,6 +349,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleData(w http.ResponseWriter, r *http.Request) {
 	data := DataPageData{
+		Palette:   s.resolvePalette(r),
 		UpdatedAt: time.Now().In(s.loc).Format("Jan 2, 3:04 PM"),
 	}
 

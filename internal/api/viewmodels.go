@@ -32,6 +32,13 @@ type CurrentData struct {
 	Alerts         []emergency.Alert
 	UrgentAlerts   []emergency.Alert
 	FireDanger     *firedanger.DayForecast
+	ConditionLabel string  `json:"-"`
+	IsNight        bool    `json:"-"`
+	WindDirCompass string  `json:"-"`
+	PrimaryElev    float64 `json:"-"`
+	HasPrecipRate  bool    `json:"-"`
+	PrecipRate     float64 `json:"-"`
+	HasAirWarning  bool    `json:"-"`
 }
 
 // MoonData contains moon phase information for display.
@@ -145,6 +152,13 @@ type ForecastDay struct {
 	DisplayMin         *float64 `json:"display_min,omitempty"`
 	GeneratedNarrative string   `json:"generated_narrative"`
 	PrecipDisplay      string   `json:"precip_display,omitempty"`
+	BarLeftPct         float64  `json:"-"`
+	BarWidthPct        float64  `json:"-"`
+	HasRangeBar        bool     `json:"-"`
+	EffectiveMin       *float64 `json:"-"`
+	EffectiveMax       *float64 `json:"-"`
+	EffectivePrecipPct int64    `json:"-"`
+	HasPrecipChance    bool     `json:"-"`
 }
 
 // ChartData contains data for the dashboard charts.
@@ -171,6 +185,7 @@ type AirQualityChartData struct {
 
 // AccuracyData contains forecast verification statistics.
 type AccuracyData struct {
+	Palette        forecast.Palette
 	WUStats        *models.VerificationStats
 	BOMStats       *models.VerificationStats
 	CorrectedStats *store.CorrectedAccuracyStats
@@ -244,6 +259,7 @@ type RainStatsDisplay struct {
 
 // DataPageData contains data health and statistics.
 type DataPageData struct {
+	Palette           forecast.Palette
 	SchemaVersion     int
 	TotalObservations int64
 	TotalForecasts    int64

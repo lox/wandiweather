@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"log"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/lox/wandiweather/internal/ecowitt"
@@ -82,6 +83,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 
 		if st.IsPrimary {
 			data.LastUpdated = obs.ObservedAt.In(s.loc)
+			data.PrimaryElev = st.Elevation
 		}
 
 		if observationIsStale(obs, now) {
@@ -143,6 +145,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 	loc := s.loc
 	now = now.In(loc)
 	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	data.IsNight = forecast.GetTimeOfDay(now) == forecast.TimeNight
 
 	// Add moon phase data
 	phase := forecast.GetMoonPhase(now)
@@ -199,9 +202,22 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 				data.FeelsLike = &data.Primary.WindChill.Float64
 			}
 		}
+		if data.Primary.WindDir.Valid {
+			data.WindDirCompass = windDirCompass(data.Primary.WindDir.Int64)
+		}
+		if data.Primary.PrecipRate.Valid && data.Primary.PrecipRate.Float64 > 0 {
+			data.HasPrecipRate = true
+			data.PrecipRate = data.Primary.PrecipRate.Float64
+		}
 	}
 
 	data.AirQuality = s.currentAirQuality(now)
+	if data.AirQuality != nil {
+		switch data.AirQuality.CategoryClass {
+		case "poor", "unhealthy", "severe", "hazardous":
+			data.HasAirWarning = true
+		}
+	}
 
 	forecasts, err := s.store.GetLatestForecasts()
 	if err == nil {
@@ -305,6 +321,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 				day.WUCorrectedMin = &tf.TempMin
 			}
 			tf.Narrative = buildGeneratedNarrative(day)
+			data.ConditionLabel = shortConditionLabel(chooseCondition(day))
 
 			data.TodayForecast = tf
 
@@ -358,7 +375,32 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		data.FireDanger = fdr
 	}
 
+	if data.ConditionLabel == "" {
+		data.ConditionLabel = conditionToReadable(s.getCurrentCondition())
+	}
+
 	return data, nil
+}
+
+func shortConditionLabel(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(s, '.'); idx > 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if len(s) > 32 {
+		return ""
+	}
+	return s
+}
+
+func windDirCompass(deg int64) string {
+	dirs := [16]string{"N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"}
+	normalized := ((deg % 360) + 360) % 360
+	idx := int((float64(normalized)+11.25)/22.5) % 16
+	return dirs[idx]
 }
 
 func airQualityDetailScore(reading *ecowitt.AirQualityReading) int {
