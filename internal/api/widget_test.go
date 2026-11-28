@@ -252,3 +252,41 @@ func TestWeatherImage_ResizedJPEGAndCacheKey(t *testing.T) {
 		t.Fatalf("got %s %dx%d, want jpeg 640x427 (snapped from 600)", format, cfg.Width, cfg.Height)
 	}
 }
+
+type countingAirQualityProvider struct {
+	calls   int
+	reading *ecowitt.AirQualityReading
+}
+
+func (c *countingAirQualityProvider) CurrentAirQuality() (*ecowitt.AirQualityReading, error) {
+	c.calls++
+	return c.reading, nil
+}
+
+func TestAPIWidget_FetchesLiveAirQualityOnce(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	provider := &countingAirQualityProvider{
+		reading: &ecowitt.AirQualityReading{
+			ObservedAt:     now.Add(-2 * time.Minute),
+			PM25:           42,
+			RealTimeAQI:    117,
+			HasRealTimeAQI: true,
+			Category:       "Poor",
+			CategoryClass:  "poor",
+		},
+	}
+
+	srv := setupImageTestServer(t, provider)
+	srv.now = func() time.Time { return now }
+
+	w := httptest.NewRecorder()
+	srv.handleAPIWidget(w, httptest.NewRequest(http.MethodGet, "/api/widget", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	if provider.calls != 1 {
+		t.Fatalf("CurrentAirQuality called %d times, want 1", provider.calls)
+	}
+}

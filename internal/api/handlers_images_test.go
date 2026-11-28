@@ -213,3 +213,50 @@ func TestWeatherImage_SmokeOverrideBypassesGenericCacheFallback(t *testing.T) {
 		t.Fatalf("expected smoke override to skip generic cached image fallback")
 	}
 }
+
+func TestParseWeatherOverride_ValidatesConditions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input    string
+		wantCond forecast.WeatherCondition
+		wantTod  forecast.TimeOfDay
+		wantOK   bool
+	}{
+		{input: "storm", wantCond: forecast.ConditionStorm, wantTod: "", wantOK: true},
+		{input: "storm_night", wantCond: forecast.ConditionStorm, wantTod: forecast.TimeNight, wantOK: true},
+		{input: "clear_cool_day", wantCond: forecast.ConditionClearCool, wantTod: forecast.TimeDay, wantOK: true},
+		{input: "", wantOK: false},
+		{input: "unknown", wantOK: false},
+		{input: "unknown_day", wantOK: false},
+		{input: "../../etc/passwd", wantOK: false},
+		{input: "../../etc/passwd_day", wantOK: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			cond, tod, ok := parseWeatherOverride(tt.input)
+			if ok != tt.wantOK || cond != tt.wantCond || tod != tt.wantTod {
+				t.Fatalf("parseWeatherOverride(%q) = (%q, %q, %v), want (%q, %q, %v)",
+					tt.input, cond, tod, ok, tt.wantCond, tt.wantTod, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestWeatherImage_IgnoresInvalidOverride(t *testing.T) {
+	t.Parallel()
+
+	srv := setupImageTestServer(t, nil)
+	if err := srv.imageCache.Set(forecast.ConditionWithTimeAndSmoke(forecast.ConditionClearCool, forecast.TimeDay, forecast.SmokeClear), []byte("cached-banner")); err != nil {
+		t.Fatalf("seed cache: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/weather-image?weather=../../etc/passwd_day", nil)
+	w := httptest.NewRecorder()
+	srv.handleWeatherImage(w, req)
+
+	if w.Code != http.StatusOK || w.Body.String() != "cached-banner" {
+		t.Fatalf("invalid override should fall back to normal cached banner; got status=%d body=%q", w.Code, w.Body.String())
+	}
+}

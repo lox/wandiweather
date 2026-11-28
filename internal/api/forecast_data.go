@@ -29,7 +29,7 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 	}
 
 	loc := s.loc
-	today := time.Now().In(loc)
+	today := s.nowTime().In(loc)
 	todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
 	dayMap := make(map[string]*ForecastDay)

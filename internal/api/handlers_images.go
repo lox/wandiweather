@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lox/wandiweather/internal/ecowitt"
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/imagegen"
+	"github.com/lox/wandiweather/internal/models"
 )
 
 var allowedBannerWidths = []int{320, 480, 640, 800, 1024}
@@ -74,13 +76,13 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 
 	// Check for override query param
 	if override := r.URL.Query().Get("weather"); override != "" {
-		hasOverride = true
-		smoke = forecast.SmokeClear
 		if overrideCond, overrideTod, ok := parseWeatherOverride(override); ok {
+			hasOverride = true
+			smoke = forecast.SmokeClear
 			baseCondition = overrideCond
-			tod = overrideTod
-		} else {
-			baseCondition = overrideCond
+			if overrideTod != "" {
+				tod = overrideTod
+			}
 		}
 	}
 	if override := r.URL.Query().Get("smoke"); override != "" {
@@ -199,7 +201,9 @@ func (s *Server) serveBannerVariant(w http.ResponseWriter, data []byte, asJPEG b
 	} else {
 		w.Header().Set("Cache-Control", "no-store")
 	}
-	w.Write(data)
+	if _, err := w.Write(data); err != nil {
+		log.Printf("weather-image: write response: %v", err)
+	}
 }
 
 func (s *Server) serveBannerImage(w http.ResponseWriter, data []byte) {
@@ -213,7 +217,9 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 	if data, ok := s.ogImageCache.Get(); ok {
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "public, max-age=300")
-		w.Write(data)
+		if _, err := w.Write(data); err != nil {
+			log.Printf("og-image: write cached response: %v", err)
+		}
 		return
 	}
 
@@ -246,18 +252,14 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 		}
 		ogData.Condition = narrative
 	} else {
-		// Fall back to condition name
-		condition := s.getCurrentCondition()
-		ogData.Condition = conditionToReadable(condition)
+		ogData.Condition = conditionToReadable(currentData.BaseCondition)
 	}
 
 	// Get current weather image
-	loc := s.loc
-	now := s.nowTime().In(loc)
+	now := s.nowTime().In(s.loc)
 	tod := forecast.GetTimeOfDay(now)
-	baseCondition := s.getCurrentCondition()
-	smoke := s.getCurrentSmokeLevel(now)
-	condition := forecast.ConditionWithTimeAndSmoke(baseCondition, tod, smoke)
+	smoke := smokeLevelFromReading(currentData.AirQuality)
+	condition := forecast.ConditionWithTimeAndSmoke(currentData.BaseCondition, tod, smoke)
 
 	var ogImage []byte
 
@@ -281,7 +283,9 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	w.Write(ogImage)
+	if _, err := w.Write(ogImage); err != nil {
+		log.Printf("og-image: write response: %v", err)
+	}
 }
 
 // conditionToReadable converts a weather condition to a human-readable string.
@@ -343,8 +347,8 @@ func (s *Server) generateAndCache(baseCondition forecast.WeatherCondition, tod f
 	log.Printf("Cached banner for condition: %s", condition)
 }
 
-// parseWeatherOverride parses a "condition_time" string (e.g., "storm_night")
-// into separate condition and time-of-day values. Returns ok=false if not valid.
+// parseWeatherOverride parses a "condition" or "condition_time" string (e.g., "storm" or "storm_night")
+// into a known condition and optional time-of-day value. Returns ok=false for unknown conditions.
 func parseWeatherOverride(override string) (condition forecast.WeatherCondition, tod forecast.TimeOfDay, ok bool) {
 	if override == "" {
 		return "", "", false
@@ -355,13 +359,20 @@ func parseWeatherOverride(override string) (condition forecast.WeatherCondition,
 	for _, t := range times {
 		suffix := "_" + string(t)
 		if strings.HasSuffix(override, suffix) {
-			cond := strings.TrimSuffix(override, suffix)
-			return forecast.WeatherCondition(cond), t, true
+			cond := forecast.WeatherCondition(strings.TrimSuffix(override, suffix))
+			if !forecast.IsValidCondition(cond) {
+				return "", "", false
+			}
+			return cond, t, true
 		}
 	}
 
-	// No time suffix - treat whole string as condition
-	return forecast.WeatherCondition(override), "", false
+	// No time suffix - validate whole string as condition
+	cond := forecast.WeatherCondition(override)
+	if !forecast.IsValidCondition(cond) {
+		return "", "", false
+	}
+	return cond, "", true
 }
 
 func parseSmokeOverride(override string) (forecast.SmokeLevel, bool) {
@@ -373,28 +384,32 @@ func parseSmokeOverride(override string) (forecast.SmokeLevel, bool) {
 	}
 }
 
-func (s *Server) getCurrentSmokeLevel(now time.Time) forecast.SmokeLevel {
-	reading := s.currentAirQuality(now)
+func smokeLevelFromReading(reading *ecowitt.AirQualityReading) forecast.SmokeLevel {
 	if reading == nil {
 		return forecast.SmokeClear
 	}
 	return forecast.SmokeLevelFromAirQuality(reading.RealTimeAQI, reading.HasRealTimeAQI, reading.PM25)
 }
 
+func (s *Server) getCurrentSmokeLevel(now time.Time) forecast.SmokeLevel {
+	return smokeLevelFromReading(s.currentAirQuality(now))
+}
+
 // getCurrentCondition extracts the weather condition from today's forecast.
 func (s *Server) getCurrentCondition() forecast.WeatherCondition {
-	loc := s.loc
-	today := time.Now().In(loc)
-	todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
-
 	forecasts, err := s.store.GetLatestForecasts()
 	if err != nil {
 		return forecast.ConditionClearCool // Default fallback
 	}
+	return conditionFromForecasts(forecasts, s.nowTime(), s.loc)
+}
+
+func conditionFromForecasts(forecasts map[string][]models.Forecast, now time.Time, loc *time.Location) forecast.WeatherCondition {
+	todayStr := now.In(loc).Format("2006-01-02")
 
 	// Check WU forecasts first
 	for _, fc := range forecasts["wu"] {
-		if fc.ValidDate.Format("2006-01-02") == todayDate.Format("2006-01-02") {
+		if fc.ValidDate.Format("2006-01-02") == todayStr {
 			narrative := ""
 			if fc.Narrative.Valid {
 				narrative = fc.Narrative.String

@@ -2,7 +2,6 @@ package api
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -12,18 +11,27 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
+func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) {
+	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
+		log.Printf("template %s error: %v", name, err)
+	}
+}
+
 func (s *Server) resolvePalette(r *http.Request) forecast.Palette {
+	return s.resolvePaletteFor(r, s.getCurrentCondition())
+}
+
+func (s *Server) resolvePaletteFor(r *http.Request, condition forecast.WeatherCondition) forecast.Palette {
 	now := s.nowTime().In(s.loc)
 	tod := forecast.GetTimeOfDay(now)
-	condition := s.getCurrentCondition()
 
-	// Check for override query param: ?weather=storm_night
+	// Check for override query param: ?weather=storm or ?weather=storm_night
 	if override := r.URL.Query().Get("weather"); override != "" {
 		if overrideCond, overrideTod, ok := parseWeatherOverride(override); ok {
 			condition = overrideCond
-			tod = overrideTod
-		} else {
-			condition = overrideCond
+			if overrideTod != "" {
+				tod = overrideTod
+			}
 		}
 	}
 
@@ -41,13 +49,20 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	indexData := IndexData{
-		CurrentData:     data,
-		Palette:         s.resolvePalette(r),
-		WeatherOverride: r.URL.Query().Get("weather"),
+	weatherOverride := ""
+	if raw := r.URL.Query().Get("weather"); raw != "" {
+		if _, _, ok := parseWeatherOverride(raw); ok {
+			weatherOverride = raw
+		}
 	}
 
-	s.tmpl.ExecuteTemplate(w, "index.html", indexData)
+	indexData := IndexData{
+		CurrentData:     data,
+		Palette:         s.resolvePaletteFor(r, data.BaseCondition),
+		WeatherOverride: weatherOverride,
+	}
+
+	s.renderTemplate(w, "index.html", indexData)
 }
 
 func (s *Server) handleCurrentPartial(w http.ResponseWriter, r *http.Request) {
@@ -56,13 +71,11 @@ func (s *Server) handleCurrentPartial(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := s.tmpl.ExecuteTemplate(w, "current.html", data); err != nil {
-		log.Printf("template error: %v", err)
-	}
+	s.renderTemplate(w, "current.html", data)
 }
 
 func (s *Server) handleChartPartial(w http.ResponseWriter, r *http.Request) {
-	end := time.Now()
+	end := s.nowTime()
 	start := end.Add(-24 * time.Hour)
 
 	stations, _ := s.store.GetActiveStations()
@@ -116,7 +129,7 @@ func (s *Server) handleChartPartial(w http.ResponseWriter, r *http.Request) {
 		chartData.AirQuality = aqChart
 	}
 
-	s.tmpl.ExecuteTemplate(w, "chart.html", chartData)
+	s.renderTemplate(w, "chart.html", chartData)
 }
 
 func (s *Server) handleForecastPartial(w http.ResponseWriter, r *http.Request) {
@@ -125,19 +138,17 @@ func (s *Server) handleForecastPartial(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.tmpl.ExecuteTemplate(w, "forecast.html", data)
+	s.renderTemplate(w, "forecast.html", data)
 }
 
 func (s *Server) handleHourlyPartial(w http.ResponseWriter, r *http.Request) {
-	hourly, err := s.getHourlyForecastData(time.Now(), defaultHourlyForecastHours)
+	hourly, err := s.getHourlyForecastData(s.nowTime(), defaultHourlyForecastHours)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	view := buildHourlyPartialData(hourly)
-	if err := s.tmpl.ExecuteTemplate(w, "hourly.html", view); err != nil {
-		log.Printf("hourly template error: %v", err)
-	}
+	s.renderTemplate(w, "hourly.html", view)
 }
 
 func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
@@ -231,7 +242,8 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 
 		// Build chart data
 		pt := chartData[dateStr]
-		if h.Source == "wu" {
+		switch h.Source {
+		case "wu":
 			pt.hasWU = true
 			if h.BiasTempMax.Valid {
 				pt.wuMax = h.BiasTempMax.Float64
@@ -239,7 +251,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 			if h.BiasTempMin.Valid {
 				pt.wuMin = h.BiasTempMin.Float64
 			}
-		} else if h.Source == "bom" {
+		case "bom":
 			pt.hasBOM = true
 			if h.BiasTempMax.Valid {
 				pt.bomMax = h.BiasTempMax.Float64
@@ -269,11 +281,12 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 			leadMap[b.DayOfForecast] = &LeadTimeRow{LeadTime: b.DayOfForecast}
 		}
 		lt := leadMap[b.DayOfForecast]
-		if b.Source == "wu" {
+		switch b.Source {
+		case "wu":
 			lt.WUMAEMax = b.MAEMax
 			lt.WUMAEMin = b.MAEMin
 			lt.WUDays = b.CountMax
-		} else if b.Source == "bom" {
+		case "bom":
 			lt.BOMMAEMax = b.MAEMax
 			lt.BOMMAEMin = b.MAEMin
 			lt.BOMDays = b.CountMax
@@ -356,13 +369,13 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.tmpl.ExecuteTemplate(w, "accuracy.html", data)
+	s.renderTemplate(w, "accuracy.html", data)
 }
 
 func (s *Server) handleData(w http.ResponseWriter, r *http.Request) {
 	data := DataPageData{
 		Palette:   s.resolvePalette(r),
-		UpdatedAt: time.Now().In(s.loc).Format("Jan 2, 3:04 PM"),
+		UpdatedAt: s.nowTime().In(s.loc).Format("Jan 2, 3:04 PM"),
 	}
 
 	stats, err := s.store.GetDataHealthStats()
@@ -404,14 +417,13 @@ func (s *Server) handleData(w http.ResponseWriter, r *http.Request) {
 		data.RecentErrors = errors
 	}
 
-	s.tmpl.ExecuteTemplate(w, "data.html", data)
+	s.renderTemplate(w, "data.html", data)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	stations, err := s.store.GetActiveStations()
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"status": "error", "error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"status": "error", "error": err.Error()})
 		return
 	}
 
@@ -420,7 +432,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Stations: make([]StationHealth, 0, len(stations)),
 	}
 
-	now := time.Now()
+	now := s.nowTime()
 
 	for _, st := range stations {
 		obs, err := s.store.GetLatestObservation(st.StationID)
@@ -449,13 +461,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		health.Status = "error"
 	}
 
-	w.Header().Set("Content-Type", "application/json")
+	status := http.StatusOK
 	if health.Status != "ok" {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		status = http.StatusServiceUnavailable
 	}
-	if err := json.NewEncoder(w).Encode(health); err != nil {
-		log.Printf("health: write response: %v", err)
-	}
+	writeJSON(w, status, health)
 }
 
 // Helper functions for accuracy page

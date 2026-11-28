@@ -1162,3 +1162,46 @@ func TestSubpages_UseSharedPaletteTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestCurrentPartial_RendersZeroAndSubZeroValleyTemp(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		temp     float64
+		wantHTML string
+	}{
+		{name: "zero degrees", temp: 0.0, wantHTML: `<div class="temp-now">0<span class="unit">°</span></div>`},
+		{name: "sub-zero frost", temp: -2.4, wantHTML: `<div class="temp-now">-2<span class="unit">°</span></div>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			s, loc := setupTestStore(t)
+			now := time.Date(2026, 7, 15, 7, 0, 0, 0, loc)
+			if err := s.UpsertStation(models.Station{
+				StationID:     "IWANDI23",
+				Name:          "Wandiligong",
+				Elevation:     386,
+				ElevationTier: "valley_floor",
+				IsPrimary:     true,
+				Active:        true,
+			}); err != nil {
+				t.Fatalf("UpsertStation: %v", err)
+			}
+			insertObservation(t, s, "IWANDI23", now.Add(-5*time.Minute), tc.temp)
+
+			srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+			srv.SetNowFunc(func() time.Time { return now })
+
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/partials/current", nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", w.Code)
+			}
+			if !strings.Contains(w.Body.String(), tc.wantHTML) {
+				t.Errorf("body missing %q; got:\n%s", tc.wantHTML, w.Body.String())
+			}
+		})
+	}
+}
