@@ -25,17 +25,25 @@ public enum WidgetDisplayMode: String, CaseIterable, Sendable, Identifiable {
 }
 
 public enum WidgetSharedStore {
-    public static let appGroupID = "group.com.wandiweather.shared"
+    /// Set to a registered App Group ID (e.g. "group.com.wandiweather.shared")
+    /// once the capability is attached to both bundle IDs in Apple Developer Portal.
+    public static let appGroupID: String? = nil
     private static let displayModeKey = "wandi.widget.displayMode"
     private static let baseURLKey = "wandi.api.baseURL"
     public static let defaultBaseURL = URL(string: "https://wandiweather.com")!
 
     public static var defaults: UserDefaults {
-        UserDefaults(suiteName: appGroupID) ?? .standard
+        if let appGroupID,
+           FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) != nil,
+           let suite = UserDefaults(suiteName: appGroupID) {
+            return suite
+        }
+        return .standard
     }
 
     public static var cacheDirectory: URL {
-        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
+        if let appGroupID,
+           let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
             return container.appendingPathComponent("Cache", isDirectory: true)
         }
         return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

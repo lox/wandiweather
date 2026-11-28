@@ -81,14 +81,12 @@
 		576A9A111BDA1BB38A5BF0C2 /* WandiWidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWidgetViews.swift; sourceTree = "<group>"; };
 		6286041A746FC6BE757C2DFB /* WandiLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiLiveActivityWidget.swift; sourceTree = "<group>"; };
 		65A5F5126D270B888D55E072 /* WandiWeatherActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherActivityAttributes.swift; sourceTree = "<group>"; };
-		6616304BD0ECE0CDFB69FB85 /* WandiWeather.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WandiWeather.entitlements; sourceTree = "<group>"; };
 		6F2F9B8A2364265A8771D5FA /* WandiAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiAPIClient.swift; sourceTree = "<group>"; };
 		7AF848B7952C259EE3DE86AF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		AE5582E0552DACB6D8BE0FE5 /* WandiWeatherWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherWidgetsBundle.swift; sourceTree = "<group>"; };
 		AF9E72048B2AD8AC8E6006C7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B2FF75E368F6D855A1965FD9 /* SafariView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariView.swift; sourceTree = "<group>"; };
 		B85CB57D63463DFACFF759AB /* WidgetModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetModels.swift; sourceTree = "<group>"; };
-		C33D34F22EC49F271A74A626 /* WandiWeatherWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WandiWeatherWidgets.entitlements; sourceTree = "<group>"; };
 		C62364ABBE0D36847FF16D0B /* LiveActivityTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityTab.swift; sourceTree = "<group>"; };
 		DB67DDCD1DE1167CBFF01DDB /* WandiWeatherWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = WandiWeatherWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E4F5B04D3A6D534C794627E1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -112,7 +110,6 @@
 				F3DEF51B3BFF399EC66D42EF /* WandiControlWidgets.swift */,
 				6286041A746FC6BE757C2DFB /* WandiLiveActivityWidget.swift */,
 				0EB513055FD2ED00F510C568 /* WandiWeatherWidget.swift */,
-				C33D34F22EC49F271A74A626 /* WandiWeatherWidgets.entitlements */,
 				AE5582E0552DACB6D8BE0FE5 /* WandiWeatherWidgetsBundle.swift */,
 			);
 			path = WandiWeatherWidgets;
@@ -126,7 +123,6 @@
 				7AF848B7952C259EE3DE86AF /* Info.plist */,
 				C62364ABBE0D36847FF16D0B /* LiveActivityTab.swift */,
 				B2FF75E368F6D855A1965FD9 /* SafariView.swift */,
-				6616304BD0ECE0CDFB69FB85 /* WandiWeather.entitlements */,
 				575F13BED2922723B5226DBB /* WandiWeatherApp.swift */,
 				1934278FC2058434D9409088 /* WeatherStore.swift */,
 				F536EDD193B45E4F43CE6CDE /* WidgetsPreviewTab.swift */,
@@ -237,15 +233,15 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					A2637DDFF5DA90703136D612 = {
-						DevelopmentTeam = "";
+						DevelopmentTeam = A49UDW9T42;
 						ProvisioningStyle = Automatic;
 					};
 					A7D735CF8C304D87DD51F699 = {
-						DevelopmentTeam = "";
+						DevelopmentTeam = A49UDW9T42;
 						ProvisioningStyle = Automatic;
 					};
 					E13BFB877156DFCB0427663A = {
-						DevelopmentTeam = "";
+						DevelopmentTeam = A49UDW9T42;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -367,7 +363,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = WandiWeather/WandiWeather.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = WandiWeather/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -414,11 +409,12 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = A49UDW9T42;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -431,7 +427,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -446,7 +442,6 @@
 		7729BDA25630D8E6E2082AD3 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = WandiWeatherWidgets/WandiWeatherWidgets.entitlements;
 				INFOPLIST_FILE = WandiWeatherWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -465,7 +460,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = WandiWeather/WandiWeather.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = WandiWeather/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -512,11 +506,12 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = A49UDW9T42;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -535,7 +530,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -551,7 +546,6 @@
 		C18A79394BB06B2F649E019A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = WandiWeatherWidgets/WandiWeatherWidgets.entitlements;
 				INFOPLIST_FILE = WandiWeatherWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

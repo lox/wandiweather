@@ -9,10 +9,11 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
-    DEVELOPMENT_TEAM: ""
+    DEVELOPMENT_TEAM: "A49UDW9T42"
     CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: "Apple Development"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
@@ -29,6 +30,7 @@ targets:
         CFBundleDisplayName: WandiWeather
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         UILaunchScreen:
@@ -37,15 +39,15 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         CFBundleURLTypes:
           - CFBundleURLName: com.wandiweather.app
             CFBundleURLSchemes:
               - wandiweather
-    entitlements:
-      path: WandiWeather/WandiWeather.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.wandiweather.shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wandiweather.app
@@ -71,11 +73,6 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    entitlements:
-      path: WandiWeatherWidgets/WandiWeatherWidgets.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.wandiweather.shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wandiweather.app.widgets
