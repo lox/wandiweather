@@ -224,10 +224,13 @@ func (d *DailyJobs) ComputeDailySummaries(forDate time.Time) error {
 		log.Printf("daily: failed to get overnight mins: %v", err)
 	}
 
-	var inversionDetected bool
+	// Without both a valley and an upper overnight minimum the inversion is
+	// unknown, not absent, so the flag and inversion regime are stored as NULL.
+	var inversionDetected, inversionKnown bool
 	var inversionStrength float64
 	if valleyMin, ok := overnightMins["valley_floor"]; ok {
 		if upperMin, ok := overnightMins["upper"]; ok {
+			inversionKnown = true
 			inversionStrength = upperMin - valleyMin
 			inversionDetected = inversionStrength > 1.0
 			if inversionDetected {
@@ -238,6 +241,7 @@ func (d *DailyJobs) ComputeDailySummaries(forDate time.Time) error {
 	}
 
 	var middayGradient float64
+	var middayGradientKnown bool
 	middayTemps, err := d.store.GetMiddayTempByTier(forDate)
 	if err != nil {
 		log.Printf("daily: failed to get midday temps: %v", err)
@@ -245,6 +249,7 @@ func (d *DailyJobs) ComputeDailySummaries(forDate time.Time) error {
 		if valleyTemp, ok := middayTemps["valley_floor"]; ok {
 			if upperTemp, ok := middayTemps["upper"]; ok {
 				middayGradient = upperTemp - valleyTemp
+				middayGradientKnown = true
 				log.Printf("daily: midday gradient for %s: valley=%.1f°C upper=%.1f°C gradient=%.1f°C",
 					forDate.Format("2006-01-02"), valleyTemp, upperTemp, middayGradient)
 			}
@@ -285,15 +290,15 @@ func (d *DailyJobs) ComputeDailySummaries(forDate time.Time) error {
 		}
 
 		if station.ElevationTier == "valley_floor" || station.ElevationTier == "local" {
-			summary.InversionDetected = sql.NullBool{Bool: inversionDetected, Valid: true}
+			summary.InversionDetected = sql.NullBool{Bool: inversionDetected, Valid: inversionKnown}
 			summary.InversionStrength = sql.NullFloat64{Float64: inversionStrength, Valid: inversionDetected}
-			summary.MiddayGradient = sql.NullFloat64{Float64: middayGradient, Valid: middayGradient != 0}
+			summary.MiddayGradient = sql.NullFloat64{Float64: middayGradient, Valid: middayGradientKnown}
 		}
 
 		if station.IsPrimary {
 			regimes := forecast.ClassifyRegime(todayForecast, summary, prevDays)
 			summary.RegimeHeatwave = sql.NullBool{Bool: regimes.Heatwave, Valid: true}
-			summary.RegimeInversion = sql.NullBool{Bool: regimes.InversionNight, Valid: true}
+			summary.RegimeInversion = sql.NullBool{Bool: regimes.InversionNight, Valid: summary.InversionDetected.Valid}
 			summary.RegimeClearCalm = sql.NullBool{Bool: regimes.ClearCalm, Valid: true}
 
 			if regimes.Heatwave || regimes.InversionNight {
