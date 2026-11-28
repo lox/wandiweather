@@ -1,0 +1,35 @@
+agents:
+  queue: default
+
+# Attach the hosted volume used automatically by setup-go and mise.
+cache: ".buildkite/cache-volume"
+
+steps:
+  - label: ":go: Test and lint"
+    key: check
+    plugins:
+      - setup-go#v0.1.0: ~
+    command: |
+      export PATH="$${MISE_DATA_DIR}/bin:$${PATH}"
+      .buildkite/check
+    timeout_in_minutes: 15
+
+  - label: ":docker: Build deployment image"
+    key: build-image
+    plugins:
+      - mise#v1.1.5:
+          install_args: flyctl
+    command: .buildkite/build-image
+    timeout_in_minutes: 15
+
+  - label: ":fly: Deploy main"
+    key: deploy
+    depends_on: [check, build-image]
+    if: build.branch == "main" && build.pull_request.id == null
+    plugins:
+      - mise#v1.1.5:
+          install_args: flyctl
+    command: .buildkite/deploy
+    concurrency: 1
+    concurrency_group: wandiweather-production
+    timeout_in_minutes: 20

@@ -74,7 +74,13 @@ docs/plans/           # Implementation plans
 
 ## Deployment
 
-Deployed on Fly.io. The Dockerfile uses mise for Go toolchain management.
+Merges to `main` are built and deployed automatically to Fly.io (`wandiweather`) via Buildkite (`.buildkite/pipeline.yml`).
+
+- Pull requests run tests/lint (`mise run check`) and verify the Docker image builds (`linux/amd64`).
+- Non-PR builds on `main` push `registry.fly.io/wandiweather:<commit>` and deploy it with `flyctl deploy --ha=false --yes` (single machine for SQLite volume safety), then check `https://wandiweather.fly.dev/api/stations`.
+- The Dockerfile is a multi-stage Go build (`golang:1.25.5-bookworm` -> `debian:bookworm-slim`).
+
+For manual deployment:
 
 ```bash
 mise run deploy
