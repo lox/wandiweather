@@ -767,8 +767,9 @@ func TestAccuracyPage_UsesBOMDailyAPIVerification(t *testing.T) {
 		t.Fatalf("upsert daily summary: %v", err)
 	}
 
-	// Insert legacy "bom" row with distinct values to verify /accuracy ignores it
-	// in favour of "bom_daily_api".
+	// Insert legacy "bom" (D+1) and "bom_daily_api" (D+1 and D+2) with distinct values
+	// to verify /accuracy uses bom_daily_api D+1 for headline/regime/rain/chart/history
+	// while still showing D+2 in the lead-time table.
 	for _, fc := range []models.Forecast{
 		{
 			Source:        "wu",
@@ -781,21 +782,30 @@ func TestAccuracyPage_UsesBOMDailyAPIVerification(t *testing.T) {
 		},
 		{
 			Source:        "bom",
-			FetchedAt:     validDate.Add(-48 * time.Hour),
+			FetchedAt:     validDate.Add(-24 * time.Hour),
 			ValidDate:     validDate,
-			DayOfForecast: 2,
+			DayOfForecast: 1,
 			TempMax:       sql.NullFloat64{Float64: 43, Valid: true},
 			TempMin:       sql.NullFloat64{Float64: 24, Valid: true},
 			PrecipAmount:  sql.NullFloat64{Float64: 0, Valid: true},
 		},
 		{
 			Source:        "bom_daily_api",
-			FetchedAt:     validDate.Add(-48 * time.Hour),
+			FetchedAt:     validDate.Add(-24 * time.Hour),
 			ValidDate:     validDate,
-			DayOfForecast: 2,
+			DayOfForecast: 1,
 			TempMax:       sql.NullFloat64{Float64: 35.5, Valid: true},
 			TempMin:       sql.NullFloat64{Float64: 19.2, Valid: true},
 			PrecipAmount:  sql.NullFloat64{Float64: 4, Valid: true},
+		},
+		{
+			Source:        "bom_daily_api",
+			FetchedAt:     validDate.Add(-48 * time.Hour),
+			ValidDate:     validDate,
+			DayOfForecast: 2,
+			TempMax:       sql.NullFloat64{Float64: 38.5, Valid: true},
+			TempMin:       sql.NullFloat64{Float64: 21.2, Valid: true},
+			PrecipAmount:  sql.NullFloat64{Float64: 0, Valid: true},
 		},
 	} {
 		insertForecastForLiveBOMTest(t, s, fc)
@@ -807,13 +817,15 @@ func TestAccuracyPage_UsesBOMDailyAPIVerification(t *testing.T) {
 	}
 	for _, fc := range forecasts {
 		var biasMax, biasMin, fcPrecip float64
-		switch fc.Source {
-		case "wu":
+		switch {
+		case fc.Source == "wu":
 			biasMax, biasMin, fcPrecip = 3.0, 1.0, 5.0
-		case "bom":
+		case fc.Source == "bom":
 			biasMax, biasMin, fcPrecip = 9.0, 6.0, 0.0
-		case "bom_daily_api":
+		case fc.Source == "bom_daily_api" && fc.DayOfForecast == 1:
 			biasMax, biasMin, fcPrecip = 1.5, 1.2, 4.0
+		case fc.Source == "bom_daily_api" && fc.DayOfForecast == 2:
+			biasMax, biasMin, fcPrecip = 4.5, 3.2, 0.0
 		}
 		if err := s.InsertForecastVerification(models.ForecastVerification{
 			ForecastID:      fc.ID,
@@ -828,7 +840,7 @@ func TestAccuracyPage_UsesBOMDailyAPIVerification(t *testing.T) {
 			ActualPrecip:    sql.NullFloat64{Float64: 3.5, Valid: true},
 			BiasPrecip:      sql.NullFloat64{Float64: fcPrecip - 3.5, Valid: true},
 		}); err != nil {
-			t.Fatalf("InsertForecastVerification(%s): %v", fc.Source, err)
+			t.Fatalf("InsertForecastVerification(%s D+%d): %v", fc.Source, fc.DayOfForecast, err)
 		}
 	}
 
@@ -842,35 +854,43 @@ func TestAccuracyPage_UsesBOMDailyAPIVerification(t *testing.T) {
 	}
 
 	body := w.Body.String()
-	// Top card, lead-time, and regime tables should each reflect bom_daily_api (1.5° / 1.2°), not legacy bom (9.0° / 6.0°).
+	// Top card, lead-time D+1, and regime tables should each reflect bom_daily_api D+1 (1.5° / 1.2°),
+	// not legacy bom (9.0° / 6.0°) or bom_daily_api D+2 (4.5° / 3.2°).
 	if strings.Count(body, "±1.5°") < 3 || strings.Count(body, "±1.2°") < 3 {
-		t.Fatalf("expected BOM daily API MAE values (±1.5°, ±1.2°) across top card, lead-time, and regime sections; got counts %d and %d",
+		t.Fatalf("expected BOM daily API D+1 MAE values (±1.5°, ±1.2°) across top card, lead-time, and regime sections; got counts %d and %d",
 			strings.Count(body, "±1.5°"), strings.Count(body, "±1.2°"))
+	}
+	if strings.Count(body, "±4.5°") != 1 || strings.Count(body, "±3.2°") != 1 {
+		t.Fatalf("expected BOM daily API D+2 MAE values (±4.5°, ±3.2°) only in lead-time table; got counts %d and %d",
+			strings.Count(body, "±4.5°"), strings.Count(body, "±3.2°"))
 	}
 	if strings.Contains(body, "±9.0°") {
 		t.Fatalf("unexpected legacy BOM MAE (±9.0°) on /accuracy")
 	}
-	// Rain card should reflect bom_daily_api's rain hit (4mm vs 3.5mm -> ±0.5mm MAE, 1 hits · 0 misses),
-	// not legacy bom's miss (0mm vs 3.5mm).
+	// Rain card should reflect bom_daily_api D+1's rain hit (4mm vs 3.5mm -> ±0.5mm MAE, 1 hits · 0 misses),
+	// not D+2 or legacy bom's miss (0mm vs 3.5mm).
 	if !strings.Contains(body, "±0.5mm") || strings.Contains(body, "1 misses") {
-		t.Fatalf("expected BOM daily API rain verification (±0.5mm, no misses) on /accuracy")
+		t.Fatalf("expected BOM daily API D+1 rain verification (±0.5mm, no misses) on /accuracy")
 	}
-	// Daily table and rain card should normalize source label/class to "bom", never exposing "bom_daily_api".
+	// Daily table, top card, and rain card should label BOM as D+1 with normalized "bom" class.
 	if !strings.Contains(body, `<td class="source bom">bom</td>`) {
 		t.Fatalf("expected normalized BOM source badge in daily verification table")
 	}
-	if !strings.Contains(body, `<div class="source-label bom">BOM (D+2)</div>`) {
-		t.Fatalf("expected normalized BOM source label in rain accuracy card")
+	if strings.Count(body, `<div class="source-label bom">BOM (D+1)</div>`) < 2 {
+		t.Fatalf("expected BOM (D+1) source labels on top and rain accuracy cards")
+	}
+	if strings.Contains(body, "BOM (D+2)") {
+		t.Fatalf("unexpected stale BOM (D+2) label on /accuracy")
 	}
 	if strings.Contains(body, "bom_daily_api") {
 		t.Fatalf("unexpected raw bom_daily_api source name in rendered /accuracy HTML")
 	}
-	// Chart series should include bom_daily_api's max bias (1.5).
+	// Chart series should include bom_daily_api D+1's max bias (1.5), not D+2 (4.5).
 	if !strings.Contains(body, `const bomData = ["1.5"];`) {
-		t.Fatalf("expected bomData chart series with bom_daily_api bias 1.5")
+		t.Fatalf("expected bomData chart series with bom_daily_api D+1 bias 1.5")
 	}
 
-	// Verify /api/forecast BOMStats also uses bom_daily_api rather than legacy bom.
+	// Verify /api/forecast BOMStats also uses bom_daily_api (avg of D+1 1.5 and D+2 4.5 = 3.0) rather than legacy bom (9.0).
 	fReq := httptest.NewRequest("GET", "/api/forecast", nil)
 	fW := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(fW, fReq)
@@ -888,8 +908,8 @@ func TestAccuracyPage_UsesBOMDailyAPIVerification(t *testing.T) {
 	if err := json.NewDecoder(fW.Body).Decode(&forecastResp); err != nil {
 		t.Fatalf("decode /api/forecast: %v", err)
 	}
-	if forecastResp.BOMStats == nil || !forecastResp.BOMStats.MAEMax.Valid || forecastResp.BOMStats.MAEMax.Float64 != 1.5 {
-		t.Fatalf("/api/forecast BOMStats = %+v, want MAEMax 1.5 from bom_daily_api", forecastResp.BOMStats)
+	if forecastResp.BOMStats == nil || !forecastResp.BOMStats.MAEMax.Valid || forecastResp.BOMStats.MAEMax.Float64 != 3.0 {
+		t.Fatalf("/api/forecast BOMStats = %+v, want MAEMax 3.0 from bom_daily_api", forecastResp.BOMStats)
 	}
 }
 
