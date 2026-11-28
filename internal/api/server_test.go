@@ -868,6 +868,122 @@ func TestAPIHourlyEndpoint(t *testing.T) {
 	}
 }
 
+func TestHourlyPartialEndpoint(t *testing.T) {
+	t.Parallel()
+
+	s, _ := setupTestStore(t)
+	mel, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Melbourne timezone: %v", err)
+	}
+	srv := api.NewServer(s, "8080", mel, nil, t.TempDir())
+
+	// Current partial includes the HTMX hourly slot inside .col-primary.
+	req := httptest.NewRequest("GET", "/partials/current", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("/partials/current status = %d, want 200", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `hx-get="/partials/hourly"`) {
+		t.Fatalf("/partials/current missing hx-get=\"/partials/hourly\"")
+	}
+
+	// Empty DB degrades cleanly with empty HTML (no .hourly-card).
+	req = httptest.NewRequest("GET", "/partials/hourly", nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty /partials/hourly status = %d, want 200", w.Code)
+	}
+	if strings.TrimSpace(w.Body.String()) != "" {
+		t.Fatalf("empty /partials/hourly body = %q, want empty", w.Body.String())
+	}
+
+	// Seed 6 hours spanning two 3-hour BOM rain windows: one wet, one dry.
+	// Align startHour to a 3-hour UTC boundary in the future so window grouping is deterministic.
+	baseUTC := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	for baseUTC.Hour()%3 != 0 {
+		baseUTC = baseUTC.Add(time.Hour)
+	}
+	fetchedAt := time.Now().UTC().Add(-10 * time.Minute)
+	for i := 0; i < 6; i++ {
+		hStart := baseUTC.Add(time.Duration(i) * time.Hour)
+		localStart := hStart.In(mel)
+		validDate := time.Date(localStart.Year(), localStart.Month(), localStart.Day(), 0, 0, 0, 0, time.UTC)
+
+		chance := 70.0
+		rainMin, rainMax := 3.0, 8.0
+		if i >= 3 {
+			chance = 5.0
+			rainMin, rainMax = 0.0, 0.0
+		}
+		comps := []models.ForecastComponent{
+			{
+				Metric: models.ForecastMetricTemperature,
+				Value:  sql.NullFloat64{Float64: float64(21 - i), Valid: true},
+				Unit:   sql.NullString{String: models.ForecastUnitCelsius, Valid: true},
+			},
+			{
+				Metric: models.ForecastMetricPrecipChance,
+				Value:  sql.NullFloat64{Float64: chance, Valid: true},
+				Unit:   sql.NullString{String: models.ForecastUnitPercent, Valid: true},
+			},
+		}
+		if rainMax > 0 {
+			comps = append(comps, models.ForecastComponent{
+				Metric:   models.ForecastMetricPrecipAmount,
+				ValueMin: sql.NullFloat64{Float64: rainMin, Valid: true},
+				ValueMax: sql.NullFloat64{Float64: rainMax, Valid: true},
+				Unit:     sql.NullString{String: models.ForecastUnitMillimetres, Valid: true},
+			})
+		}
+
+		if err := s.InsertForecastPeriod(models.ForecastPeriod{
+			Source:        "bom_hourly_api",
+			FetchedAt:     fetchedAt,
+			ValidDate:     validDate,
+			DayOfForecast: 0,
+			Period:        "hourly",
+			PeriodStart:   hStart,
+			PeriodEnd:     hStart.Add(time.Hour),
+			LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+			RawPeriodKey:  hStart.Format(time.RFC3339),
+			Components:    comps,
+		}); err != nil {
+			t.Fatalf("InsertForecastPeriod(%d): %v", i, err)
+		}
+	}
+
+	req = httptest.NewRequest("GET", "/partials/hourly", nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("/partials/hourly status = %d, want 200", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		`class="card hourly-card"`,
+		`Next 6 Hours`,
+		`16°–21° · Rain up to 70% (3–8mm / 3h)`,
+		`class="hourly-temp-line"`,
+		`3–8mm`,
+		`3h rain`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/partials/hourly missing %q", want)
+		}
+	}
+	// Six hours spanning two 3-hour windows (1 wet, 1 dry) should render exactly 1 wet rain chip.
+	if got := strings.Count(body, `class="hourly-rain-chip`); got != 1 {
+		t.Errorf("wet rain chips = %d, want 1", got)
+	}
+	// Six hours should render 6 interactive hit targets.
+	if got := strings.Count(body, `class="hourly-hit"`); got != 6 {
+		t.Errorf("hourly hit targets = %d, want 6", got)
+	}
+}
+
 func TestCurrentPartial_PostcardHeroDetailsAndNoonMoonFix(t *testing.T) {
 	t.Parallel()
 

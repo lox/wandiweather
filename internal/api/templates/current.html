@@ -116,7 +116,10 @@
             </div>
         </div>
 
-        <!-- TODAY: Forecast (structured as the clean home for upcoming hour-by-hour predictions) -->
+        <!-- HOURLY: Temperature curve + BOM 3-hour rain windows -->
+        <div class="hourly-section" hx-get="/partials/hourly" hx-trigger="load, every 1800s" hx-swap="innerHTML"></div>
+
+        <!-- TODAY: Forecast -->
         {{if .TodayForecast}}
         <div class="card today-card">
             <div class="card-head">

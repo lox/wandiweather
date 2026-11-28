@@ -128,6 +128,18 @@ func (s *Server) handleForecastPartial(w http.ResponseWriter, r *http.Request) {
 	s.tmpl.ExecuteTemplate(w, "forecast.html", data)
 }
 
+func (s *Server) handleHourlyPartial(w http.ResponseWriter, r *http.Request) {
+	hourly, err := s.getHourlyForecastData(time.Now(), defaultHourlyForecastHours)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	view := buildHourlyPartialData(hourly)
+	if err := s.tmpl.ExecuteTemplate(w, "hourly.html", view); err != nil {
+		log.Printf("hourly template error: %v", err)
+	}
+}
+
 func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	data := &AccuracyData{
 		Palette: s.resolvePalette(r),
