@@ -988,6 +988,10 @@ func TestCurrentPartial_PostcardHeroDetailsAndNoonMoonFix(t *testing.T) {
 	t.Parallel()
 
 	s, _ := setupTestStore(t)
+	melb, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Australia/Melbourne: %v", err)
+	}
 	if err := s.UpsertStation(models.Station{
 		StationID:     "IWANDI23",
 		Name:          "Wandiligong (Primary)",
@@ -999,10 +1003,10 @@ func TestCurrentPartial_PostcardHeroDetailsAndNoonMoonFix(t *testing.T) {
 		t.Fatalf("upsert station: %v", err)
 	}
 
-	nowUTC := time.Now().UTC()
+	dayNow := time.Date(2026, 11, 28, 12, 30, 0, 0, melb)
 	if err := s.InsertObservation(models.Observation{
 		StationID:  "IWANDI23",
-		ObservedAt: nowUTC.Add(-3 * time.Minute),
+		ObservedAt: dayNow.Add(-3 * time.Minute).UTC(),
 		Temp:       sql.NullFloat64{Float64: 18, Valid: true},
 		Humidity:   sql.NullInt64{Int64: 89, Valid: true},
 		Dewpoint:   sql.NullFloat64{Float64: 17, Valid: true},
@@ -1014,15 +1018,11 @@ func TestCurrentPartial_PostcardHeroDetailsAndNoonMoonFix(t *testing.T) {
 		t.Fatalf("insert observation: %v", err)
 	}
 
-	// Build deterministic daytime (12:xx) and nighttime (01:xx) zones relative to nowUTC.
-	dayOffset := (12 - nowUTC.Hour()) * 3600
-	dayLoc := time.FixedZone("TEST_DAY", dayOffset)
-	nightOffset := (1 - nowUTC.Hour()) * 3600
-	nightLoc := time.FixedZone("TEST_NIGHT", nightOffset)
+	srv := api.NewServer(s, "8080", melb, nil, t.TempDir())
+	srv.SetNowFunc(func() time.Time { return dayNow })
 
-	daySrv := api.NewServer(s, "8080", dayLoc, nil, t.TempDir())
 	w := httptest.NewRecorder()
-	daySrv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/current", nil))
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/current", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
@@ -1036,14 +1036,62 @@ func TestCurrentPartial_PostcardHeroDetailsAndNoonMoonFix(t *testing.T) {
 		t.Error("daytime current partial should not display Moon when UV is 0")
 	}
 
-	nightSrv := api.NewServer(s, "8080", nightLoc, nil, t.TempDir())
+	nightNow := time.Date(2026, 11, 28, 23, 30, 0, 0, melb)
+	if err := s.InsertObservation(models.Observation{
+		StationID:  "IWANDI23",
+		ObservedAt: nightNow.Add(-3 * time.Minute).UTC(),
+		Temp:       sql.NullFloat64{Float64: 12, Valid: true},
+		Humidity:   sql.NullInt64{Int64: 89, Valid: true},
+		Dewpoint:   sql.NullFloat64{Float64: 10, Valid: true},
+		WindGust:   sql.NullFloat64{Float64: 5, Valid: true},
+		WindDir:    sql.NullInt64{Int64: 73, Valid: true},
+		UV:         sql.NullFloat64{Float64: 0, Valid: true},
+	}); err != nil {
+		t.Fatalf("insert night observation: %v", err)
+	}
+	srv.SetNowFunc(func() time.Time { return nightNow })
+
 	nw := httptest.NewRecorder()
-	nightSrv.Handler().ServeHTTP(nw, httptest.NewRequest("GET", "/partials/current", nil))
+	srv.Handler().ServeHTTP(nw, httptest.NewRequest("GET", "/partials/current", nil))
 	if nw.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", nw.Code)
 	}
 	if !strings.Contains(nw.Body.String(), `<span class="metric-label">Moon</span>`) {
 		t.Error("nighttime current partial should display Moon metric")
+	}
+}
+
+func TestIndex_SolarPaletteSummerEvening(t *testing.T) {
+	t.Parallel()
+
+	s, _ := setupTestStore(t)
+	melb, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Australia/Melbourne: %v", err)
+	}
+
+	srv := api.NewServer(s, "8080", melb, nil, t.TempDir())
+
+	// 5:30 PM AEDT in late November is well before Wandiligong sunset (~8:13 PM): must stay light daytime palette.
+	srv.SetNowFunc(func() time.Time { return time.Date(2026, 11, 28, 17, 30, 0, 0, melb) })
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/?weather=storm", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET / (17:30 AEDT): expected 200, got %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "--bg: #eceff3;") {
+		t.Error("GET / at 17:30 AEDT in late November should use storm_day light palette (#eceff3)")
+	}
+
+	// 8:30 PM AEDT is during civil dusk (~8:13–8:43 PM): must switch to storm_dusk dark palette.
+	srv.SetNowFunc(func() time.Time { return time.Date(2026, 11, 28, 20, 30, 0, 0, melb) })
+	dw := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(dw, httptest.NewRequest("GET", "/?weather=storm", nil))
+	if dw.Code != http.StatusOK {
+		t.Fatalf("GET / (20:30 AEDT): expected 200, got %d", dw.Code)
+	}
+	if !strings.Contains(dw.Body.String(), "--bg: #18141d;") {
+		t.Error("GET / at 20:30 AEDT in late November should use storm_dusk dark palette (#18141d)")
 	}
 }
 

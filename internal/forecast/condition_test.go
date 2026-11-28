@@ -152,32 +152,55 @@ func TestBuildPrompt(t *testing.T) {
 }
 
 func TestGetTimeOfDay(t *testing.T) {
+	melb, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Australia/Melbourne: %v", err)
+	}
+
 	tests := []struct {
 		name string
-		hour int
+		at   time.Time
 		want TimeOfDay
 	}{
-		{"midnight", 0, TimeNight},
-		{"early morning", 4, TimeNight},
-		{"dawn start", 5, TimeDawn},
-		{"dawn end", 6, TimeDawn},
-		{"day start", 7, TimeDay},
-		{"midday", 12, TimeDay},
-		{"afternoon", 15, TimeDay},
-		{"day end", 16, TimeDay},
-		{"dusk start", 17, TimeDusk},
-		{"dusk middle", 18, TimeDusk},
-		{"dusk end", 19, TimeDusk},
-		{"night start", 20, TimeNight},
-		{"late night", 23, TimeNight},
+		// Summer solstice (Dec 21, AEDT UTC+11): dawn ~05:19, sunrise ~05:50, sunset ~20:31, dusk ends ~21:02
+		{"summer midnight", time.Date(2026, 12, 21, 0, 30, 0, 0, melb), TimeNight},
+		{"summer before civil dawn", time.Date(2026, 12, 21, 5, 10, 0, 0, melb), TimeNight},
+		{"summer dawn", time.Date(2026, 12, 21, 5, 35, 0, 0, melb), TimeDawn},
+		{"summer after sunrise", time.Date(2026, 12, 21, 6, 0, 0, 0, melb), TimeDay},
+		{"summer midday", time.Date(2026, 12, 21, 13, 0, 0, 0, melb), TimeDay},
+		{"summer 5pm still day", time.Date(2026, 12, 21, 17, 5, 0, 0, melb), TimeDay},
+		{"summer before sunset", time.Date(2026, 12, 21, 20, 15, 0, 0, melb), TimeDay},
+		{"summer dusk", time.Date(2026, 12, 21, 20, 45, 0, 0, melb), TimeDusk},
+		{"summer after civil dusk", time.Date(2026, 12, 21, 21, 15, 0, 0, melb), TimeNight},
+
+		// Winter solstice (Jun 21, AEST UTC+10): dawn ~06:56, sunrise ~07:25, sunset ~17:03, dusk ends ~17:32
+		{"winter pre-dawn at 6:45am", time.Date(2026, 6, 21, 6, 45, 0, 0, melb), TimeNight},
+		{"winter dawn", time.Date(2026, 6, 21, 7, 10, 0, 0, melb), TimeDawn},
+		{"winter after sunrise", time.Date(2026, 6, 21, 7, 40, 0, 0, melb), TimeDay},
+		{"winter before sunset", time.Date(2026, 6, 21, 16, 50, 0, 0, melb), TimeDay},
+		{"winter dusk", time.Date(2026, 6, 21, 17, 15, 0, 0, melb), TimeDusk},
+		{"winter night by 5:45pm", time.Date(2026, 6, 21, 17, 45, 0, 0, melb), TimeNight},
+
+		// Autumn equinox (Mar 21, AEDT UTC+11): dawn ~06:50, sunrise ~07:16, sunset ~19:23, dusk ends ~19:49
+		{"autumn equinox dawn", time.Date(2026, 3, 21, 7, 5, 0, 0, melb), TimeDawn},
+		{"autumn equinox day at 6pm", time.Date(2026, 3, 21, 18, 0, 0, 0, melb), TimeDay},
+		{"autumn equinox dusk", time.Date(2026, 3, 21, 19, 35, 0, 0, melb), TimeDusk},
+		{"autumn equinox night", time.Date(2026, 3, 21, 20, 0, 0, 0, melb), TimeNight},
+
+		// Spring equinox (Sep 23, AEST UTC+10): dawn ~05:35, sunrise ~06:01, sunset ~18:10, dusk ends ~18:35
+		{"spring equinox dawn", time.Date(2026, 9, 23, 5, 50, 0, 0, melb), TimeDawn},
+		{"spring equinox dusk", time.Date(2026, 9, 23, 18, 20, 0, 0, melb), TimeDusk},
+		{"spring equinox night", time.Date(2026, 9, 23, 18, 50, 0, 0, melb), TimeNight},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			testTime := time.Date(2025, 1, 15, tt.hour, 30, 0, 0, time.UTC)
-			got := GetTimeOfDay(testTime)
-			if got != tt.want {
-				t.Errorf("GetTimeOfDay(%d:30) = %v, want %v", tt.hour, got, tt.want)
+			if got := GetTimeOfDay(tt.at); got != tt.want {
+				t.Errorf("GetTimeOfDay(%s) = %v, want %v", tt.at.Format(time.RFC3339), got, tt.want)
+			}
+			// Physical instant must produce the same result regardless of attached Location.
+			if gotUTC := GetTimeOfDay(tt.at.UTC()); gotUTC != tt.want {
+				t.Errorf("GetTimeOfDay(%s UTC) = %v, want %v", tt.at.UTC().Format(time.RFC3339), gotUTC, tt.want)
 			}
 		})
 	}
