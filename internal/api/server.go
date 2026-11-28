@@ -37,8 +37,12 @@ type Server struct {
 }
 
 // NewServer creates a new Server instance.
-func NewServer(store *store.Store, port string, loc *time.Location, airQuality airQualityProvider) *Server {
+func NewServer(store *store.Store, port string, loc *time.Location, airQuality airQualityProvider, imageCacheDir string) *Server {
 	tmpl := newTemplates()
+
+	if imageCacheDir == "" {
+		imageCacheDir = "data/images"
+	}
 
 	// Initialize image generator (optional - may not have API key)
 	var imageGen *imagegen.Generator
@@ -57,7 +61,7 @@ func NewServer(store *store.Store, port string, loc *time.Location, airQuality a
 		loc:             loc,
 		tmpl:            tmpl,
 		airQuality:      airQuality,
-		imageCache:      imagegen.NewCache("data/images"),
+		imageCache:      imagegen.NewCache(imageCacheDir),
 		imageGen:        imageGen,
 		emergencyClient: emergencyClient,
 		ogImageCache:    imagegen.NewOGImageCache(5 * time.Minute),

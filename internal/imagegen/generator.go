@@ -14,6 +14,8 @@ import (
 	"github.com/openai/openai-go/v3/option"
 )
 
+const defaultModel = "gpt-image-2.6-flare"
+
 // Generator handles weather image generation using OpenAI's API.
 type Generator struct {
 	client openai.Client
@@ -34,7 +36,7 @@ func NewGenerator() (*Generator, error) {
 
 	return &Generator{
 		client: client,
-		model:  "gpt-image-1", // Using standard model for better quality
+		model:  defaultModel,
 	}, nil
 }
 

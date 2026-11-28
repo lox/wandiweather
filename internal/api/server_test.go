@@ -57,7 +57,7 @@ func insertObservation(t *testing.T, s *store.Store, stationID string, observedA
 func TestHealthEndpoint(t *testing.T) {
 	t.Parallel()
 	s, loc := setupTestStore(t)
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 
 	req := httptest.NewRequest("GET", "/health", nil)
 	w := httptest.NewRecorder()
@@ -88,7 +88,7 @@ func TestHealthEndpoint_IgnoresStaleAuxiliaryStation(t *testing.T) {
 	insertObservation(t, s, "PRIMARY", now.Add(-5*time.Minute), 12)
 	insertObservation(t, s, "AUX", now.Add(-2*time.Hour), 22)
 
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/health", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -135,7 +135,7 @@ func TestHealthEndpoint_DegradesWhenPrimaryStationIsStale(t *testing.T) {
 	insertObservation(t, s, "PRIMARY", now.Add(-2*time.Hour), 12)
 	insertObservation(t, s, "AUX", now.Add(-5*time.Minute), 18)
 
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/health", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -172,7 +172,7 @@ func TestAPICurrent_IgnoresStaleAuxiliaryObservations(t *testing.T) {
 	insertObservation(t, s, "VALLEY2", now.Add(-4*time.Minute), 12)
 	insertObservation(t, s, "STALEUP", now.Add(-2*time.Hour), 30)
 
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/api/current", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -249,7 +249,7 @@ func TestAPICurrent_UsesDailyAPIBOMForecastForLiveRead(t *testing.T) {
 		Narrative:     sql.NullString{String: "Daily API narrative.", Valid: true},
 	})
 
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/api/current", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -348,7 +348,7 @@ func TestAPIForecast_UsesDailyAPIBOMForecastForLiveRead(t *testing.T) {
 		t.Fatalf("upsert daily API correction stats: %v", err)
 	}
 
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/api/forecast", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -407,7 +407,7 @@ func insertForecastForLiveBOMTest(t *testing.T, s *store.Store, forecast models.
 func TestAccuracyPage_NoData(t *testing.T) {
 	t.Parallel()
 	s, loc := setupTestStore(t)
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 
 	req := httptest.NewRequest("GET", "/accuracy", nil)
 	w := httptest.NewRecorder()
@@ -452,7 +452,7 @@ func TestAccuracyPage_WithData(t *testing.T) {
 		TempMin:       sql.NullFloat64{Float64: 15, Valid: true},
 	})
 
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/accuracy", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -490,7 +490,7 @@ func TestCurrentPartial_IncludesAirQuality(t *testing.T) {
 			Category:       "Good",
 			CategoryClass:  "good",
 		},
-	})
+	}, t.TempDir())
 
 	req := httptest.NewRequest("GET", "/partials/current", nil)
 	w := httptest.NewRecorder()
@@ -535,7 +535,7 @@ func TestCurrentPartial_FallsBackToStoredAirQuality(t *testing.T) {
 		t.Fatalf("UpsertAirQualityReadings: %v", err)
 	}
 
-	srv := api.NewServer(s, "8080", loc, fakeAirQualityProvider{err: errors.New("boom")})
+	srv := api.NewServer(s, "8080", loc, fakeAirQualityProvider{err: errors.New("boom")}, t.TempDir())
 
 	req := httptest.NewRequest("GET", "/partials/current", nil)
 	w := httptest.NewRecorder()
@@ -587,7 +587,7 @@ func TestCurrentPartial_IgnoresStaleLiveAirQualityReading(t *testing.T) {
 			CategoryClass:  "unhealthy",
 		},
 		err: errors.New("stale cached live value"),
-	})
+	}, t.TempDir())
 
 	req := httptest.NewRequest("GET", "/partials/current", nil)
 	w := httptest.NewRecorder()
@@ -628,7 +628,7 @@ func TestChartPartial_IncludesAirQualityChart(t *testing.T) {
 		t.Fatalf("UpsertAirQualityReadings: %v", err)
 	}
 
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/partials/chart", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -666,7 +666,7 @@ func TestChartPartial_RendersPM25OnlyAirQualityChart(t *testing.T) {
 		t.Fatalf("UpsertAirQualityReadings: %v", err)
 	}
 
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/partials/chart", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -718,7 +718,7 @@ func TestAccuracyPage_ChartPresent(t *testing.T) {
 		})
 	}
 
-	srv := api.NewServer(s, "8080", loc, nil)
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/accuracy", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)

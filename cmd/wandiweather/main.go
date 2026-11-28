@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -43,6 +44,15 @@ func sqliteDSN(path string) string {
 		separator = "&"
 	}
 	return path + separator + "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+}
+
+func imageCacheDir(dbPath string) string {
+	path, _, _ := strings.Cut(dbPath, "?")
+	path = strings.TrimSpace(path)
+	if path == "" || path == ":memory:" || strings.HasPrefix(path, "file:") {
+		return "data/images"
+	}
+	return filepath.Join(filepath.Dir(path), "images")
 }
 
 var defaultStations = []models.Station{
@@ -147,7 +157,7 @@ func main() {
 		}
 	}
 
-	server := api.NewServer(st, cli.Port, loc, ecowittClient)
+	server := api.NewServer(st, cli.Port, loc, ecowittClient, imageCacheDir(cli.DB))
 	scheduler.SetAirQualityClient(ecowittClient)
 
 	// Configure image generation for weather banners, sharing mutex with server

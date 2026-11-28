@@ -62,6 +62,10 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 
 	// No cache - if we can generate, do it synchronously
 	if s.imageGen != nil {
+		// Extend the HTTP write deadline past the default 30s server WriteTimeout
+		// before waiting on genMu or synchronous image generation on a cold cache.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2*time.Minute + 5*time.Second))
+
 		s.genMu.Lock()
 		defer s.genMu.Unlock()
 

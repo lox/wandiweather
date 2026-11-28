@@ -38,7 +38,7 @@ func setupImageTestServer(t *testing.T, airQuality airQualityProvider) *Server {
 		t.Fatalf("migrate: %v", err)
 	}
 
-	return NewServer(st, "8080", time.UTC, airQuality)
+	return NewServer(st, "8080", time.UTC, airQuality, t.TempDir())
 }
 
 func TestGetCurrentSmokeLevel_UsesFreshStoredAirQuality(t *testing.T) {
