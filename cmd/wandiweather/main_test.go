@@ -56,3 +56,26 @@ func TestSQLiteDSNEnablesForeignKeys(t *testing.T) {
 		t.Fatalf("foreign_keys = %d, want 1", enabled)
 	}
 }
+
+func TestImageCacheDir(t *testing.T) {
+	tests := []struct {
+		name   string
+		dbPath string
+		want   string
+	}{
+		{name: "production volume db", dbPath: "/data/wandiweather.db", want: "/data/images"},
+		{name: "local relative db", dbPath: "data/wandiweather.db", want: "data/images"},
+		{name: "db with query params", dbPath: "/data/wandiweather.db?_pragma=busy_timeout(5000)", want: "/data/images"},
+		{name: "in-memory db falls back", dbPath: ":memory:", want: "data/images"},
+		{name: "sqlite uri falls back", dbPath: "file::memory:?cache=shared", want: "data/images"},
+		{name: "empty path falls back", dbPath: "", want: "data/images"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := imageCacheDir(tt.dbPath); got != tt.want {
+				t.Fatalf("imageCacheDir(%q) = %q, want %q", tt.dbPath, got, tt.want)
+			}
+		})
+	}
+}
