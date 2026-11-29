@@ -122,7 +122,7 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(rainState.secondaryMetricValue, "6.4mm")
 
         let (_, invState) = decoded.liveActivityPayload(for: .inversion)
-        XCTAssertEqual(invState.subtitle, "Valley 12.5° vs Smoko 15.4°")
+        XCTAssertEqual(invState.subtitle, "Wandi floor 12.5° vs Smoko 15.4° (464 m)")
         XCTAssertEqual(decoded.inversion?.elevationTiers.map(\.id), ["valley_floor", "upper"])
         XCTAssertEqual(decoded.inversion?.elevationTiers.first?.elevationLabel, "386m")
         XCTAssertEqual(decoded.inversion?.elevationTiers.last?.title, "Smoko")
@@ -293,6 +293,61 @@ final class WandiWeatherTests: XCTestCase {
 
         let paths = StubURLProtocol.recordedPaths()
         XCTAssertEqual(paths, ["/api/widget"])
+    }
+
+    func testDecodesGoAPNSContentStateAndScaleRules() throws {
+        // Matches Go internal/apns/payload.go JSON contract using default JSONDecoder (ActivityKit daemon behavior).
+        let goJSON = """
+        {
+          "tempText": "18°",
+          "headline": "Raining 4.2 mm/h · easing ~10pm",
+          "subtitle": "51.9 mm today · 3h BOM window 15–25mm",
+          "primaryMetricLabel": "Rate",
+          "primaryMetricValue": "4.2mm/h",
+          "secondaryMetricLabel": "Today",
+          "secondaryMetricValue": "51.9mm",
+          "sfSymbol": "cloud.rain.fill",
+          "accentHex": "#38bdf8",
+          "scaleLabel": "Rain chance 85%",
+          "scaleFraction": 0.85,
+          "updatedAtUnix": 1795858800,
+          "source": "apns"
+        }
+        """
+        let decoded = try JSONDecoder().decode(WandiWeatherActivityAttributes.ContentState.self, from: Data(goJSON.utf8))
+        XCTAssertEqual(decoded.tempText, "18°")
+        XCTAssertEqual(decoded.scaleLabel, "Rain chance 85%")
+        XCTAssertEqual(decoded.scaleFraction ?? 0, 0.85, accuracy: 0.001)
+        XCTAssertTrue(decoded.isAPNSLive)
+        XCTAssertEqual(decoded.updatedAtUnix, 1795858800)
+
+        let sample = WidgetResponse.sample
+        let (_, emergencyState) = sample.liveActivityPayload(for: .emergency)
+        XCTAssertNil(emergencyState.scaleLabel)
+        XCTAssertNil(emergencyState.scaleFraction)
+
+        let (_, inversionState) = sample.liveActivityPayload(for: .inversion)
+        XCTAssertNil(inversionState.scaleLabel)
+        XCTAssertTrue(inversionState.subtitle.contains("Smoko"))
+        XCTAssertFalse(inversionState.subtitle.contains("Harrietville"))
+    }
+
+    func testWatchPreferencesCyclesThresholdsAndEncodesSnakeCase() throws {
+        var prefs = WatchPreferences.default
+        XCTAssertEqual(prefs.thresholdLabel(for: .emergency), "Within 25 km")
+        prefs.cycleThreshold(for: .emergency)
+        XCTAssertEqual(prefs.thresholdLabel(for: .emergency), "Within 50 km")
+
+        XCTAssertEqual(prefs.thresholdLabel(for: .inversion), "Valley ≤ 2°C")
+        prefs.cycleThreshold(for: .inversion)
+        XCTAssertEqual(prefs.thresholdLabel(for: .inversion), "Valley ≤ 0°C")
+        prefs.cycleThreshold(for: .inversion)
+        XCTAssertEqual(prefs.thresholdLabel(for: .inversion), "Inv ≥ +3°C")
+
+        let data = try JSONEncoder().encode(prefs)
+        let dict = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(dict["emergency_radius_km"] as? Double, 50.0)
+        XCTAssertEqual(dict["frost_mode"] as? String, "inversion")
     }
 }
 

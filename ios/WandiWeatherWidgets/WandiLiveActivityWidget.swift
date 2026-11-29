@@ -43,7 +43,7 @@ struct WandiLiveActivityWidget: Widget {
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.75))
                             .lineLimit(1)
-                        HStack(spacing: 12) {
+                        HStack(spacing: 8) {
                             metricPill(
                                 label: context.state.primaryMetricLabel,
                                 value: context.state.primaryMetricValue,
@@ -54,10 +54,15 @@ struct WandiLiveActivityWidget: Widget {
                                 value: context.state.secondaryMetricValue,
                                 accent: .white.opacity(0.85)
                             )
-                            Spacer()
-                            ProgressView(value: context.state.progress)
-                                .tint(accent)
-                                .frame(width: 72)
+                            Spacer(minLength: 4)
+                            HStack(spacing: 3) {
+                                Text(context.state.isAPNSLive ? "Live ·" : "Updated")
+                                Text(context.state.updatedDate, style: .relative)
+                            }
+                            .font(.system(size: 10, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.65))
+                            .lineLimit(1)
                         }
                     }
                     .padding(.top, 2)

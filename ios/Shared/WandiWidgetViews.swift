@@ -412,23 +412,29 @@ public struct LockScreenRectangularView: View {
 public struct LiveActivityBannerView: View {
     public let attributes: WandiWeatherActivityAttributes
     public let state: WandiWeatherActivityAttributes.ContentState
+    public var showDismissButton: Bool
 
-    public init(attributes: WandiWeatherActivityAttributes, state: WandiWeatherActivityAttributes.ContentState) {
+    public init(
+        attributes: WandiWeatherActivityAttributes,
+        state: WandiWeatherActivityAttributes.ContentState,
+        showDismissButton: Bool = true
+    ) {
         self.attributes = attributes
         self.state = state
+        self.showDismissButton = showDismissButton
     }
 
     public var body: some View {
         let accent = Color(hex: state.accentHex)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 Image(systemName: state.sfSymbol)
                     .font(.title3.weight(.bold))
                     .foregroundStyle(accent)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 32, height: 32)
                     .background(accent.opacity(0.18), in: Circle())
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("\(attributes.location) · \(attributes.eventKind.title)")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(accent)
@@ -436,9 +442,13 @@ public struct LiveActivityBannerView: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
+                    Text(state.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 Text(state.tempText)
                     .font(.system(size: 28, weight: .bold, design: .rounded))
@@ -446,24 +456,50 @@ public struct LiveActivityBannerView: View {
                     .foregroundStyle(.white)
             }
 
-            HStack(spacing: 10) {
-                Text(state.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.75))
-                    .lineLimit(1)
-                Spacer()
-                Text("\(state.primaryMetricLabel) \(state.primaryMetricValue)")
-                    .font(.caption.weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(accent)
-                Text("· \(state.secondaryMetricValue)")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.85))
-            }
+            Divider()
+                .overlay(Color.white.opacity(0.12))
 
-            ProgressView(value: state.progress)
-                .tint(accent)
+            HStack(spacing: 8) {
+                if let scaleLabel = state.scaleLabel, let frac = state.scaleFraction {
+                    ProgressView(value: min(1.0, max(0.0, frac)))
+                        .tint(accent)
+                        .frame(width: 64)
+                    Text(scaleLabel)
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                } else {
+                    Text("\(state.primaryMetricLabel) \(state.primaryMetricValue)")
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(accent)
+                    Text("· \(state.secondaryMetricLabel) \(state.secondaryMetricValue)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if showDismissButton {
+                    Button(intent: DismissLiveActivityIntent(eventKind: attributes.eventKind)) {
+                        Text("Dismiss")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(state.updatedDate, style: .relative)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+            }
         }
         .padding(14)
     }

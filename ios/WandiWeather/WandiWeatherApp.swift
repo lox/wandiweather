@@ -9,6 +9,7 @@ struct WandiWeatherApp: App {
         WindowGroup {
             RootTabView(store: store)
                 .task {
+                    store.startPushObservers()
                     await store.refresh()
                 }
                 .onChange(of: scenePhase) { _, newPhase in

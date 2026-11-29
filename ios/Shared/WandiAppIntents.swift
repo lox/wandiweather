@@ -1,6 +1,34 @@
+import ActivityKit
 import AppIntents
 import SwiftUI
 import WidgetKit
+
+public struct DismissLiveActivityIntent: LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Dismiss WandiWeather Live Activity"
+    public static let description = IntentDescription("Ends the active WandiWeather Live Activity directly from the Lock Screen.")
+
+    @Parameter(title: "Event Kind")
+    public var eventKind: String
+
+    public init() {
+        self.eventKind = ""
+    }
+
+    public init(eventKind: WandiWeatherActivityAttributes.EventKind) {
+        self.eventKind = eventKind.rawValue
+    }
+
+    public func perform() async throws -> some IntentResult {
+        let targetKind = WandiWeatherActivityAttributes.EventKind(rawValue: eventKind)
+        for activity in Activity<WandiWeatherActivityAttributes>.activities {
+            if targetKind == nil || activity.attributes.eventKind == targetKind {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+        await WandiAPIClient.shared.dismissLiveActivity(eventKind: targetKind)
+        return .result()
+    }
+}
 
 public struct SetWidgetModeIntent: AppIntent {
     public static let title: LocalizedStringResource = "Switch WandiWeather Widget View"

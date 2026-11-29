@@ -48,6 +48,10 @@ targets:
           - CFBundleURLName: com.wandiweather.app
             CFBundleURLSchemes:
               - wandiweather
+    entitlements:
+      path: WandiWeather/WandiWeather.entitlements
+      properties:
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wandiweather.app

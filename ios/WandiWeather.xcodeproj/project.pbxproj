@@ -81,6 +81,7 @@
 		576A9A111BDA1BB38A5BF0C2 /* WandiWidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWidgetViews.swift; sourceTree = "<group>"; };
 		6286041A746FC6BE757C2DFB /* WandiLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiLiveActivityWidget.swift; sourceTree = "<group>"; };
 		65A5F5126D270B888D55E072 /* WandiWeatherActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherActivityAttributes.swift; sourceTree = "<group>"; };
+		6616304BD0ECE0CDFB69FB85 /* WandiWeather.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WandiWeather.entitlements; sourceTree = "<group>"; };
 		6F2F9B8A2364265A8771D5FA /* WandiAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiAPIClient.swift; sourceTree = "<group>"; };
 		7AF848B7952C259EE3DE86AF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		AE5582E0552DACB6D8BE0FE5 /* WandiWeatherWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherWidgetsBundle.swift; sourceTree = "<group>"; };
@@ -123,6 +124,7 @@
 				7AF848B7952C259EE3DE86AF /* Info.plist */,
 				C62364ABBE0D36847FF16D0B /* LiveActivityTab.swift */,
 				B2FF75E368F6D855A1965FD9 /* SafariView.swift */,
+				6616304BD0ECE0CDFB69FB85 /* WandiWeather.entitlements */,
 				575F13BED2922723B5226DBB /* WandiWeatherApp.swift */,
 				1934278FC2058434D9409088 /* WeatherStore.swift */,
 				F536EDD193B45E4F43CE6CDE /* WidgetsPreviewTab.swift */,
@@ -363,6 +365,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = WandiWeather/WandiWeather.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = WandiWeather/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -460,6 +463,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = WandiWeather/WandiWeather.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = WandiWeather/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
