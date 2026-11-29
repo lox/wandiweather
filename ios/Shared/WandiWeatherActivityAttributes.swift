@@ -72,6 +72,20 @@ public struct WandiWeatherActivityAttributes: ActivityAttributes, Sendable {
             source == "apns"
         }
 
+        /// Short single-line value for Dynamic Island's compact trailing slot so it never
+        /// wraps or overflows even when sharing the island with another Live Activity.
+        public var compactTrailingText: String {
+            if secondaryMetricLabel == "TFB", secondaryMetricValue.uppercased() == "YES" {
+                return "TFB"
+            }
+            switch primaryMetricValue.lowercased() {
+            case "moderate":     return "Mod"
+            case "extreme":      return "Ext"
+            case "catastrophic": return "Cat"
+            default:             return primaryMetricValue
+            }
+        }
+
         public init(
             tempText: String,
             headline: String,
@@ -167,8 +181,19 @@ public extension WidgetResponse {
                 subtitle = today?.narrative ?? String(format: "%.1f mm today in Wandiligong", total)
             }
 
-            let chance = max(wet?.chance ?? 0, today?.precipChance ?? 0)
-            let scaleLabel = chance > 0 ? "Rain chance \(chance)%" : nil
+            let wetChance = wet?.chance ?? 0
+            let todayChance = today?.precipChance ?? 0
+            let chance = max(wetChance, todayChance)
+            let scaleLabel: String?
+            if chance > 0 {
+                if !current.isRaining && rate == 0 && wetChance > 0 && todayChance > wetChance {
+                    scaleLabel = "Today's rain chance \(chance)%"
+                } else {
+                    scaleLabel = "Rain chance \(chance)%"
+                }
+            } else {
+                scaleLabel = nil
+            }
             let scaleFraction = chance > 0 ? min(1.0, max(0.05, Double(chance) / 100.0)) : nil
 
             return (attrs, .init(

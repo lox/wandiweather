@@ -350,6 +350,30 @@ func TestBuildContentStateUsesSmokoAndOmitsProgressScaleOnAlertsAndInversion(t *
 	if emState.ScaleLabel != nil || emState.ScaleFraction != nil {
 		t.Fatalf("expected no scale bar on emergency state, got %v / %v", emState.ScaleLabel, emState.ScaleFraction)
 	}
+
+	// When a 3h BOM rain window has a lower chance than today's overall forecast,
+	// clarify that the scale bar reflects today's chance rather than contradicting the headline.
+	rainSnap := WeatherSnapshot{
+		Location:          "Wandiligong",
+		UpdatedAt:         now,
+		Temp:              &tVal,
+		NextWetChance:     30,
+		NextWetRange:      "1mm",
+		TodayPrecipChance: 48,
+	}
+	rainState := BuildContentState(EventKindRain, rainSnap, now)
+	if rainState.Headline != "30% rain window ahead" {
+		t.Fatalf("unexpected rain headline: %q", rainState.Headline)
+	}
+	if rainState.ScaleLabel == nil || *rainState.ScaleLabel != "Today's rain chance 48%" {
+		t.Fatalf("expected daily clarification scale label, got %v", rainState.ScaleLabel)
+	}
+	// When the 3h window chance is at least today's chance, keep concise "Rain chance".
+	rainSnap.NextWetChance = 60
+	rainStateHigh := BuildContentState(EventKindRain, rainSnap, now)
+	if rainStateHigh.ScaleLabel == nil || *rainStateHigh.ScaleLabel != "Rain chance 60%" {
+		t.Fatalf("expected concise rain chance label, got %v", rainStateHigh.ScaleLabel)
+	}
 }
 
 func TestEmergencyTriggerIgnoresCommunityInfoAndHonorsRadius(t *testing.T) {

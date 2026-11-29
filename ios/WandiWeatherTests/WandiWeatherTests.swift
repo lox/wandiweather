@@ -330,6 +330,52 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertNil(inversionState.scaleLabel)
         XCTAssertTrue(inversionState.subtitle.contains("Smoko"))
         XCTAssertFalse(inversionState.subtitle.contains("Harrietville"))
+
+        // Compact trailing text keeps Dynamic Island single-line and prefers TFB/abbreviations.
+        XCTAssertEqual(decoded.compactTrailingText, "4.2mm/h")
+        let fireMod = WandiWeatherActivityAttributes.ContentState(
+            tempText: "26°", headline: "Fire Danger: Moderate", subtitle: "North East",
+            primaryMetricLabel: "Rating", primaryMetricValue: "Moderate",
+            secondaryMetricLabel: "TFB", secondaryMetricValue: "No",
+            sfSymbol: "flame.fill", accentHex: "#ef4444", updatedAtUnix: 1795858800
+        )
+        XCTAssertEqual(fireMod.compactTrailingText, "Mod")
+        let fireTFB = WandiWeatherActivityAttributes.ContentState(
+            tempText: "36°", headline: "Total Fire Ban · Extreme", subtitle: "North East",
+            primaryMetricLabel: "Rating", primaryMetricValue: "Extreme",
+            secondaryMetricLabel: "TFB", secondaryMetricValue: "YES",
+            sfSymbol: "flame.fill", accentHex: "#ef4444", updatedAtUnix: 1795858800
+        )
+        XCTAssertEqual(fireTFB.compactTrailingText, "TFB")
+
+        // When 3h BOM window chance is lower than today's overall chance, scale label clarifies daily scope.
+        let rainDiffJSON = """
+        {
+          "location": "Wandiligong",
+          "updated_at": "2026-11-29T16:30:00+11:00",
+          "condition": {
+            "key": "cloudy_day_clear", "base": "cloudy", "time_of_day": "day",
+            "smoke": "clear", "label": "Cloudy", "is_night": false, "sf_symbol": "cloud.fill"
+          },
+          "palette": {
+            "background": "#eaeff4", "card": "#fafcfe", "card_border": "#d0dce8",
+            "text": "#161f2a", "text_muted": "#4d5f72", "accent": "#1d63b8", "accent_alt": "#b45309"
+          },
+          "image_url": "/weather-image",
+          "current": { "temp": 22.0, "precip_rate": 0.0, "precip_today": 1.9, "is_raining": false },
+          "today": { "precip_chance": 48, "precip_display": "1–3mm", "narrative": "Passing showers", "nowcast_applied": false },
+          "alerts": [],
+          "hourly": [
+            { "time": "2026-11-29T17:00:00+11:00", "is_night": false, "temp": 21.0, "precip_chance": 30, "precip_min": 0, "precip_max": 1, "precip_window_hours": 3 }
+          ],
+          "daily": []
+        }
+        """
+        let rainDiff = try WandiAPIClient.makeDecoder().decode(WidgetResponse.self, from: Data(rainDiffJSON.utf8))
+        let (_, rainDiffState) = rainDiff.liveActivityPayload(for: .rain)
+        XCTAssertEqual(rainDiffState.headline, "30% rain window ahead")
+        XCTAssertEqual(rainDiffState.scaleLabel, "Today's rain chance 48%")
+        XCTAssertEqual(rainDiffState.compactTrailingText, "48%")
     }
 
     func testWatchPreferencesCyclesThresholdsAndEncodesSnakeCase() throws {
