@@ -42,16 +42,16 @@ type ContentState struct {
 // WeatherSnapshot is the slim weather view Evaluator needs from the server
 // to evaluate watch triggers and build APNs Live Activity payloads.
 type WeatherSnapshot struct {
-	Location          string
-	UpdatedAt         time.Time
-	Temp              *float64
-	ValleyTemp        *float64
-	PrecipRate        *float64
-	PrecipToday       *float64
-	IsRaining         bool
-	TodayPrecipChance int64
-	TodayPrecipRange  string
-	TodayNarrative    string
+	Location            string
+	UpdatedAt           time.Time
+	Temp                *float64
+	ValleyTemp          *float64
+	PrecipRate          *float64
+	PrecipToday         *float64
+	IsRaining           bool
+	TodayPrecipChance   int64
+	TodayPrecipRange    string
+	TodayNarrative      string
 	NextWetChance       int
 	NextWetMinMM        float64
 	NextWetRange        string
@@ -218,11 +218,15 @@ func BuildContentState(kind string, snap WeatherSnapshot, now time.Time) Content
 			primaryVal = fmt.Sprintf("%.1fmm/h", rate)
 		}
 
-		chance := maxInt(snap.NextWetChance, int(snap.TodayPrecipChance))
+		todayChance := int(snap.TodayPrecipChance)
+		chance := maxInt(snap.NextWetChance, todayChance)
 		var scaleLabel *string
 		var scaleFrac *float64
 		if chance > 0 {
 			lbl := fmt.Sprintf("Rain chance %d%%", chance)
+			if !snap.IsRaining && rate == 0 && snap.NextWetChance > 0 && todayChance > snap.NextWetChance {
+				lbl = fmt.Sprintf("Today's rain chance %d%%", chance)
+			}
 			frac := clamp(float64(chance)/100.0, 0.05, 1.0)
 			scaleLabel = &lbl
 			scaleFrac = &frac

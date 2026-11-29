@@ -32,6 +32,8 @@ struct WandiLiveActivityWidget: Widget {
                         .font(.system(size: 26, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -68,20 +70,19 @@ struct WandiLiveActivityWidget: Widget {
                     .padding(.top, 2)
                 }
             } compactLeading: {
-                HStack(spacing: 4) {
-                    Image(systemName: context.state.sfSymbol)
-                        .foregroundStyle(accent)
-                    Text(context.state.tempText)
-                        .font(.caption2.weight(.bold))
-                        .monospacedDigit()
-                }
+                Image(systemName: context.state.sfSymbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
             } compactTrailing: {
-                Text(context.state.primaryMetricValue)
+                Text(context.state.compactTrailingText)
                     .font(.caption2.weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             } minimal: {
                 Image(systemName: context.state.sfSymbol)
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(accent)
             }
             .widgetURL(URL(string: "wandiweather://live-activity"))
