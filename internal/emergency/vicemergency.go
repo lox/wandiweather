@@ -21,6 +21,10 @@ const (
 	// Default radius in km to search for alerts around Wandiligong
 	// 15km covers the immediate valley (Wandiligong, Bright, Harrietville)
 	DefaultRadiusKM = 15.0
+
+	// MaxWatchRadiusKM is the maximum radius persisted for user-configurable
+	// Live Activity watches (15 / 25 / 50 km).
+	MaxWatchRadiusKM = 50.0
 )
 
 // Severity levels for sorting alerts

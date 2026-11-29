@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 	"time"
 
+	"github.com/lox/wandiweather/internal/emergency"
 	"github.com/lox/wandiweather/internal/store"
 )
 
@@ -15,6 +17,7 @@ const (
 	defaultUpdateInterval  = 4 * time.Minute
 	defaultStartingTimeout = 15 * time.Minute
 	defaultMaxActivityAge  = 8 * time.Hour
+	defaultConcurrency     = 4
 )
 
 // Evaluator checks live Wandiligong weather against registered iOS watch rules
@@ -23,6 +26,7 @@ type Evaluator struct {
 	store  *store.Store
 	sender Sender
 	now    func() time.Time
+	runMu  sync.Mutex
 
 	Cooldown        time.Duration
 	ClearHysteresis time.Duration
@@ -51,21 +55,44 @@ func (e *Evaluator) Enabled() bool {
 }
 
 // Evaluate checks all registered devices against snap and sends any required
-// start, update, or end Live Activity pushes.
+// start, update, or end Live Activity pushes with bounded concurrency.
+// Overlapping evaluations are skipped via TryLock so rapid scheduler ticks never race.
 func (e *Evaluator) Evaluate(ctx context.Context, snap WeatherSnapshot) error {
 	if !e.Enabled() {
 		return nil
 	}
+	if !e.runMu.TryLock() {
+		return nil
+	}
+	defer e.runMu.Unlock()
+
 	now := e.now().UTC()
 	devices, err := e.store.ListPushDevices()
 	if err != nil {
 		return err
 	}
+
+	sem := make(chan struct{}, defaultConcurrency)
+	var wg sync.WaitGroup
 	for _, dev := range devices {
-		if err := e.evaluateDevice(ctx, dev, snap, now); err != nil {
-			log.Printf("apns: evaluate device %s: %v", dev.DeviceID, err)
+		if ctx.Err() != nil {
+			break
 		}
+		dev := dev
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
+			if err := e.evaluateDevice(ctx, dev, snap, now); err != nil {
+				log.Printf("apns: evaluate device %s: %v", dev.DeviceID, err)
+			}
+		}()
 	}
+	wg.Wait()
 	return nil
 }
 
@@ -83,29 +110,27 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		}
 	}
 
+	devSnap := snapshotForDevice(dev, snap)
+
 	// 1. Update or end any currently running / starting activities.
 	for kind, rec := range byKind {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if rec.State == "ended" {
 			continue
 		}
 		if rec.State == "starting" && now.Sub(rec.StartedAt) >= e.StartingTimeout {
-			rec.State = "ended"
-			rec.ActivityToken = ""
-			rec.EndedAt = &now
-			_ = e.store.UpsertLiveActivity(rec)
-			byKind[kind] = rec
+			_ = e.store.EndStaleStartingActivity(dev.DeviceID, kind, now.Add(-e.StartingTimeout), now)
 			activeCount--
 			continue
 		}
 		if now.Sub(rec.StartedAt) >= e.MaxActivityAge {
 			if rec.ActivityToken != "" {
-				e.sendEnd(ctx, dev, &rec, snap, now)
+				e.sendEnd(ctx, dev, rec, devSnap, now)
 			} else {
-				rec.State = "ended"
-				rec.EndedAt = &now
-				_ = e.store.UpsertLiveActivity(rec)
+				_ = e.store.EndStaleStartingActivity(dev.DeviceID, kind, now, now)
 			}
-			byKind[kind] = rec
 			activeCount--
 			continue
 		}
@@ -118,31 +143,24 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		// Only auto-started activities auto-end when conditions clear; manually
 		// pinned activities keep receiving live updates until dismissed or MaxActivityAge.
 		if rec.Origin != "manual" {
-			triggered := matchesTrigger(dev, kind, snap)
+			triggered := matchesTrigger(dev, kind, devSnap)
 			if !triggered {
 				if rec.ConditionClearSince == nil {
-					t := now
-					rec.ConditionClearSince = &t
-					_ = e.store.UpsertLiveActivity(rec)
-					byKind[kind] = rec
+					_ = e.store.MarkLiveActivityClearSince(dev.DeviceID, kind, rec.ActivityToken, now)
 					continue
 				}
 				if now.Sub(*rec.ConditionClearSince) >= e.ClearHysteresis {
-					e.sendEnd(ctx, dev, &rec, snap, now)
-					byKind[kind] = rec
+					e.sendEnd(ctx, dev, rec, devSnap, now)
 					activeCount--
 					continue
 				}
 			} else if rec.ConditionClearSince != nil {
-				rec.ConditionClearSince = nil
-				_ = e.store.UpsertLiveActivity(rec)
-				byKind[kind] = rec
+				_ = e.store.ClearLiveActivityClearSince(dev.DeviceID, kind, rec.ActivityToken)
 			}
 		}
 
 		if rec.LastPushedAt == nil || now.Sub(*rec.LastPushedAt) >= e.UpdateInterval {
-			e.sendUpdate(ctx, dev, &rec, snap, now)
-			byKind[kind] = rec
+			e.sendUpdate(ctx, dev, rec, devSnap, now)
 		}
 	}
 
@@ -154,46 +172,47 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 
 	priority := []string{EventKindEmergency, EventKindRain, EventKindSmoke, EventKindInversion}
 	for _, kind := range priority {
-		if !matchesTrigger(dev, kind, snap) {
+		if !matchesTrigger(dev, kind, devSnap) {
 			continue
 		}
 		if prev, ok := byKind[kind]; ok && prev.EndedAt != nil && now.Sub(*prev.EndedAt) < e.Cooldown {
 			continue
 		}
-		e.sendStart(ctx, dev, kind, snap, now)
+		e.sendStart(ctx, dev, kind, devSnap, now)
 		return nil
 	}
 	return nil
 }
 
 func (e *Evaluator) sendStart(ctx context.Context, dev store.PushDevice, kind string, snap WeatherSnapshot, now time.Time) {
+	// Reserve the 'starting' row BEFORE calling APNs so an immediate iOS
+	// /api/push/activity-token callback cannot be clobbered after SendLiveActivity returns.
+	reserved, err := e.store.TryMarkLiveActivityStarting(dev.DeviceID, kind, now, e.Cooldown)
+	if err != nil || !reserved {
+		return
+	}
+
 	state := BuildContentState(kind, snap, now)
 	payload, err := MarshalStartPayload(now, kind, snap.Location, state)
 	if err != nil {
+		_ = e.store.RevertStartingLiveActivity(dev.DeviceID, kind, now)
 		log.Printf("apns: marshal start (%s/%s): %v", dev.DeviceID, kind, err)
 		return
 	}
 	if err := e.sender.SendLiveActivity(ctx, dev.PushToStartToken, dev.Sandbox, payload); err != nil {
+		_ = e.store.RevertStartingLiveActivity(dev.DeviceID, kind, now)
 		if errors.Is(err, ErrInvalidToken) {
 			log.Printf("apns: clearing invalid push-to-start token for %s", dev.DeviceID)
-			_ = e.store.ClearPushToStartToken(dev.DeviceID)
+			_ = e.store.ClearPushToStartToken(dev.DeviceID, dev.PushToStartToken)
 		} else {
 			log.Printf("apns: send start (%s/%s): %v", dev.DeviceID, kind, err)
 		}
 		return
 	}
-	t := now
-	_ = e.store.UpsertLiveActivity(store.LiveActivityRecord{
-		DeviceID:     dev.DeviceID,
-		EventKind:    kind,
-		State:        "starting",
-		StartedAt:    now,
-		LastPushedAt: &t,
-	})
 	log.Printf("apns: started %s Live Activity for device %s", kind, dev.DeviceID)
 }
 
-func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec *store.LiveActivityRecord, snap WeatherSnapshot, now time.Time) {
+func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec store.LiveActivityRecord, snap WeatherSnapshot, now time.Time) {
 	state := BuildContentState(rec.EventKind, snap, now)
 	payload, err := MarshalUpdatePayload(now, state)
 	if err != nil {
@@ -202,21 +221,16 @@ func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec *s
 	if err := e.sender.SendLiveActivity(ctx, rec.ActivityToken, dev.Sandbox, payload); err != nil {
 		if errors.Is(err, ErrInvalidToken) {
 			log.Printf("apns: clearing invalid activity token (%s/%s)", dev.DeviceID, rec.EventKind)
-			rec.State = "ended"
-			rec.ActivityToken = ""
-			rec.EndedAt = &now
-			_ = e.store.UpsertLiveActivity(*rec)
+			_ = e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
 		} else {
 			log.Printf("apns: send update (%s/%s): %v", dev.DeviceID, rec.EventKind, err)
 		}
 		return
 	}
-	t := now
-	rec.LastPushedAt = &t
-	_ = e.store.UpsertLiveActivity(*rec)
+	_ = e.store.RecordLiveActivityPush(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
 }
 
-func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec *store.LiveActivityRecord, snap WeatherSnapshot, now time.Time) {
+func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec store.LiveActivityRecord, snap WeatherSnapshot, now time.Time) {
 	state := BuildContentState(rec.EventKind, snap, now)
 	payload, err := MarshalEndPayload(now, state)
 	if err == nil && rec.ActivityToken != "" {
@@ -224,11 +238,24 @@ func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec *stor
 			log.Printf("apns: send end (%s/%s): %v", dev.DeviceID, rec.EventKind, sendErr)
 		}
 	}
-	rec.State = "ended"
-	rec.ActivityToken = ""
-	rec.ConditionClearSince = nil
-	rec.EndedAt = &now
-	_ = e.store.UpsertLiveActivity(*rec)
+	_ = e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
+}
+
+// snapshotForDevice filters alerts to the device's configured emergency radius
+// and qualifying severity (Emergency=0, Watch&Act=1, Advice=2).
+func snapshotForDevice(dev store.PushDevice, snap WeatherSnapshot) WeatherSnapshot {
+	if len(snap.Alerts) == 0 {
+		return snap
+	}
+	filtered := make([]AlertSummary, 0, len(snap.Alerts))
+	for _, a := range snap.Alerts {
+		if a.DistanceKM <= dev.EmergencyRadiusKM && a.Severity <= emergency.SeverityAdvice {
+			filtered = append(filtered, a)
+		}
+	}
+	out := snap
+	out.Alerts = filtered
+	return out
 }
 
 func matchesTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) bool {
@@ -240,8 +267,10 @@ func matchesTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) boo
 		if snap.TotalFireBan {
 			return true
 		}
+		// snap.Alerts is already filtered by radius & severity <= SeverityAdvice
+		// via snapshotForDevice, and we re-verify defensively here.
 		for _, a := range snap.Alerts {
-			if a.Urgent || (a.DistanceKM <= dev.EmergencyRadiusKM && a.Severity >= 2) {
+			if a.DistanceKM <= dev.EmergencyRadiusKM && a.Severity <= emergency.SeverityAdvice {
 				return true
 			}
 		}
@@ -252,6 +281,9 @@ func matchesTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) boo
 			return false
 		}
 		if snap.PrecipRate != nil && *snap.PrecipRate >= dev.RainThresholdMMH {
+			return true
+		}
+		if snap.NextHeavyRainChance >= 75 && snap.NextHeavyRainMinMM >= 5.0 {
 			return true
 		}
 		if snap.NextWetChance >= 75 && snap.NextWetMinMM >= 5.0 {
@@ -270,14 +302,17 @@ func matchesTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) boo
 			return false
 		}
 		if dev.FrostMode == "inversion" {
-			return snap.InversionActive && snap.InversionStrength >= 3.0
+			return snap.HasInversion && snap.InversionActive && snap.InversionStrength >= 3.0
 		}
-		valley := snap.ValleyAvg
-		if snap.ValleyTemp != nil {
+		var valley float64
+		switch {
+		case snap.ValleyTemp != nil:
 			valley = *snap.ValleyTemp
-		} else if valley == 0 && snap.Temp != nil {
+		case snap.HasInversion:
+			valley = snap.ValleyAvg
+		case snap.Temp != nil:
 			valley = *snap.Temp
-		} else if valley == 0 {
+		default:
 			return false
 		}
 		return valley <= dev.FrostThresholdC

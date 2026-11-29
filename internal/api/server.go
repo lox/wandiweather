@@ -35,6 +35,7 @@ type Server struct {
 	emergencyClient *emergency.Client
 	ogImageCache    *imagegen.OGImageCache
 	pushEnabled     bool
+	pushLimiter     pushRateLimiter
 	now             func() time.Time
 }
 
@@ -54,8 +55,9 @@ func NewServer(store *store.Store, port string, loc *time.Location, airQuality a
 		imageGen = gen
 	}
 
-	// Initialize VicEmergency client for Wandiligong area
-	emergencyClient := emergency.NewClient(-36.794, 146.977, emergency.DefaultRadiusKM)
+	// Initialize VicEmergency client for Wandiligong area (fetch up to max watch radius;
+	// web/widget UI filters to DefaultRadiusKM while APNs watches honor per-device radius).
+	emergencyClient := emergency.NewClient(-36.794, 146.977, emergency.MaxWatchRadiusKM)
 
 	return &Server{
 		store:           store,

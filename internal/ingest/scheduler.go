@@ -91,9 +91,11 @@ func (s *Scheduler) notifyDataUpdated(ctx context.Context) {
 	if s.onDataUpdated == nil {
 		return
 	}
-	evalCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	s.onDataUpdated(evalCtx)
+	go func() {
+		evalCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		s.onDataUpdated(evalCtx)
+	}()
 }
 
 func (s *Scheduler) Run(ctx context.Context) {

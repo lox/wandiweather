@@ -215,8 +215,16 @@ func TestEvaluatorLifecycleStartUpdateHysteresisEndAndCooldown(t *testing.T) {
 	}
 
 	// 2. iOS reports per-activity update token (preserves origin="auto" from starting row)
-	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", false, now.Add(5*time.Second)); err != nil {
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "", nil, now.Add(5*time.Second), 0); err != nil {
 		t.Fatalf("SetLiveActivityToken: %v", err)
+	}
+	// Simulate app relaunch / token rotation while active: must preserve origin="auto"
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "", nil, now.Add(2*time.Minute), 0); err != nil {
+		t.Fatalf("SetLiveActivityToken rotation: %v", err)
+	}
+	acts, _ := st.ListLiveActivitiesForDevice("lox-iphone")
+	if len(acts) != 1 || acts[0].Origin != "auto" {
+		t.Fatalf("expected origin=auto preserved across token rotation, got %+v", acts)
 	}
 
 	// 3. 5 minutes later, still raining -> sends APNs event: "update"
@@ -284,7 +292,7 @@ func TestManualPinReceivesUpdatesWithoutAutoEndingWhenDry(t *testing.T) {
 	eval.now = func() time.Time { return now }
 
 	// User manually pins Rain Watch while dry (no prior "starting" row).
-	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "1122334455667788", false, now); err != nil {
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "1122334455667788", "manual", nil, now, 0); err != nil {
 		t.Fatalf("SetLiveActivityToken: %v", err)
 	}
 
@@ -310,6 +318,7 @@ func TestBuildContentStateUsesSmokoAndOmitsProgressScaleOnAlertsAndInversion(t *
 		Location:          "Wandiligong",
 		UpdatedAt:         now,
 		Temp:              &tVal,
+		HasInversion:      true,
 		InversionActive:   true,
 		InversionStrength: 5.2,
 		ValleyAvg:         1.2,
@@ -340,5 +349,66 @@ func TestBuildContentStateUsesSmokoAndOmitsProgressScaleOnAlertsAndInversion(t *
 	emState := BuildContentState(EventKindEmergency, emSnap, now)
 	if emState.ScaleLabel != nil || emState.ScaleFraction != nil {
 		t.Fatalf("expected no scale bar on emergency state, got %v / %v", emState.ScaleLabel, emState.ScaleFraction)
+	}
+}
+
+func TestEmergencyTriggerIgnoresCommunityInfoAndHonorsRadius(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+
+	if err := st.UpsertPushDevice(store.PushDevice{
+		DeviceID:          "dev-1",
+		PushToStartToken:  "aabbccdd11223344",
+		EmergencyEnabled:  true,
+		EmergencyRadiusKM: 25.0,
+		UpdatedAt:         now,
+	}); err != nil {
+		t.Fatalf("UpsertPushDevice: %v", err)
+	}
+
+	// Community Information (severity 3) and Unknown (4) within 5 km must NOT trigger.
+	lowSevSnap := WeatherSnapshot{
+		Location:  "Wandiligong",
+		UpdatedAt: now,
+		Alerts: []AlertSummary{
+			{ID: "c1", Name: "Community Information", DistanceKM: 4.0, Severity: 3},
+			{ID: "u1", Name: "Other", DistanceKM: 2.0, Severity: 4},
+			{ID: "far", Name: "Watch & Act", DistanceKM: 35.0, Severity: 1, Urgent: true},
+		},
+	}
+	if err := eval.Evaluate(context.Background(), lowSevSnap); err != nil {
+		t.Fatalf("Evaluate low severity: %v", err)
+	}
+	if len(sender.pushes) != 0 {
+		t.Fatalf("expected 0 pushes for Community/Unknown/out-of-radius alerts, got %+v", sender.pushes)
+	}
+
+	// Advice (severity 2) at 20 km IS within 25 km radius -> triggers Emergency Live Activity.
+	adviceSnap := WeatherSnapshot{
+		Location:  "Wandiligong",
+		UpdatedAt: now,
+		Alerts: []AlertSummary{
+			{ID: "a1", Name: "Advice", Location: "Myrtleford", DistanceKM: 20.0, Severity: 2},
+		},
+	}
+	if err := eval.Evaluate(context.Background(), adviceSnap); err != nil {
+		t.Fatalf("Evaluate advice: %v", err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].kind != EventKindEmergency {
+		t.Fatalf("expected 1 emergency start for 20 km Advice, got %+v", sender.pushes)
+	}
+}
+
+func TestFrostTriggerFiresAtZeroDegrees(t *testing.T) {
+	dev := store.PushDevice{FrostEnabled: true, FrostThresholdC: 2.0, FrostMode: "frost"}
+	snap := WeatherSnapshot{HasInversion: true, ValleyAvg: 0.0, UpperAvg: 4.5}
+	if !matchesTrigger(dev, EventKindInversion, snap) {
+		t.Fatal("expected 0.0°C valley average with HasInversion=true to trigger frost watch")
+	}
+	if matchesTrigger(dev, EventKindInversion, WeatherSnapshot{}) {
+		t.Fatal("expected empty snapshot without readings not to trigger frost watch")
 	}
 }

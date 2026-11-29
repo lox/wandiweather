@@ -115,6 +115,7 @@ public struct WandiWeatherActivityAttributes: ActivityAttributes, Sendable {
 public extension WidgetResponse {
     private static let melbourneHourFormatter: DateFormatter = {
         let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(identifier: "Australia/Melbourne")
         f.dateFormat = "ha"
         f.amSymbol = "am"

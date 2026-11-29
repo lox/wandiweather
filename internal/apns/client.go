@@ -95,7 +95,7 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 15 * time.Second}
+		httpClient = &http.Client{Timeout: 5 * time.Second}
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {

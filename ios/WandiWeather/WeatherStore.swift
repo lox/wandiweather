@@ -27,6 +27,8 @@ final class WeatherStore {
     private var pushObserversStarted = false
     private var observedActivityIDs: Set<String> = []
     private var latestPushToStartToken: String?
+    private var isSyncingPush = false
+    private var needsAnotherPushSync = false
 
     init() {
         let args = ProcessInfo.processInfo.arguments
@@ -100,13 +102,13 @@ final class WeatherStore {
     func toggleWatch(_ kind: WandiWeatherActivityAttributes.EventKind, enabled: Bool) {
         watchPreferences.setEnabled(enabled, for: kind)
         WidgetSharedStore.watchPreferences = watchPreferences
-        Task { await syncPushRegistration() }
+        schedulePushSync()
     }
 
     func cycleThreshold(for kind: WandiWeatherActivityAttributes.EventKind) {
         watchPreferences.cycleThreshold(for: kind)
         WidgetSharedStore.watchPreferences = watchPreferences
-        Task { await syncPushRegistration() }
+        schedulePushSync()
     }
 
     func startPushObservers() {
@@ -114,43 +116,51 @@ final class WeatherStore {
         pushObserversStarted = true
 
         // Sync saved watch preferences immediately so server knows device settings.
-        Task { await syncPushRegistration() }
+        schedulePushSync()
 
-        // Observe iOS 17.2+ push-to-start token updates.
+        // Observe iOS 17.2+ push-to-start token updates for UI status.
         Task {
             for await tokenData in Activity<WandiWeatherActivityAttributes>.pushToStartTokenUpdates {
                 let hex = Self.hexString(from: tokenData)
                 latestPushToStartToken = hex
                 hasPushToStartToken = true
-                await syncPushRegistration(pushToStartToken: hex)
+                schedulePushSync()
             }
         }
 
-        // Observe existing & future Live Activities (both server-started and manual pins)
-        // so we report every per-activity push token to the Go server.
-        for existing in Activity<WandiWeatherActivityAttributes>.activities {
-            observeActivityPushToken(existing)
+        // Observe existing & future Live Activities to keep activeActivityKind fresh
+        // in UI (token uploads for background launches are handled by WandiAppDelegate).
+        for existing in Self.liveActivities {
+            observeActivityState(existing, manualOrigin: false)
         }
         Task {
             for await activity in Activity<WandiWeatherActivityAttributes>.activityUpdates {
                 syncActiveLiveActivityState()
-                observeActivityPushToken(activity)
+                observeActivityState(activity, manualOrigin: false)
             }
         }
     }
 
-    private func observeActivityPushToken(_ activity: Activity<WandiWeatherActivityAttributes>) {
+    private func observeActivityState(_ activity: Activity<WandiWeatherActivityAttributes>, manualOrigin: Bool) {
         guard !observedActivityIDs.contains(activity.id) else { return }
         observedActivityIDs.insert(activity.id)
         let kind = activity.attributes.eventKind
-        Task {
-            for await tokenData in activity.pushTokenUpdates {
-                let hex = Self.hexString(from: tokenData)
-                await WandiAPIClient.shared.registerActivityToken(eventKind: kind, activityToken: hex)
+        let pushUpdates = activity.pushTokenUpdates
+        let stateUpdates = activity.activityStateUpdates
+        if manualOrigin {
+            Task { @MainActor in
+                for await tokenData in pushUpdates {
+                    let hex = Self.hexString(from: tokenData)
+                    await WandiAPIClient.shared.registerActivityToken(
+                        eventKind: kind,
+                        activityToken: hex,
+                        origin: "manual"
+                    )
+                }
             }
         }
-        Task {
-            for await state in activity.activityStateUpdates {
+        Task { @MainActor in
+            for await state in stateUpdates {
                 if state == .dismissed || state == .ended {
                     syncActiveLiveActivityState()
                 }
@@ -158,15 +168,32 @@ final class WeatherStore {
         }
     }
 
-    func syncPushRegistration(pushToStartToken: String? = nil) async {
-        let token = pushToStartToken ?? latestPushToStartToken
-        if let result = await WandiAPIClient.shared.registerPush(
-            pushToStartToken: token,
-            watches: watchPreferences
-        ) {
-            apnsServerConfigured = result.apnsConfigured
-            if result.hasStartToken {
-                hasPushToStartToken = true
+    /// Serializes and coalesces watch preference syncs so rapid toggle/threshold taps
+    /// never race or land out of order on the server.
+    private func schedulePushSync() {
+        if isSyncingPush {
+            needsAnotherPushSync = true
+            return
+        }
+        isSyncingPush = true
+        Task {
+            defer { isSyncingPush = false }
+            while true {
+                needsAnotherPushSync = false
+                let prefsSnapshot = watchPreferences
+                let tokenSnapshot = latestPushToStartToken
+                if let result = await WandiAPIClient.shared.registerPush(
+                    pushToStartToken: tokenSnapshot,
+                    watches: prefsSnapshot
+                ) {
+                    apnsServerConfigured = result.apnsConfigured
+                    if result.hasStartToken {
+                        hasPushToStartToken = true
+                    }
+                }
+                if !needsAnotherPushSync {
+                    break
+                }
             }
         }
     }
@@ -177,8 +204,16 @@ final class WeatherStore {
         ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
+    /// Excludes `.ended` / `.dismissed` activities that ActivityKit retains during the
+    /// 15-minute post-end Lock Screen grace window.
+    private static var liveActivities: [Activity<WandiWeatherActivityAttributes>] {
+        Activity<WandiWeatherActivityAttributes>.activities.filter {
+            $0.activityState == .active || $0.activityState == .stale
+        }
+    }
+
     func syncActiveLiveActivityState() {
-        activeActivityKind = Activity<WandiWeatherActivityAttributes>.activities.first?.attributes.eventKind
+        activeActivityKind = Self.liveActivities.first?.attributes.eventKind
     }
 
     func startLiveActivity(kind: WandiWeatherActivityAttributes.EventKind) async {
@@ -187,14 +222,14 @@ final class WeatherStore {
             return
         }
 
-        // End any existing WandiWeather activity so Dynamic Island stays clean.
-        await endAllLiveActivities(notifyServer: false)
+        // End any existing WandiWeather activity and inform server if switching kinds
+        // so the server stops pushing to the old activity token.
+        let switchingKinds = activeActivityKind != nil && activeActivityKind != kind
+        await endAllLiveActivities(notifyServer: switchingKinds)
 
         let (attributes, state) = weather.liveActivityPayload(for: kind, source: "local")
         let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
         do {
-            // Request a push token so the server can keep even manually pinned
-            // activities fresh every 5 minutes while the phone is locked.
             let activity: Activity<WandiWeatherActivityAttributes>
             do {
                 activity = try Activity.request(attributes: attributes, content: content, pushType: .token)
@@ -202,7 +237,7 @@ final class WeatherStore {
                 activity = try Activity.request(attributes: attributes, content: content, pushType: nil)
             }
             activeActivityKind = kind
-            observeActivityPushToken(activity)
+            observeActivityState(activity, manualOrigin: true)
             statusMessage = "Pinned \(kind.title) to Dynamic Island & Lock Screen."
         } catch {
             statusMessage = "Could not start Live Activity: \(error.localizedDescription)"
@@ -210,7 +245,8 @@ final class WeatherStore {
     }
 
     func updateRunningLiveActivities() async {
-        for activity in Activity<WandiWeatherActivityAttributes>.activities {
+        for activity in Activity<WandiWeatherActivityAttributes>.activities
+            where activity.activityState == .active || activity.activityState == .stale {
             let (_, state) = weather.liveActivityPayload(for: activity.attributes.eventKind, source: "local")
             let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
             await activity.update(content)
@@ -220,7 +256,8 @@ final class WeatherStore {
 
     func endAllLiveActivities(notifyServer: Bool = true) async {
         let previousKind = activeActivityKind
-        for activity in Activity<WandiWeatherActivityAttributes>.activities {
+        for activity in Activity<WandiWeatherActivityAttributes>.activities
+            where activity.activityState == .active || activity.activityState == .stale {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         activeActivityKind = nil

@@ -52,11 +52,14 @@ type WeatherSnapshot struct {
 	TodayPrecipChance int64
 	TodayPrecipRange  string
 	TodayNarrative    string
-	NextWetChance     int
-	NextWetMinMM      float64
-	NextWetRange      string
-	RainEasingLabel   string // e.g. "~10pm" when a dry hour follows active rain
+	NextWetChance       int
+	NextWetMinMM        float64
+	NextWetRange        string
+	NextHeavyRainChance int
+	NextHeavyRainMinMM  float64
+	RainEasingLabel     string // e.g. "~10pm" when a dry hour follows active rain
 
+	HasInversion      bool
 	InversionActive   bool
 	InversionStrength float64
 	ValleyAvg         float64
@@ -337,27 +340,32 @@ func BuildContentState(kind string, snap WeatherSnapshot, now time.Time) Content
 
 	default: // inversion / frost
 		valley := snap.ValleyAvg
-		if valley == 0 && snap.ValleyTemp != nil {
-			valley = *snap.ValleyTemp
-		} else if valley == 0 && snap.Temp != nil {
-			valley = *snap.Temp
+		if !snap.HasInversion {
+			if snap.ValleyTemp != nil {
+				valley = *snap.ValleyTemp
+			} else if snap.Temp != nil {
+				valley = *snap.Temp
+			}
 		}
-		upper := snap.UpperAvg
 		upperName := snap.UpperStationName
 		if upperName == "" {
 			upperName = "Upper"
 		}
-		headline := fmt.Sprintf("Valley %.1f° vs %s %.1f°", valley, upperName, upper)
-		if valley <= 2.0 && snap.InversionActive {
+		upperText := "—"
+		if snap.HasInversion {
+			upperText = fmt.Sprintf("%.1f°", snap.UpperAvg)
+		}
+		headline := fmt.Sprintf("Valley %.1f° vs %s %s", valley, upperName, upperText)
+		if valley <= 2.0 && snap.HasInversion && snap.InversionActive {
 			headline = fmt.Sprintf("Frost risk · Valley %.1f° (+%.1f° inv)", valley, snap.InversionStrength)
 		} else if valley <= 2.0 {
 			headline = fmt.Sprintf("Frost risk · Valley floor %.1f°C", valley)
-		} else if snap.InversionActive {
+		} else if snap.HasInversion && snap.InversionActive {
 			headline = fmt.Sprintf("Valley Inversion +%.1f°C", snap.InversionStrength)
 		}
-		subtitle := fmt.Sprintf("Wandi floor %.1f° vs %s %.1f°", valley, upperName, upper)
-		if snap.UpperStationElev > 0 {
-			subtitle = fmt.Sprintf("Wandi floor %.1f° vs %s %.1f° (%d m)", valley, upperName, upper, snap.UpperStationElev)
+		subtitle := fmt.Sprintf("Wandi floor %.1f° vs %s %s", valley, upperName, upperText)
+		if snap.HasInversion && snap.UpperStationElev > 0 {
+			subtitle = fmt.Sprintf("Wandi floor %.1f° vs %s %.1f° (%d m)", valley, upperName, snap.UpperAvg, snap.UpperStationElev)
 		}
 		return ContentState{
 			TempText:             tempText,
@@ -366,7 +374,7 @@ func BuildContentState(kind string, snap WeatherSnapshot, now time.Time) Content
 			PrimaryMetricLabel:   "Valley",
 			PrimaryMetricValue:   fmt.Sprintf("%.1f°", valley),
 			SecondaryMetricLabel: upperName,
-			SecondaryMetricValue: fmt.Sprintf("%.1f°", upper),
+			SecondaryMetricValue: upperText,
 			SFSymbol:             "snowflake",
 			AccentHex:            "#818cf8",
 			UpdatedAtUnix:        ts.UTC().Unix(),

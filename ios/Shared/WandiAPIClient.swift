@@ -214,6 +214,7 @@ public actor WandiAPIClient {
         deviceID: String = WidgetSharedStore.deviceID,
         eventKind: WandiWeatherActivityAttributes.EventKind,
         activityToken: String,
+        origin: String? = nil,
         sandbox: Bool = WandiAPIClient.isAPNSSandbox,
         baseURL: URL = WidgetSharedStore.baseURL
     ) async {
@@ -221,6 +222,7 @@ public actor WandiAPIClient {
             let device_id: String
             let event_kind: String
             let activity_token: String
+            let origin: String?
             let sandbox: Bool
         }
         struct Ack: Decodable { let ok: Bool }
@@ -230,6 +232,7 @@ public actor WandiAPIClient {
                 device_id: deviceID,
                 event_kind: eventKind.rawValue,
                 activity_token: activityToken,
+                origin: origin,
                 sandbox: sandbox
             ),
             responseType: Ack.self

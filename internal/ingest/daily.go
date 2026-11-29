@@ -58,6 +58,12 @@ func (d *DailyJobs) RunAll(forDate time.Time) error {
 		log.Printf("daily: cleaned up %d old raw payloads (>%d days)", deleted, rawPayloadRetentionDays)
 	}
 
+	if deleted, err := d.store.CleanupStalePushDevices(90); err != nil {
+		log.Printf("daily: cleanup stale push devices error: %v", err)
+	} else if deleted > 0 {
+		log.Printf("daily: cleaned up %d stale push devices (>90 days)", deleted)
+	}
+
 	if err := d.store.VacuumDatabase(); err != nil {
 		log.Printf("daily: vacuum database error: %v", err)
 	} else {

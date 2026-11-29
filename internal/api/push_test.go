@@ -28,11 +28,11 @@ func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
 	srv.SetPushEnabled(true)
 	h := srv.Handler()
 
-	// 1. Register push-to-start token + watch preferences
+	// 1. Register push-to-start token + watch preferences (sandbox=true)
 	regBody := `{
 		"device_id": "lox-iphone-1",
 		"push_to_start_token": "aabbccdd1122334455667788",
-		"sandbox": false,
+		"sandbox": true,
 		"watches": {
 			"rain_enabled": true,
 			"rain_threshold_mmh": 3.0,
@@ -77,6 +77,9 @@ func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
 	}
 	if dev.PushToStartToken != "aabbccdd1122334455667788" {
 		t.Fatalf("start token wiped on pref-only update: got %q", dev.PushToStartToken)
+	}
+	if !dev.Sandbox {
+		t.Fatal("expected sandbox=true preserved when omitted from partial update")
 	}
 	if dev.RainEnabled {
 		t.Fatal("expected rain_enabled=false after pref update")
