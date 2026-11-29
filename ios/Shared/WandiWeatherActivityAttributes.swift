@@ -3,41 +3,52 @@ import Foundation
 
 public struct WandiWeatherActivityAttributes: ActivityAttributes, Sendable {
     public enum EventKind: String, Codable, Sendable, CaseIterable, Identifiable {
+        case emergency
         case rain
         case smoke
-        case emergency
         case inversion
 
         public var id: String { rawValue }
 
         public var title: String {
             switch self {
+            case .emergency: return "VicEmergency"
             case .rain:      return "Rain Watch"
             case .smoke:     return "Smoke Watch"
-            case .emergency: return "VicEmergency"
-            case .inversion: return "Valley Inversion"
+            case .inversion: return "Frost / Inversion"
+            }
+        }
+
+        public var watchRowTitle: String {
+            switch self {
+            case .emergency: return "VicEmergency & TFB"
+            case .rain:      return "Rain & Storm Watch"
+            case .smoke:     return "Smoke Spike (PM2.5)"
+            case .inversion: return "Overnight Frost / Inv"
             }
         }
 
         public var sfSymbol: String {
             switch self {
+            case .emergency: return "exclamationmark.triangle.fill"
             case .rain:      return "cloud.rain.fill"
             case .smoke:     return "smoke.fill"
-            case .emergency: return "exclamationmark.triangle.fill"
-            case .inversion: return "arrow.up.and.down.text.horizontal"
+            case .inversion: return "snowflake"
             }
         }
 
         public var accentHex: String {
             switch self {
+            case .emergency: return "#ef4444"
             case .rain:      return "#38bdf8"
             case .smoke:     return "#fb923c"
-            case .emergency: return "#ef4444"
             case .inversion: return "#818cf8"
             }
         }
     }
 
+    /// Mirrors Go's `apns.ContentState` 1:1 so APNs push-to-start and push-to-update
+    /// payloads decode cleanly inside ActivityKit without Apple-epoch Date ambiguity.
     public struct ContentState: Codable, Hashable, Sendable {
         public let tempText: String
         public let headline: String
@@ -48,8 +59,18 @@ public struct WandiWeatherActivityAttributes: ActivityAttributes, Sendable {
         public let secondaryMetricValue: String
         public let sfSymbol: String
         public let accentHex: String
-        public let progress: Double
-        public let updatedAt: Date
+        public let scaleLabel: String?
+        public let scaleFraction: Double?
+        public let updatedAtUnix: Int
+        public let source: String
+
+        public var updatedDate: Date {
+            Date(timeIntervalSince1970: TimeInterval(updatedAtUnix))
+        }
+
+        public var isAPNSLive: Bool {
+            source == "apns"
+        }
 
         public init(
             tempText: String,
@@ -61,8 +82,10 @@ public struct WandiWeatherActivityAttributes: ActivityAttributes, Sendable {
             secondaryMetricValue: String,
             sfSymbol: String,
             accentHex: String,
-            progress: Double,
-            updatedAt: Date
+            scaleLabel: String? = nil,
+            scaleFraction: Double? = nil,
+            updatedAtUnix: Int,
+            source: String = "local"
         ) {
             self.tempText = tempText
             self.headline = headline
@@ -73,8 +96,10 @@ public struct WandiWeatherActivityAttributes: ActivityAttributes, Sendable {
             self.secondaryMetricValue = secondaryMetricValue
             self.sfSymbol = sfSymbol
             self.accentHex = accentHex
-            self.progress = progress
-            self.updatedAt = updatedAt
+            self.scaleLabel = scaleLabel
+            self.scaleFraction = scaleFraction
+            self.updatedAtUnix = updatedAtUnix
+            self.source = source
         }
     }
 
@@ -88,64 +113,128 @@ public struct WandiWeatherActivityAttributes: ActivityAttributes, Sendable {
 }
 
 public extension WidgetResponse {
-    func liveActivityPayload(for kind: WandiWeatherActivityAttributes.EventKind) -> (WandiWeatherActivityAttributes, WandiWeatherActivityAttributes.ContentState) {
+    private static let melbourneHourFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Australia/Melbourne")
+        f.dateFormat = "ha"
+        f.amSymbol = "am"
+        f.pmSymbol = "pm"
+        return f
+    }()
+
+    var rainEasingLabel: String? {
+        guard current.isRaining else { return nil }
+        for (idx, pt) in hourly.enumerated() where idx > 0 {
+            if (pt.precipChance ?? 0) < 30 {
+                return "~\(Self.melbourneHourFormatter.string(from: pt.time))"
+            }
+        }
+        return nil
+    }
+
+    func liveActivityPayload(
+        for kind: WandiWeatherActivityAttributes.EventKind,
+        source: String = "local"
+    ) -> (WandiWeatherActivityAttributes, WandiWeatherActivityAttributes.ContentState) {
         let attrs = WandiWeatherActivityAttributes(location: location, eventKind: kind)
+        let unix = Int(updatedAt.timeIntervalSince1970)
+
         switch kind {
         case .rain:
             let rate = current.precipRate ?? 0
             let total = current.precipToday ?? 0
             let wet = nextWetWindow
-            let headline = current.isRaining
-                ? String(format: "Raining %.1f mm/h in Wandi", rate)
-                : (wet.map { "\($0.chance)% rain window ahead" } ?? "Watching rain radar")
-            let subtitle = wet?.amountDisplay.map { "3h forecast: \($0) · \(today?.precipDisplay ?? "BOM")" }
-                ?? (today?.narrative ?? "Wandiligong valley rainfall")
+            let headline: String
+            if current.isRaining || rate > 0 {
+                if let easing = rainEasingLabel {
+                    headline = String(format: "Raining %.1f mm/h · easing %@", rate, easing)
+                } else {
+                    headline = String(format: "Raining %.1f mm/h in Wandi", rate)
+                }
+            } else if let wet {
+                headline = "\(wet.chance)% rain window ahead"
+            } else {
+                headline = "Watching rain radar"
+            }
+
+            let subtitle: String
+            if let amt = wet?.amountDisplay {
+                subtitle = String(format: "%.1f mm today · 3h BOM window %@", total, amt)
+            } else if let range = today?.precipDisplay, !range.isEmpty {
+                subtitle = String(format: "%.1f mm today · forecast %@", total, range)
+            } else {
+                subtitle = today?.narrative ?? String(format: "%.1f mm today in Wandiligong", total)
+            }
+
+            let chance = max(wet?.chance ?? 0, today?.precipChance ?? 0)
+            let scaleLabel = chance > 0 ? "Rain chance \(chance)%" : nil
+            let scaleFraction = chance > 0 ? min(1.0, max(0.05, Double(chance) / 100.0)) : nil
+
             return (attrs, .init(
                 tempText: formattedTemp,
                 headline: headline,
                 subtitle: subtitle,
-                primaryMetricLabel: current.isRaining ? "Rate" : "Chance",
-                primaryMetricValue: current.isRaining ? String(format: "%.1fmm/h", rate) : "\(wet?.chance ?? (today?.precipChance ?? 0))%",
+                primaryMetricLabel: (current.isRaining || rate > 0) ? "Rate" : "Chance",
+                primaryMetricValue: (current.isRaining || rate > 0) ? String(format: "%.1fmm/h", rate) : "\(chance)%",
                 secondaryMetricLabel: "Today",
                 secondaryMetricValue: String(format: "%.1fmm", total),
                 sfSymbol: kind.sfSymbol,
                 accentHex: kind.accentHex,
-                progress: min(1.0, max(0.12, Double(wet?.chance ?? (current.isRaining ? 90 : 25)) / 100.0)),
-                updatedAt: updatedAt
+                scaleLabel: scaleLabel,
+                scaleFraction: scaleFraction,
+                updatedAtUnix: unix,
+                source: source
             ))
 
         case .smoke:
             let pm = airQuality?.pm25 ?? 0
             let cat = airQuality?.category ?? "Clear"
-            let aqiText = airQuality?.aqi.map { "\($0)" } ?? "—"
+            let aqiVal = airQuality?.aqi
+            let aqiText = aqiVal.map { "\($0)" } ?? "—"
+            let headline = pm >= 25 ? "Smoke rising · close windows" : "Air Quality: \(cat)"
+            let subtitle: String
+            if let aqiVal {
+                subtitle = String(format: "Ecowitt valley · PM2.5 %.0f µg/m³ (AQI %d)", pm.rounded(), aqiVal)
+            } else {
+                subtitle = String(format: "Ecowitt valley · PM2.5 %.0f µg/m³", pm.rounded())
+            }
+            let scaleLabel = "AQI \(aqiText) · \(cat)"
+            let scaleFraction = aqiVal.map { min(1.0, max(0.05, Double($0) / 200.0)) } ?? min(1.0, max(0.05, pm / 100.0))
             return (attrs, .init(
                 tempText: formattedTemp,
-                headline: "Air Quality: \(cat)",
-                subtitle: String(format: "Ecowitt valley sensor · PM2.5 %.1f µg/m³", pm),
+                headline: headline,
+                subtitle: subtitle,
                 primaryMetricLabel: "PM2.5",
-                primaryMetricValue: String(format: "%.0f", pm),
+                primaryMetricValue: String(format: "%.0f", pm.rounded()),
                 secondaryMetricLabel: "AQI",
                 secondaryMetricValue: aqiText,
                 sfSymbol: kind.sfSymbol,
                 accentHex: kind.accentHex,
-                progress: min(1.0, max(0.08, pm / 100.0)),
-                updatedAt: updatedAt
+                scaleLabel: scaleLabel,
+                scaleFraction: scaleFraction,
+                updatedAtUnix: unix,
+                source: source
             ))
 
         case .emergency:
             if let alert = alerts.first {
+                let status = alert.status ?? "Active"
+                let sub = alert.headline ?? String(format: "%.0f km away · %@", alert.distanceKM.rounded(), status)
                 return (attrs, .init(
                     tempText: formattedTemp,
                     headline: "\(alert.name) · \(alert.location ?? "Nearby")",
-                    subtitle: alert.headline ?? "\(alert.category) — \(alert.status ?? "Active")",
+                    subtitle: sub,
                     primaryMetricLabel: "Dist",
-                    primaryMetricValue: String(format: "%.0fkm", alert.distanceKM),
+                    primaryMetricValue: String(format: "%.0fkm", alert.distanceKM.rounded()),
                     secondaryMetricLabel: "Status",
-                    secondaryMetricValue: alert.status ?? "Active",
+                    secondaryMetricValue: status,
                     sfSymbol: kind.sfSymbol,
                     accentHex: kind.accentHex,
-                    progress: alert.urgent ? 0.92 : 0.55,
-                    updatedAt: updatedAt
+                    scaleLabel: nil,
+                    scaleFraction: nil,
+                    updatedAtUnix: unix,
+                    source: source
                 ))
             }
             let fd = fireDanger
@@ -159,8 +248,10 @@ public extension WidgetResponse {
                 secondaryMetricValue: (fd?.totalFireBan == true) ? "YES" : "No",
                 sfSymbol: "flame.fill",
                 accentHex: kind.accentHex,
-                progress: (fd?.totalFireBan == true) ? 0.9 : 0.4,
-                updatedAt: updatedAt
+                scaleLabel: nil,
+                scaleFraction: nil,
+                updatedAtUnix: unix,
+                source: source
             ))
 
         case .inversion:
@@ -168,22 +259,53 @@ public extension WidgetResponse {
             let valley = inversion?.valleyAvg ?? (current.displayTemp ?? 0)
             let upper = inversion?.upperAvg ?? valley
             let upperLabel = inversion?.upperLabel ?? "Upper"
+            let upperElev = inversion?.stations?.first(where: { $0.tier == "upper" }).map { Int($0.elevation.rounded()) }
+
+            let headline: String
+            if valley <= 2.0 && inversion?.active == true {
+                headline = String(format: "Frost risk · Valley %.1f° (+%.1f° inv)", valley, strength)
+            } else if valley <= 2.0 {
+                headline = String(format: "Frost risk · Valley floor %.1f°C", valley)
+            } else if inversion?.active == true {
+                headline = String(format: "Valley Inversion +%.1f°C", strength)
+            } else {
+                headline = String(format: "Valley %.1f° vs %@ %.1f°", valley, upperLabel, upper)
+            }
+
+            let subtitle: String
+            if let upperElev, upperElev > 0 {
+                subtitle = String(format: "Wandi floor %.1f° vs %@ %.1f° (%d m)", valley, upperLabel, upper, upperElev)
+            } else {
+                subtitle = String(format: "Wandi floor %.1f° vs %@ %.1f°", valley, upperLabel, upper)
+            }
+
             return (attrs, .init(
                 tempText: formattedTemp,
-                headline: inversion?.active == true
-                    ? String(format: "Valley Inversion +%.1f°C", strength)
-                    : "Elevation Profile Live",
-                subtitle: String(format: "Valley %.1f° vs %@ %.1f°", valley, upperLabel, upper),
+                headline: headline,
+                subtitle: subtitle,
                 primaryMetricLabel: "Valley",
                 primaryMetricValue: String(format: "%.1f°", valley),
-                secondaryMetricLabel: "Upper",
+                secondaryMetricLabel: upperLabel,
                 secondaryMetricValue: String(format: "%.1f°", upper),
                 sfSymbol: kind.sfSymbol,
                 accentHex: kind.accentHex,
-                progress: min(1.0, max(0.15, (strength + 2.0) / 8.0)),
-                updatedAt: updatedAt
+                scaleLabel: nil,
+                scaleFraction: nil,
+                updatedAtUnix: unix,
+                source: source
             ))
         }
+    }
+
+    var hasActiveWatchCondition: Bool {
+        alerts.contains(where: \.urgent)
+            || fireDanger?.totalFireBan == true
+            || current.isRaining
+            || (nextWetWindow?.chance ?? 0) >= 60
+            || airQuality?.hasWarning == true
+            || (airQuality?.pm25 ?? 0) >= 25
+            || (current.displayTemp ?? 99) <= 2.0
+            || inversion?.active == true
     }
 
     var recommendedLiveActivityKind: WandiWeatherActivityAttributes.EventKind {
@@ -196,7 +318,7 @@ public extension WidgetResponse {
         if airQuality?.hasWarning == true || (airQuality?.pm25 ?? 0) >= 25 {
             return .smoke
         }
-        if inversion?.active == true {
+        if (current.displayTemp ?? 99) <= 2.0 || inversion?.active == true {
             return .inversion
         }
         return .rain

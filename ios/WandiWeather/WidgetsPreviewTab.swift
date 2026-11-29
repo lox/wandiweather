@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WidgetsPreviewTab: View {
     @Bindable var store: WeatherStore
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let palette = store.weather.palette
@@ -88,6 +89,11 @@ struct WidgetsPreviewTab: View {
             .background(palette.backgroundColor.ignoresSafeArea())
             .navigationTitle("Widget Gallery")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
     }
 

@@ -1,22 +1,19 @@
 import SwiftUI
 
-struct LiveActivityTab: View {
+struct WatchesTab: View {
     @Bindable var store: WeatherStore
+    @State private var previewKind: WandiWeatherActivityAttributes.EventKind?
+
+    private var selectedPreviewKind: WandiWeatherActivityAttributes.EventKind {
+        previewKind ?? store.activeActivityKind ?? store.weather.recommendedLiveActivityKind
+    }
 
     var body: some View {
         let palette = store.weather.palette
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("DYNAMIC ISLAND & LOCK SCREEN")
-                            .font(.caption2.weight(.bold))
-                            .tracking(0.6)
-                            .foregroundStyle(palette.textMutedColor)
-                        Text("Start an event-driven Live Activity to track Wandiligong rain, smoke, valley inversions, or VicEmergency alerts across Dynamic Island, Lock Screen, StandBy, Apple Watch Smart Stack, and Mac menu bar.")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.textColor)
-                    }
+                VStack(alignment: .leading, spacing: 14) {
+                    pushStatusBanner(palette: palette)
 
                     if let active = store.activeActivityKind {
                         HStack {
@@ -39,40 +36,36 @@ struct LiveActivityTab: View {
 
                     VStack(spacing: 10) {
                         ForEach(WandiWeatherActivityAttributes.EventKind.allCases) { kind in
-                            let (attrs, state) = store.weather.liveActivityPayload(for: kind)
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Label(kind.title, systemImage: kind.sfSymbol)
-                                        .font(.headline.weight(.bold))
-                                        .foregroundStyle(Color(hex: kind.accentHex))
-                                    Spacer()
-                                    if kind == store.weather.recommendedLiveActivityKind {
-                                        Text("RECOMMENDED")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 3)
-                                            .background(Color(hex: kind.accentHex).opacity(0.18), in: Capsule())
-                                            .foregroundStyle(Color(hex: kind.accentHex))
-                                    }
-                                    Button(store.activeActivityKind == kind ? "Restart" : "Start Live") {
-                                        Task { await store.startLiveActivity(kind: kind) }
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(Color(hex: kind.accentHex))
-                                    .controlSize(.small)
-                                }
-
-                                // Live preview of the Lock Screen / Watch Smart Stack banner
-                                LiveActivityBannerView(attributes: attrs, state: state)
-                                    .background(Color(hex: "#0f172a"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            }
-                            .padding(14)
-                            .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(palette.cardBorderColor, lineWidth: 1)
-                            )
+                            watchRow(kind: kind, palette: palette)
                         }
+                    }
+
+                    // Lock Screen preview for the currently active / tapped watch
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("LOCK SCREEN PREVIEW")
+                                .font(.caption2.weight(.bold))
+                                .tracking(0.6)
+                                .foregroundStyle(palette.textMutedColor)
+                            Spacer()
+                            Text(selectedPreviewKind.title)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color(hex: selectedPreviewKind.accentHex))
+                        }
+                        let (attrs, state) = store.weather.liveActivityPayload(
+                            for: selectedPreviewKind,
+                            source: store.apnsServerConfigured == true ? "apns" : "local"
+                        )
+                        LiveActivityBannerView(
+                            attributes: attrs,
+                            state: state,
+                            showDismissButton: false
+                        )
+                        .background(Color(hex: "#0f172a"), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(Color(hex: "#243042"), lineWidth: 1)
+                        )
                     }
 
                     if let status = store.statusMessage {
@@ -87,7 +80,7 @@ struct LiveActivityTab: View {
                             .font(.caption2.weight(.bold))
                             .tracking(0.6)
                             .foregroundStyle(palette.textMutedColor)
-                        Label("Control Center & Action Button: Add 'Refresh WandiWeather' control.", systemImage: "switch.2")
+                        Label("Control Center & Action Button: Add 'Refresh WandiWeather'.", systemImage: "switch.2")
                             .font(.caption)
                             .foregroundStyle(palette.textColor)
                         Label("Siri & Shortcuts: Say 'Check Wandiligong weather in WandiWeather'.", systemImage: "sparkles")
@@ -97,13 +90,137 @@ struct LiveActivityTab: View {
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.cardBorderColor, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
                 }
                 .padding(16)
             }
             .background(palette.backgroundColor.ignoresSafeArea())
-            .navigationTitle("Live Activities")
+            .navigationTitle("Watches")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        store.showWidgetsSheet = true
+                    } label: {
+                        Image(systemName: "square.grid.2x2")
+                    }
+                    .accessibilityLabel("Widget Gallery")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pushStatusBanner(palette: WidgetPalette) -> some View {
+        let (icon, color, text): (String, Color, String) = {
+            if !store.liveActivitiesEnabled {
+                return ("exclamationmark.circle.fill", Color(hex: "#f59e0b"), "Live Activities are off in iOS Settings — enable them for auto-pushed watches.")
+            }
+            if store.apnsServerConfigured == true && store.hasPushToStartToken {
+                return ("bolt.badge.checkmark.fill", Color(hex: "#22c55e"), "Auto-push live: server starts, updates every 5m, and ends watches while locked.")
+            }
+            if store.apnsServerConfigured == false {
+                return ("antenna.radiowaves.left.and.right", palette.accentColor, "Preferences synced. Auto-push activates automatically once APNs key is set on server.")
+            }
+            return ("bell.badge.fill", palette.accentColor, "Choose which Wandiligong conditions wake Dynamic Island & Lock Screen automatically.")
+        }()
+
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(color)
+                .padding(.top, 2)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(palette.textMutedColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
+        )
+    }
+
+    private func watchRow(kind: WandiWeatherActivityAttributes.EventKind, palette: WidgetPalette) -> some View {
+        let accent = Color(hex: kind.accentHex)
+        let isEnabled = Binding<Bool>(
+            get: { store.watchPreferences.isEnabled(for: kind) },
+            set: { store.toggleWatch(kind, enabled: $0) }
+        )
+        let isSelected = selectedPreviewKind == kind
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: kind.sfSymbol)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(accent)
+                    .frame(width: 24)
+                Text(kind.watchRowTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.textColor)
+                Spacer()
+                Toggle("", isOn: isEnabled)
+                    .labelsHidden()
+                    .tint(accent)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    previewKind = kind
+                    store.cycleThreshold(for: kind)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Trigger:")
+                            .foregroundStyle(palette.textMutedColor)
+                        Text(store.watchPreferences.thresholdLabel(for: kind))
+                            .foregroundStyle(palette.textColor)
+                            .monospacedDigit()
+                    }
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(palette.backgroundColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(palette.cardBorderColor, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button(store.activeActivityKind == kind ? "Pinned" : "Pin now") {
+                    previewKind = kind
+                    Task { await store.startLiveActivity(kind: kind) }
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    store.activeActivityKind == kind ? accent.opacity(0.22) : palette.backgroundColor,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .foregroundStyle(store.activeActivityKind == kind ? accent : palette.textColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(store.activeActivityKind == kind ? accent.opacity(0.5) : palette.cardBorderColor, lineWidth: 1)
+                )
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(13)
+        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(isSelected ? accent.opacity(0.55) : palette.cardBorderColor, lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .onTapGesture {
+            previewKind = kind
         }
     }
 }

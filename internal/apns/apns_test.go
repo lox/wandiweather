@@ -1,0 +1,414 @@
+package apns
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lox/wandiweather/internal/store"
+	_ "modernc.org/sqlite"
+)
+
+func generateTestP8(t *testing.T) ([]byte, *ecdsa.PrivateKey) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate p256 key: %v", err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatalf("marshal pkcs8: %v", err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	return pemBytes, key
+}
+
+func openTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	db, err := sql.Open("sqlite", ":memory:?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	st := store.New(db, time.UTC)
+	if err := st.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return st
+}
+
+func TestClientSignsValidES256JWTAndHandlesTokenInvalidation(t *testing.T) {
+	pemBytes, privKey := generateTestP8(t)
+
+	var gotAuth, gotPushType, gotTopic, gotPath string
+	var gotBody []byte
+	statusToReturn := http.StatusOK
+	respBody := ""
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("authorization")
+		gotPushType = r.Header.Get("apns-push-type")
+		gotTopic = r.Header.Get("apns-topic")
+		gotPath = r.URL.Path
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(statusToReturn)
+		_, _ = w.Write([]byte(respBody))
+	}))
+	defer srv.Close()
+
+	fixedNow := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	client, err := NewClient(Config{
+		KeyID:          "KEY1234567",
+		TeamID:         "A49UDW9T42",
+		BundleID:       "com.wandiweather.app",
+		PrivateKeyPEM:  pemBytes,
+		ProductionHost: srv.URL,
+		SandboxHost:    srv.URL,
+		HTTPClient:     srv.Client(),
+		Now:            func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	payload := []byte(`{"aps":{"event":"start"}}`)
+	if err := client.SendLiveActivity(context.Background(), "deadbeef00112233", false, payload); err != nil {
+		t.Fatalf("SendLiveActivity: %v", err)
+	}
+
+	if gotPath != "/3/device/deadbeef00112233" {
+		t.Fatalf("path = %q, want /3/device/deadbeef00112233", gotPath)
+	}
+	if gotPushType != "liveactivity" {
+		t.Fatalf("apns-push-type = %q, want liveactivity", gotPushType)
+	}
+	if gotTopic != "com.wandiweather.app.push-type.liveactivity" {
+		t.Fatalf("apns-topic = %q, want com.wandiweather.app.push-type.liveactivity", gotTopic)
+	}
+	if string(gotBody) != string(payload) {
+		t.Fatalf("body = %q, want %q", gotBody, payload)
+	}
+
+	// Verify ES256 JWT signature cryptographically using public key.
+	tok := strings.TrimPrefix(gotAuth, "bearer ")
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatalf("expected 3 JWT segments, got %d", len(parts))
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(sig) != 64 {
+		t.Fatalf("invalid raw ES256 signature len=%d err=%v", len(sig), err)
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	rInt := new(big.Int).SetBytes(sig[:32])
+	sInt := new(big.Int).SetBytes(sig[32:])
+	if !ecdsa.Verify(&privKey.PublicKey, digest[:], rInt, sInt) {
+		t.Fatal("ES256 JWT signature failed verification")
+	}
+
+	// 410 Unregistered maps to ErrInvalidToken.
+	statusToReturn = http.StatusGone
+	respBody = `{"reason":"Unregistered"}`
+	err = client.SendLiveActivity(context.Background(), "deadbeef00112233", false, payload)
+	if !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expected ErrInvalidToken for 410, got %v", err)
+	}
+}
+
+type recordedPush struct {
+	token   string
+	sandbox bool
+	event   string
+	kind    string
+	state   ContentState
+}
+
+type fakeSender struct {
+	pushes []recordedPush
+	err    error
+}
+
+func (f *fakeSender) SendLiveActivity(_ context.Context, token string, sandbox bool, payload []byte) error {
+	if f.err != nil {
+		return f.err
+	}
+	var env apnsEnvelope
+	if err := json.Unmarshal(payload, &env); err != nil {
+		return err
+	}
+	kind := ""
+	if env.APS.Attributes != nil {
+		kind = env.APS.Attributes.EventKind
+	}
+	f.pushes = append(f.pushes, recordedPush{
+		token:   token,
+		sandbox: sandbox,
+		event:   env.APS.Event,
+		kind:    kind,
+		state:   env.APS.ContentState,
+	})
+	return nil
+}
+
+func TestEvaluatorLifecycleStartUpdateHysteresisEndAndCooldown(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+
+	if err := st.UpsertPushDevice(store.PushDevice{
+		DeviceID:           "lox-iphone",
+		PushToStartToken:   "aabbccdd11223344",
+		RainEnabled:        true,
+		RainThresholdMMH:   1.0,
+		SmokeEnabled:       true,
+		SmokeThresholdPM25: 25.0,
+		EmergencyEnabled:   true,
+		EmergencyRadiusKM:  25.0,
+		FrostEnabled:       false,
+		FrostThresholdC:    2.0,
+		FrostMode:          "frost",
+		UpdatedAt:          now,
+	}); err != nil {
+		t.Fatalf("UpsertPushDevice: %v", err)
+	}
+
+	temp := 18.0
+	rate := 3.4
+	total := 12.5
+	rainSnap := WeatherSnapshot{
+		Location:          "Wandiligong",
+		UpdatedAt:         now,
+		Temp:              &temp,
+		PrecipRate:        &rate,
+		PrecipToday:       &total,
+		IsRaining:         true,
+		TodayPrecipChance: 80,
+		RainEasingLabel:   "~10pm",
+	}
+
+	// 1. Trigger crossed -> sends APNs event: "start"
+	if err := eval.Evaluate(context.Background(), rainSnap); err != nil {
+		t.Fatalf("Evaluate start: %v", err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].event != "start" || sender.pushes[0].kind != EventKindRain {
+		t.Fatalf("expected 1 start push for rain, got %+v", sender.pushes)
+	}
+	if !strings.Contains(sender.pushes[0].state.Headline, "easing ~10pm") {
+		t.Fatalf("expected easing headline, got %q", sender.pushes[0].state.Headline)
+	}
+
+	// 2. iOS reports per-activity update token (preserves origin="auto" from starting row)
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "", nil, now.Add(5*time.Second), 0); err != nil {
+		t.Fatalf("SetLiveActivityToken: %v", err)
+	}
+	// Simulate app relaunch / token rotation while active: must preserve origin="auto"
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "", nil, now.Add(2*time.Minute), 0); err != nil {
+		t.Fatalf("SetLiveActivityToken rotation: %v", err)
+	}
+	acts, _ := st.ListLiveActivitiesForDevice("lox-iphone")
+	if len(acts) != 1 || acts[0].Origin != "auto" {
+		t.Fatalf("expected origin=auto preserved across token rotation, got %+v", acts)
+	}
+
+	// 3. 5 minutes later, still raining -> sends APNs event: "update"
+	now = now.Add(5 * time.Minute)
+	rate = 2.1
+	rainSnap.UpdatedAt = now
+	if err := eval.Evaluate(context.Background(), rainSnap); err != nil {
+		t.Fatalf("Evaluate update: %v", err)
+	}
+	if len(sender.pushes) != 2 || sender.pushes[1].event != "update" || sender.pushes[1].token != "9988776655443322" {
+		t.Fatalf("expected update push on activity token, got %+v", sender.pushes)
+	}
+
+	// 4. Rain stops -> hysteresis starts (must NOT end immediately)
+	now = now.Add(5 * time.Minute)
+	dryRate := 0.0
+	drySnap := rainSnap
+	drySnap.PrecipRate = &dryRate
+	drySnap.IsRaining = false
+	drySnap.TodayPrecipChance = 15
+	drySnap.UpdatedAt = now
+	if err := eval.Evaluate(context.Background(), drySnap); err != nil {
+		t.Fatalf("Evaluate dry 1: %v", err)
+	}
+	if len(sender.pushes) != 2 {
+		t.Fatalf("expected no end push before hysteresis, got %+v", sender.pushes)
+	}
+
+	// 5. Still dry 16 minutes later -> sends APNs event: "end"
+	now = now.Add(16 * time.Minute)
+	drySnap.UpdatedAt = now
+	if err := eval.Evaluate(context.Background(), drySnap); err != nil {
+		t.Fatalf("Evaluate dry end: %v", err)
+	}
+	if len(sender.pushes) != 3 || sender.pushes[2].event != "end" {
+		t.Fatalf("expected end push after hysteresis, got %+v", sender.pushes)
+	}
+
+	// 6. Rain restarts 10 minutes later (within 60-min cooldown) -> must NOT re-start
+	now = now.Add(10 * time.Minute)
+	rainSnap.UpdatedAt = now
+	if err := eval.Evaluate(context.Background(), rainSnap); err != nil {
+		t.Fatalf("Evaluate cooldown: %v", err)
+	}
+	if len(sender.pushes) != 3 {
+		t.Fatalf("expected cooldown to block restart, got %+v", sender.pushes)
+	}
+
+	// 7. After cooldown (55 more minutes = 65 min total) -> starts again
+	now = now.Add(55 * time.Minute)
+	rainSnap.UpdatedAt = now
+	if err := eval.Evaluate(context.Background(), rainSnap); err != nil {
+		t.Fatalf("Evaluate post-cooldown: %v", err)
+	}
+	if len(sender.pushes) != 4 || sender.pushes[3].event != "start" {
+		t.Fatalf("expected restart after cooldown, got %+v", sender.pushes)
+	}
+}
+
+func TestManualPinReceivesUpdatesWithoutAutoEndingWhenDry(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+
+	// User manually pins Rain Watch while dry (no prior "starting" row).
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "1122334455667788", "manual", nil, now, 0); err != nil {
+		t.Fatalf("SetLiveActivityToken: %v", err)
+	}
+
+	temp := 18.0
+	zero := 0.0
+	drySnap := WeatherSnapshot{Location: "Wandiligong", UpdatedAt: now, Temp: &temp, PrecipRate: &zero}
+
+	// Even 30 minutes later while dry, manual pin gets an update rather than auto-ending.
+	now = now.Add(30 * time.Minute)
+	drySnap.UpdatedAt = now
+	if err := eval.Evaluate(context.Background(), drySnap); err != nil {
+		t.Fatalf("Evaluate manual: %v", err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].event != "update" {
+		t.Fatalf("expected manual pin to receive update, not end; got %+v", sender.pushes)
+	}
+}
+
+func TestBuildContentStateUsesSmokoAndOmitsProgressScaleOnAlertsAndInversion(t *testing.T) {
+	now := time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC)
+	tVal := 1.2
+	invSnap := WeatherSnapshot{
+		Location:          "Wandiligong",
+		UpdatedAt:         now,
+		Temp:              &tVal,
+		HasInversion:      true,
+		InversionActive:   true,
+		InversionStrength: 5.2,
+		ValleyAvg:         1.2,
+		UpperAvg:          6.4,
+		UpperStationName:  "Smoko",
+		UpperStationElev:  464,
+	}
+	invState := BuildContentState(EventKindInversion, invSnap, now)
+	if !strings.Contains(invState.Subtitle, "Smoko") || strings.Contains(invState.Subtitle, "Harrietville") {
+		t.Fatalf("unexpected inversion subtitle: %q", invState.Subtitle)
+	}
+	if invState.ScaleLabel != nil || invState.ScaleFraction != nil {
+		t.Fatalf("expected no scale bar on inversion state, got %v / %v", invState.ScaleLabel, invState.ScaleFraction)
+	}
+
+	emSnap := WeatherSnapshot{
+		Location:  "Wandiligong",
+		UpdatedAt: now,
+		Temp:      &tVal,
+		Alerts: []AlertSummary{{
+			Name:       "Advice",
+			Location:   "Ovens River to Bright",
+			Status:     "Minor",
+			DistanceKM: 7.2,
+			Severity:   2,
+		}},
+	}
+	emState := BuildContentState(EventKindEmergency, emSnap, now)
+	if emState.ScaleLabel != nil || emState.ScaleFraction != nil {
+		t.Fatalf("expected no scale bar on emergency state, got %v / %v", emState.ScaleLabel, emState.ScaleFraction)
+	}
+}
+
+func TestEmergencyTriggerIgnoresCommunityInfoAndHonorsRadius(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+
+	if err := st.UpsertPushDevice(store.PushDevice{
+		DeviceID:          "dev-1",
+		PushToStartToken:  "aabbccdd11223344",
+		EmergencyEnabled:  true,
+		EmergencyRadiusKM: 25.0,
+		UpdatedAt:         now,
+	}); err != nil {
+		t.Fatalf("UpsertPushDevice: %v", err)
+	}
+
+	// Community Information (severity 3) and Unknown (4) within 5 km must NOT trigger.
+	lowSevSnap := WeatherSnapshot{
+		Location:  "Wandiligong",
+		UpdatedAt: now,
+		Alerts: []AlertSummary{
+			{ID: "c1", Name: "Community Information", DistanceKM: 4.0, Severity: 3},
+			{ID: "u1", Name: "Other", DistanceKM: 2.0, Severity: 4},
+			{ID: "far", Name: "Watch & Act", DistanceKM: 35.0, Severity: 1, Urgent: true},
+		},
+	}
+	if err := eval.Evaluate(context.Background(), lowSevSnap); err != nil {
+		t.Fatalf("Evaluate low severity: %v", err)
+	}
+	if len(sender.pushes) != 0 {
+		t.Fatalf("expected 0 pushes for Community/Unknown/out-of-radius alerts, got %+v", sender.pushes)
+	}
+
+	// Advice (severity 2) at 20 km IS within 25 km radius -> triggers Emergency Live Activity.
+	adviceSnap := WeatherSnapshot{
+		Location:  "Wandiligong",
+		UpdatedAt: now,
+		Alerts: []AlertSummary{
+			{ID: "a1", Name: "Advice", Location: "Myrtleford", DistanceKM: 20.0, Severity: 2},
+		},
+	}
+	if err := eval.Evaluate(context.Background(), adviceSnap); err != nil {
+		t.Fatalf("Evaluate advice: %v", err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].kind != EventKindEmergency {
+		t.Fatalf("expected 1 emergency start for 20 km Advice, got %+v", sender.pushes)
+	}
+}
+
+func TestFrostTriggerFiresAtZeroDegrees(t *testing.T) {
+	dev := store.PushDevice{FrostEnabled: true, FrostThresholdC: 2.0, FrostMode: "frost"}
+	snap := WeatherSnapshot{HasInversion: true, ValleyAvg: 0.0, UpperAvg: 4.5}
+	if !matchesTrigger(dev, EventKindInversion, snap) {
+		t.Fatal("expected 0.0°C valley average with HasInversion=true to trigger frost watch")
+	}
+	if matchesTrigger(dev, EventKindInversion, WeatherSnapshot{}) {
+		t.Fatal("expected empty snapshot without readings not to trigger frost watch")
+	}
+}

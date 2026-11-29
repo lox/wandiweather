@@ -441,7 +441,14 @@ func TestMigration28RepairsOrphanedDisplayedForecastReferences(t *testing.T) {
 		t.Fatalf("insert valid displayed forecast: %v", err)
 	}
 
-	applyMigrationForTest(t, store, migrations[len(migrations)-1], migrations[len(migrations)-1].Description)
+	var migration28 migration
+	for _, m := range migrations {
+		if m.Version == 28 {
+			migration28 = m
+			break
+		}
+	}
+	applyMigrationForTest(t, store, migration28, migration28.Description)
 
 	var wuForecastID, bomForecastID sql.NullInt64
 	if err := db.QueryRow(`

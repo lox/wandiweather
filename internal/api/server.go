@@ -34,6 +34,8 @@ type Server struct {
 	genMu           sync.Mutex // Prevents concurrent generation of same image
 	emergencyClient *emergency.Client
 	ogImageCache    *imagegen.OGImageCache
+	pushEnabled     bool
+	pushLimiter     pushRateLimiter
 	now             func() time.Time
 }
 
@@ -53,8 +55,9 @@ func NewServer(store *store.Store, port string, loc *time.Location, airQuality a
 		imageGen = gen
 	}
 
-	// Initialize VicEmergency client for Wandiligong area
-	emergencyClient := emergency.NewClient(-36.794, 146.977, emergency.DefaultRadiusKM)
+	// Initialize VicEmergency client for Wandiligong area (fetch up to max watch radius;
+	// web/widget UI filters to DefaultRadiusKM while APNs watches honor per-device radius).
+	emergencyClient := emergency.NewClient(-36.794, 146.977, emergency.MaxWatchRadiusKM)
 
 	return &Server{
 		store:           store,
@@ -98,6 +101,11 @@ func (s *Server) EmergencyClient() *emergency.Client {
 	return s.emergencyClient
 }
 
+// SetPushEnabled marks whether APNs Live Activity delivery is configured on this server.
+func (s *Server) SetPushEnabled(enabled bool) {
+	s.pushEnabled = enabled
+}
+
 // Handler returns the HTTP handler with all routes registered.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -122,6 +130,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/forecast", s.handleAPIForecast)
 	mux.HandleFunc("/api/hourly", s.handleAPIHourly)
 	mux.HandleFunc("/api/widget", s.handleAPIWidget)
+	mux.HandleFunc("/api/push/register", s.handleAPIPushRegister)
+	mux.HandleFunc("/api/push/activity-token", s.handleAPIPushActivityToken)
+	mux.HandleFunc("/api/push/dismiss", s.handleAPIPushDismiss)
 
 	// Image endpoints
 	mux.HandleFunc("/weather-image", s.handleWeatherImage)

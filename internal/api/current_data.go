@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lox/wandiweather/internal/ecowitt"
+	"github.com/lox/wandiweather/internal/emergency"
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/models"
 )
@@ -349,12 +350,16 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		}
 	}
 
-	// Get emergency alerts from database (populated by scheduler)
+	// Get emergency alerts from database (populated by scheduler up to MaxWatchRadiusKM),
+	// filtering to DefaultRadiusKM for web and widget valley display.
 	if alerts, err := s.store.GetActiveAlerts(30 * time.Minute); err != nil {
 		log.Printf("get active alerts: %v", err)
 	} else {
-		data.Alerts = alerts
 		for _, a := range alerts {
+			if a.Distance > emergency.DefaultRadiusKM {
+				continue
+			}
+			data.Alerts = append(data.Alerts, a)
 			if a.IsUrgent() {
 				data.UrgentAlerts = append(data.UrgentAlerts, a)
 			}

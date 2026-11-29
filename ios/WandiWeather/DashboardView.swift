@@ -9,14 +9,14 @@ struct RootTabView: View {
             Tab("Valley", systemImage: "mountain.2.fill", value: .valley) {
                 ValleyDashboardView(store: store)
             }
-            Tab("Widgets", systemImage: "square.grid.2x2.fill", value: .widgets) {
-                WidgetsPreviewTab(store: store)
-            }
-            Tab("Live", systemImage: "waveform.path.ecg.rectangle.fill", value: .live) {
-                LiveActivityTab(store: store)
+            Tab("Watches", systemImage: "bell.badge.fill", value: .watches) {
+                WatchesTab(store: store)
             }
         }
         .tint(store.weather.palette.accentColor)
+        .sheet(isPresented: $store.showWidgetsSheet) {
+            WidgetsPreviewTab(store: store)
+        }
     }
 }
 
@@ -40,6 +40,57 @@ struct ValleyDashboardView: View {
                     }
 
                     heroPostcard(snapshot: store.snapshot)
+
+                    if let active = store.activeActivityKind {
+                        Button {
+                            store.selectedTab = .watches
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: active.sfSymbol)
+                                    .foregroundStyle(Color(hex: active.accentHex))
+                                Text("\(active.title) is live in Dynamic Island")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.textColor)
+                                Spacer()
+                                Text("Manage")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.accentColor)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(Color(hex: active.accentHex).opacity(0.45), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    } else if w.hasActiveWatchCondition {
+                        let rec = w.recommendedLiveActivityKind
+                        HStack(spacing: 8) {
+                            Image(systemName: rec.sfSymbol)
+                                .foregroundStyle(Color(hex: rec.accentHex))
+                            Text("\(rec.title) active in valley")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.textColor)
+                            Spacer()
+                            Button("Pin live") {
+                                Task { await store.startLiveActivity(kind: rec) }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color(hex: rec.accentHex).opacity(0.18), in: Capsule())
+                            .foregroundStyle(Color(hex: rec.accentHex))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(palette.cardBorderColor, lineWidth: 1)
+                        )
+                    }
 
                     if !localAlerts.isEmpty {
                         localAlertsBar(localAlerts, palette: palette)
@@ -71,6 +122,14 @@ struct ValleyDashboardView: View {
             .navigationTitle("WandiWeather")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        store.showWidgetsSheet = true
+                    } label: {
+                        Image(systemName: "square.grid.2x2")
+                    }
+                    .accessibilityLabel("Widget Gallery")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await store.refresh() }

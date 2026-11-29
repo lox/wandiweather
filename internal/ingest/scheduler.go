@@ -35,6 +35,7 @@ type Scheduler struct {
 	airQualityClient *ecowitt.Client
 	emergencyClient  *emergency.Client
 	fireDangerClient *firedanger.Client
+	onDataUpdated    func(context.Context)
 	cron             *cron.Cron
 }
 
@@ -80,6 +81,23 @@ func (s *Scheduler) SetAirQualityClient(client *ecowitt.Client) {
 	s.airQualityClient = client
 }
 
+// SetOnDataUpdated registers a callback invoked after live observations,
+// air quality, alerts, or fire danger are ingested (e.g. for APNs Live Activities).
+func (s *Scheduler) SetOnDataUpdated(fn func(context.Context)) {
+	s.onDataUpdated = fn
+}
+
+func (s *Scheduler) notifyDataUpdated(ctx context.Context) {
+	if s.onDataUpdated == nil {
+		return
+	}
+	go func() {
+		evalCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		s.onDataUpdated(evalCtx)
+	}()
+}
+
 func (s *Scheduler) Run(ctx context.Context) {
 	// Initial ingestion on startup
 	s.ingestObservations()
@@ -90,6 +108,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	s.ingestAlerts()
 	s.ingestFireDanger()
 	s.checkWeatherImage()
+	s.notifyDataUpdated(ctx)
 
 	// Set up cron scheduler for fixed-time forecast fetching
 	// Times are in Melbourne timezone (AEDT/AEST)
@@ -152,10 +171,13 @@ func (s *Scheduler) Run(ctx context.Context) {
 		case <-obsTicker.C:
 			s.ingestObservations()
 			s.ingestAirQuality()
+			s.notifyDataUpdated(ctx)
 		case <-alertTicker.C:
 			s.ingestAlerts()
+			s.notifyDataUpdated(ctx)
 		case <-fdrTicker.C:
 			s.ingestFireDanger()
+			s.notifyDataUpdated(ctx)
 		case <-imageTicker.C:
 			s.checkWeatherImage()
 		}

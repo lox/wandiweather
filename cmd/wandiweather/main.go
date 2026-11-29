@@ -16,6 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/lox/wandiweather/internal/api"
+	"github.com/lox/wandiweather/internal/apns"
 	"github.com/lox/wandiweather/internal/ecowitt"
 	"github.com/lox/wandiweather/internal/firedanger"
 	"github.com/lox/wandiweather/internal/ingest"
@@ -171,6 +172,26 @@ func main() {
 
 	// Set up fire danger client for North East district
 	scheduler.SetFireDangerClient(firedanger.NewNorthEastClient())
+
+	// Configure optional APNs Live Activity push delivery
+	apnsClient, err := apns.NewClientFromEnv()
+	if err != nil {
+		log.Printf("APNs Live Activity push disabled: %v", err)
+	} else if apnsClient != nil {
+		evaluator := apns.NewEvaluator(st, apnsClient)
+		server.SetPushEnabled(true)
+		scheduler.SetOnDataUpdated(func(evalCtx context.Context) {
+			snap, err := server.BuildPushSnapshot()
+			if err != nil {
+				log.Printf("apns: build snapshot: %v", err)
+				return
+			}
+			if err := evaluator.Evaluate(evalCtx, snap); err != nil {
+				log.Printf("apns: evaluate: %v", err)
+			}
+		})
+		log.Println("APNs Live Activity push delivery enabled")
+	}
 
 	if cli.Backfill {
 		log.Println("backfilling 7-day observation history")

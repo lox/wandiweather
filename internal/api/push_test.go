@@ -1,0 +1,127 @@
+package api
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/lox/wandiweather/internal/store"
+	_ "modernc.org/sqlite"
+)
+
+func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	loc, _ := time.LoadLocation("Australia/Melbourne")
+	st := store.New(db, loc)
+	if err := st.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	srv := NewServer(st, "0", loc, nil, t.TempDir())
+	srv.SetPushEnabled(true)
+	h := srv.Handler()
+
+	// 1. Register push-to-start token + watch preferences (sandbox=true)
+	regBody := `{
+		"device_id": "lox-iphone-1",
+		"push_to_start_token": "aabbccdd1122334455667788",
+		"sandbox": true,
+		"watches": {
+			"rain_enabled": true,
+			"rain_threshold_mmh": 3.0,
+			"smoke_enabled": true,
+			"smoke_threshold_pm25": 40,
+			"emergency_enabled": true,
+			"emergency_radius_km": 15,
+			"frost_enabled": true,
+			"frost_threshold_c": 0,
+			"frost_mode": "frost"
+		}
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/push/register", bytes.NewBufferString(regBody))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("register status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var regResp struct {
+		OK             bool `json:"ok"`
+		APNSConfigured bool `json:"apns_configured"`
+		HasStartToken  bool `json:"has_start_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &regResp); err != nil {
+		t.Fatalf("decode register resp: %v", err)
+	}
+	if !regResp.OK || !regResp.APNSConfigured || !regResp.HasStartToken {
+		t.Fatalf("unexpected register resp: %+v", regResp)
+	}
+
+	// 2. Preference-only update without token must preserve existing start token
+	prefBody := `{"device_id":"lox-iphone-1","watches":{"rain_enabled":false}}`
+	req2 := httptest.NewRequest(http.MethodPost, "/api/push/register", bytes.NewBufferString(prefBody))
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("pref update status = %d, body = %s", rec2.Code, rec2.Body.String())
+	}
+	dev, err := st.GetPushDevice("lox-iphone-1")
+	if err != nil || dev == nil {
+		t.Fatalf("GetPushDevice: %v", err)
+	}
+	if dev.PushToStartToken != "aabbccdd1122334455667788" {
+		t.Fatalf("start token wiped on pref-only update: got %q", dev.PushToStartToken)
+	}
+	if !dev.Sandbox {
+		t.Fatal("expected sandbox=true preserved when omitted from partial update")
+	}
+	if dev.RainEnabled {
+		t.Fatal("expected rain_enabled=false after pref update")
+	}
+	if dev.SmokeThresholdPM25 != 40 {
+		t.Fatalf("expected smoke_threshold_pm25=40 preserved, got %v", dev.SmokeThresholdPM25)
+	}
+
+	// 3. Report per-activity push token
+	actBody := `{"device_id":"lox-iphone-1","event_kind":"rain","activity_token":"99887766554433221100"}`
+	req3 := httptest.NewRequest(http.MethodPost, "/api/push/activity-token", bytes.NewBufferString(actBody))
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("activity-token status = %d, body = %s", rec3.Code, rec3.Body.String())
+	}
+
+	// 4. Dismiss clears token and marks ended
+	disBody := `{"device_id":"lox-iphone-1","event_kind":"rain"}`
+	req4 := httptest.NewRequest(http.MethodPost, "/api/push/dismiss", bytes.NewBufferString(disBody))
+	rec4 := httptest.NewRecorder()
+	h.ServeHTTP(rec4, req4)
+	if rec4.Code != http.StatusOK {
+		t.Fatalf("dismiss status = %d, body = %s", rec4.Code, rec4.Body.String())
+	}
+	acts, err := st.ListLiveActivitiesForDevice("lox-iphone-1")
+	if err != nil || len(acts) != 1 || acts[0].State != "ended" || acts[0].ActivityToken != "" {
+		t.Fatalf("expected ended activity with cleared token, got %+v (err=%v)", acts, err)
+	}
+
+	// 5. Reject malformed hex tokens and unknown event kinds
+	badReq := httptest.NewRequest(http.MethodPost, "/api/push/register", bytes.NewBufferString(`{"device_id":"lox","push_to_start_token":"not-hex!"}`))
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid token, got %d", badRec.Code)
+	}
+
+	badKind := httptest.NewRequest(http.MethodPost, "/api/push/activity-token", bytes.NewBufferString(`{"device_id":"lox","event_kind":"tornado","activity_token":"aabbccdd11223344"}`))
+	badKindRec := httptest.NewRecorder()
+	h.ServeHTTP(badKindRec, badKind)
+	if badKindRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid event_kind, got %d", badKindRec.Code)
+	}
+}

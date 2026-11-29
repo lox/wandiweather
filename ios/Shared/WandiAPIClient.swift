@@ -161,4 +161,117 @@ public actor WandiAPIClient {
         }
         return files.first(where: { $0.lastPathComponent.hasPrefix("watercolor_") }).flatMap { try? Data(contentsOf: $0) }
     }
+
+    // MARK: - APNs Live Activity Push Registration
+
+    public struct PushRegistrationResult: Decodable, Sendable {
+        public let ok: Bool
+        public let apnsConfigured: Bool
+        public let hasStartToken: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case ok
+            case apnsConfigured = "apns_configured"
+            case hasStartToken = "has_start_token"
+        }
+    }
+
+    public static var isAPNSSandbox: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    public func registerPush(
+        deviceID: String = WidgetSharedStore.deviceID,
+        pushToStartToken: String? = nil,
+        watches: WatchPreferences = WidgetSharedStore.watchPreferences,
+        sandbox: Bool = WandiAPIClient.isAPNSSandbox,
+        baseURL: URL = WidgetSharedStore.baseURL
+    ) async -> PushRegistrationResult? {
+        struct Body: Encodable {
+            let device_id: String
+            let push_to_start_token: String
+            let sandbox: Bool
+            let watches: WatchPreferences
+        }
+        let body = Body(
+            device_id: deviceID,
+            push_to_start_token: pushToStartToken ?? "",
+            sandbox: sandbox,
+            watches: watches
+        )
+        return await postJSON(
+            url: baseURL.appendingPathComponent("api/push/register"),
+            body: body,
+            responseType: PushRegistrationResult.self
+        )
+    }
+
+    public func registerActivityToken(
+        deviceID: String = WidgetSharedStore.deviceID,
+        eventKind: WandiWeatherActivityAttributes.EventKind,
+        activityToken: String,
+        origin: String? = nil,
+        sandbox: Bool = WandiAPIClient.isAPNSSandbox,
+        baseURL: URL = WidgetSharedStore.baseURL
+    ) async {
+        struct Body: Encodable {
+            let device_id: String
+            let event_kind: String
+            let activity_token: String
+            let origin: String?
+            let sandbox: Bool
+        }
+        struct Ack: Decodable { let ok: Bool }
+        _ = await postJSON(
+            url: baseURL.appendingPathComponent("api/push/activity-token"),
+            body: Body(
+                device_id: deviceID,
+                event_kind: eventKind.rawValue,
+                activity_token: activityToken,
+                origin: origin,
+                sandbox: sandbox
+            ),
+            responseType: Ack.self
+        )
+    }
+
+    public func dismissLiveActivity(
+        deviceID: String = WidgetSharedStore.deviceID,
+        eventKind: WandiWeatherActivityAttributes.EventKind? = nil,
+        baseURL: URL = WidgetSharedStore.baseURL
+    ) async {
+        struct Body: Encodable {
+            let device_id: String
+            let event_kind: String
+        }
+        struct Ack: Decodable { let ok: Bool }
+        _ = await postJSON(
+            url: baseURL.appendingPathComponent("api/push/dismiss"),
+            body: Body(device_id: deviceID, event_kind: eventKind?.rawValue ?? ""),
+            responseType: Ack.self
+        )
+    }
+
+    private func postJSON<T: Encodable, R: Decodable>(
+        url: URL,
+        body: T,
+        responseType: R.Type
+    ) async -> R? {
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let encoded = try? JSONEncoder().encode(body) else { return nil }
+        req.httpBody = encoded
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return try? JSONDecoder().decode(R.self, from: data)
+        } catch {
+            return nil
+        }
+    }
 }
