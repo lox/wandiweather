@@ -93,6 +93,11 @@ func (s *Scheduler) notifyDataUpdated(ctx context.Context) {
 }
 
 func (s *Scheduler) Run(ctx context.Context) {
+	// Refresh rolling bias stats on startup so location/source changes take effect immediately
+	if err := forecast.NewBiasCorrector(s.store).ComputeStats(30); err != nil {
+		log.Printf("scheduler: startup bias stats refresh failed: %v", err)
+	}
+
 	// Initial ingestion on startup
 	s.ingestObservations()
 	s.ingestAirQuality()
@@ -679,7 +684,7 @@ func (s *Scheduler) BackfillAirQualityHistory(days int) error {
 }
 
 func (s *Scheduler) RunDailyJobs() error {
-	yesterday := time.Now().AddDate(0, 0, -1)
+	yesterday := time.Now().In(s.loc).AddDate(0, 0, -1)
 	return s.daily.RunAll(yesterday)
 }
 

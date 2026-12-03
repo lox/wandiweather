@@ -44,14 +44,14 @@ func TestIngestBOMHourlyForecastsMarksStorageFailuresUnsuccessful(t *testing.T) 
 	}
 }
 
-func TestNewSchedulerUsesWandiligongForBOMHourly(t *testing.T) {
+func TestNewSchedulerUsesWandiligongForBOM(t *testing.T) {
 	_, forecastStore, _ := setupDailyJobsTest(t)
 	scheduler := NewScheduler(forecastStore, nil, nil, nil, time.UTC)
 	if scheduler.bomHourlyAPI == nil || scheduler.bomHourlyAPI.LocationID() != "r32wbd" {
 		t.Fatalf("scheduler BOM hourly location = %v, want r32wbd", scheduler.bomHourlyAPI)
 	}
-	if scheduler.bomDailyAPI == nil || scheduler.bomDailyAPI.LocationID() != "r3811m" {
-		t.Fatalf("scheduler BOM daily location = %v, want r3811m", scheduler.bomDailyAPI)
+	if scheduler.bomDailyAPI == nil || scheduler.bomDailyAPI.LocationID() != "r32wbd" {
+		t.Fatalf("scheduler BOM daily location = %v, want r32wbd", scheduler.bomDailyAPI)
 	}
 }
 

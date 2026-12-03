@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,14 +49,14 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		dayMap[key].WU = &f
 
 		if fc.TempMax.Valid {
-			if bias := forecast.LookupBias(correctionStats, "wu", "tmax", fc.DayOfForecast); bias != 0 {
-				corrected := fc.TempMax.Float64 - bias
+			if bias := forecast.LookupBiasWithFallback(correctionStats, "wu", "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
+				corrected := fc.TempMax.Float64 - bias.Bias
 				dayMap[key].WUCorrectedMax = &corrected
 			}
 		}
 		if fc.TempMin.Valid {
-			if bias := forecast.LookupBias(correctionStats, "wu", "tmin", fc.DayOfForecast); bias != 0 {
-				corrected := fc.TempMin.Float64 - bias
+			if bias := forecast.LookupBiasWithFallback(correctionStats, "wu", "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
+				corrected := fc.TempMin.Float64 - bias.Bias
 				dayMap[key].WUCorrectedMin = &corrected
 			}
 		}
@@ -75,14 +76,14 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		dayMap[key].BOM = &f
 
 		if fc.TempMax.Valid {
-			if bias := forecast.LookupBias(correctionStats, liveBOMForecastSource, "tmax", fc.DayOfForecast); bias != 0 {
-				corrected := fc.TempMax.Float64 - bias
+			if bias := forecast.LookupBiasWithFallback(correctionStats, liveBOMForecastSource, "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
+				corrected := fc.TempMax.Float64 - bias.Bias
 				dayMap[key].BOMCorrectedMax = &corrected
 			}
 		}
 		if fc.TempMin.Valid {
-			if bias := forecast.LookupBias(correctionStats, liveBOMForecastSource, "tmin", fc.DayOfForecast); bias != 0 {
-				corrected := fc.TempMin.Float64 - bias
+			if bias := forecast.LookupBiasWithFallback(correctionStats, liveBOMForecastSource, "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
+				corrected := fc.TempMin.Float64 - bias.Bias
 				dayMap[key].BOMCorrectedMin = &corrected
 			}
 		}
@@ -183,15 +184,22 @@ func dayTempBounds(day ForecastDay) (minVal, maxVal float64, ok bool) {
 	return lo, hi, haveLo && haveHi && hi >= lo
 }
 
+func chooseDailyPrecipChance(bom, wu *models.Forecast) (int64, bool) {
+	if bom != nil && bom.PrecipChance.Valid {
+		return bom.PrecipChance.Int64, true
+	}
+	if wu != nil && wu.PrecipChance.Valid {
+		return wu.PrecipChance.Int64, true
+	}
+	return 0, false
+}
+
 func populateRangeBars(days []ForecastDay) {
 	var weekMin, weekMax float64
 	haveBounds := false
 	for i := range days {
-		if days[i].WU != nil && days[i].WU.PrecipChance.Valid {
-			days[i].EffectivePrecipPct = days[i].WU.PrecipChance.Int64
-			days[i].HasPrecipChance = true
-		} else if days[i].BOM != nil && days[i].BOM.PrecipChance.Valid {
-			days[i].EffectivePrecipPct = days[i].BOM.PrecipChance.Int64
+		if chance, ok := chooseDailyPrecipChance(days[i].BOM, days[i].WU); ok {
+			days[i].EffectivePrecipPct = chance
 			days[i].HasPrecipChance = true
 		}
 		lo, hi, ok := dayTempBounds(days[i])
@@ -299,20 +307,21 @@ func chooseCondition(day *ForecastDay) string {
 	return wuCond
 }
 
-// chooseTemps returns the best available temps, preferring computed display temps,
-// then bias-corrected values (WU then BOM), then raw values (WU then BOM).
+// chooseTemps returns the best available temps, matching ComputeTodayTemps:
+// display temps first, then bias-corrected values (BOM then WU for max; WU then BOM for min),
+// then raw values (BOM then WU for max; WU then BOM for min).
 func chooseTemps(day *ForecastDay) (hi, lo float64, haveHi, haveLo bool) {
 	switch {
 	case day.DisplayMax != nil:
 		hi, haveHi = *day.DisplayMax, true
-	case day.WUCorrectedMax != nil:
-		hi, haveHi = *day.WUCorrectedMax, true
 	case day.BOMCorrectedMax != nil:
 		hi, haveHi = *day.BOMCorrectedMax, true
-	case day.WU != nil && day.WU.TempMax.Valid:
-		hi, haveHi = day.WU.TempMax.Float64, true
+	case day.WUCorrectedMax != nil:
+		hi, haveHi = *day.WUCorrectedMax, true
 	case day.BOM != nil && day.BOM.TempMax.Valid:
 		hi, haveHi = day.BOM.TempMax.Float64, true
+	case day.WU != nil && day.WU.TempMax.Valid:
+		hi, haveHi = day.WU.TempMax.Float64, true
 	}
 
 	switch {
@@ -346,7 +355,7 @@ func buildPrecipDisplay(day *ForecastDay, store precipRangeLookup) string {
 			return formatPrecipRange(r)
 		}
 	}
-	if day.WU != nil && day.WU.PrecipAmount.Valid && day.WU.PrecipAmount.Float64 > 0 {
+	if day.WU != nil && day.WU.PrecipAmount.Valid && day.WU.PrecipAmount.Float64 >= 0.5 {
 		return fmt.Sprintf("%.0fmm", day.WU.PrecipAmount.Float64)
 	}
 	return ""
@@ -357,14 +366,32 @@ type precipRangeLookup interface {
 	GetLastForecastPrecipRange(source string, validDate time.Time) (string, error)
 }
 
-// formatPrecipRange converts BOM's "25 to 60 mm" to compact "25–60mm".
+// formatPrecipRange converts BOM's "25 to 60 mm" to compact "25–60mm" and
+// omits zero-rain ranges such as "0 mm" or "0 to 0 mm".
 func formatPrecipRange(s string) string {
-	parts := strings.SplitN(s, " to ", 2)
-	if len(parts) == 2 {
-		hi := strings.TrimSuffix(strings.TrimSpace(parts[1]), " mm")
-		return parts[0] + "–" + hi + "mm"
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return ""
 	}
-	return s
+	parts := strings.SplitN(trimmed, " to ", 2)
+	if len(parts) == 2 {
+		loStr := strings.TrimSpace(parts[0])
+		hiStr := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(parts[1]), "mm"))
+		if lo, err1 := strconv.ParseFloat(loStr, 64); err1 == nil {
+			if hi, err2 := strconv.ParseFloat(hiStr, 64); err2 == nil && lo <= 0 && hi <= 0 {
+				return ""
+			}
+		}
+		return loStr + "–" + hiStr + "mm"
+	}
+	valStr := strings.TrimSpace(strings.TrimSuffix(trimmed, "mm"))
+	if v, err := strconv.ParseFloat(valStr, 64); err == nil {
+		if v <= 0 {
+			return ""
+		}
+		return valStr + "mm"
+	}
+	return trimmed
 }
 
 // buildGeneratedNarrative creates a clean narrative with corrected temps.

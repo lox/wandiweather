@@ -7,7 +7,10 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
-const bomDailyAPISource = "bom_daily_api"
+const (
+	bomDailyAPISource        = "bom_daily_api"
+	wandiligongBOMLocationID = "r32wbd"
+)
 
 type DayActuals struct {
 	TempMax   sql.NullFloat64
@@ -157,7 +160,7 @@ type BiasRow struct {
 }
 
 func (s *Store) GetBiasStatsFromVerification(windowDays int) ([]BiasRow, error) {
-	cutoff := time.Now().AddDate(0, 0, -windowDays).Format("2006-01-02")
+	cutoff := time.Now().In(s.loc).AddDate(0, 0, -windowDays).Format("2006-01-02")
 	rows, err := s.db.Query(`
 		SELECT 
 			f.source,
@@ -172,8 +175,9 @@ func (s *Store) GetBiasStatsFromVerification(windowDays int) ([]BiasRow, error) 
 		JOIN forecasts f ON v.forecast_id = f.id
 		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 		  AND (v.bias_temp_max IS NOT NULL OR v.bias_temp_min IS NOT NULL)
+		  AND (f.source != '`+bomDailyAPISource+`' OR f.location_id IS NULL OR f.location_id = '' OR f.location_id = ?)
 		GROUP BY f.source, f.day_of_forecast
-	`, cutoff)
+	`, cutoff, wandiligongBOMLocationID)
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +219,29 @@ func (s *Store) UpsertCorrectionStats(stats CorrectionStats) error {
 			updated_at = excluded.updated_at
 	`, stats.Source, stats.Target, stats.DayOfForecast, stats.Regime, stats.WindowDays, stats.SampleSize, stats.MeanBias, stats.MAE, stats.UpdatedAt)
 	return err
+}
+
+// ReplaceCorrectionStatsForRegime atomically replaces all correction stats rows for a regime
+// so stale rows for retired sources or relocated feeds do not linger.
+func (s *Store) ReplaceCorrectionStatsForRegime(regime string, stats []CorrectionStats) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`DELETE FROM forecast_correction_stats WHERE regime = ?`, regime); err != nil {
+		return err
+	}
+	for _, st := range stats {
+		if _, err := tx.Exec(`
+			INSERT INTO forecast_correction_stats (source, target, day_of_forecast, regime, window_days, sample_size, mean_bias, mae, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, st.Source, st.Target, st.DayOfForecast, regime, st.WindowDays, st.SampleSize, st.MeanBias, st.MAE, st.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetCorrectionStats(source, target string, dayOfForecast int) (*CorrectionStats, error) {
@@ -363,7 +390,7 @@ type RegimeStats struct {
 
 // GetRegimeVerificationStats returns D+1 MAE grouped by regime and source.
 func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error) {
-	cutoff := time.Now().AddDate(0, 0, -windowDays).Format("2006-01-02")
+	cutoff := time.Now().In(s.loc).AddDate(0, 0, -windowDays).Format("2006-01-02")
 	rows, err := s.db.Query(`
 		SELECT 
 			CASE 
@@ -435,26 +462,40 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 }
 
 func (s *Store) GetRainVerificationStats(windowDays int) ([]RainVerificationStats, error) {
-	cutoff := time.Now().AddDate(0, 0, -windowDays).Format("2006-01-02")
+	cutoff := time.Now().In(s.loc).AddDate(0, 0, -windowDays).Format("2006-01-02")
 	rows, err := s.db.Query(`
+		WITH scored AS (
+			SELECT
+				f.source,
+				v.actual_precip,
+				CASE
+					WHEN f.precip_min IS NOT NULL AND f.precip_max IS NOT NULL THEN (f.precip_min + f.precip_max) / 2.0
+					ELSE v.forecast_precip
+				END AS expected_precip,
+				CASE
+					WHEN f.precip_chance IS NOT NULL THEN (CASE WHEN f.precip_chance >= 30 THEN 1 ELSE 0 END)
+					ELSE (CASE WHEN v.forecast_precip > 0.2 THEN 1 ELSE 0 END)
+				END AS forecast_wet
+			FROM forecast_verification v
+			JOIN forecasts f ON v.forecast_id = f.id
+			WHERE SUBSTR(v.valid_date, 1, 10) >= ?
+			  AND v.forecast_precip IS NOT NULL
+			  AND v.actual_precip IS NOT NULL
+			  AND f.source IN ('wu', '`+bomDailyAPISource+`')
+			  AND f.day_of_forecast = 1
+		)
 		SELECT
-			f.source,
+			source,
 			COUNT(*) as days,
-			SUM(CASE WHEN v.actual_precip > 0.2 THEN 1 ELSE 0 END) as rain_days,
-			SUM(CASE WHEN v.forecast_precip > 0.2 AND v.actual_precip > 0.2 THEN 1 ELSE 0 END) as hits,
-			SUM(CASE WHEN v.forecast_precip > 0.2 AND v.actual_precip <= 0.2 THEN 1 ELSE 0 END) as false_alarms,
-			SUM(CASE WHEN v.forecast_precip <= 0.2 AND v.actual_precip > 0.2 THEN 1 ELSE 0 END) as misses,
-			SUM(CASE WHEN v.forecast_precip <= 0.2 AND v.actual_precip <= 0.2 THEN 1 ELSE 0 END) as correct_dry,
-			COALESCE(AVG(CASE WHEN v.actual_precip > 0.2 THEN ABS(v.forecast_precip - v.actual_precip) END), 0) as mae_precip
-		FROM forecast_verification v
-		JOIN forecasts f ON v.forecast_id = f.id
-		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
-		  AND v.forecast_precip IS NOT NULL
-		  AND v.actual_precip IS NOT NULL
-		  AND f.source IN ('wu', '` + bomDailyAPISource + `')
-		  AND f.day_of_forecast = 1
-		GROUP BY f.source
-		ORDER BY f.source
+			SUM(CASE WHEN actual_precip > 0.2 THEN 1 ELSE 0 END) as rain_days,
+			SUM(CASE WHEN forecast_wet = 1 AND actual_precip > 0.2 THEN 1 ELSE 0 END) as hits,
+			SUM(CASE WHEN forecast_wet = 1 AND actual_precip <= 0.2 THEN 1 ELSE 0 END) as false_alarms,
+			SUM(CASE WHEN forecast_wet = 0 AND actual_precip > 0.2 THEN 1 ELSE 0 END) as misses,
+			SUM(CASE WHEN forecast_wet = 0 AND actual_precip <= 0.2 THEN 1 ELSE 0 END) as correct_dry,
+			COALESCE(AVG(CASE WHEN actual_precip > 0.2 THEN ABS(expected_precip - actual_precip) END), 0) as mae_precip
+		FROM scored
+		GROUP BY source
+		ORDER BY source
 	`, cutoff)
 	if err != nil {
 		return nil, err
@@ -483,33 +524,36 @@ type CorrectedAccuracyStats struct {
 
 // GetCorrectedAccuracyStats returns accuracy statistics for displayed (corrected) forecasts
 // compared to actual observations from daily_summaries.
-// Uses a CTE to select one row per valid_date (latest displayed) to avoid over-counting.
+// Selects the earliest advance forecast per valid_date (preferring day_of_forecast = 1,
+// then earliest displayed_at) so afternoon/evening observation clamping never leaks into
+// accuracy metrics.
 func (s *Store) GetCorrectedAccuracyStats(stationID string, days int) (*CorrectedAccuracyStats, error) {
+	cutoff := time.Now().In(s.loc).AddDate(0, 0, -days).Format("2006-01-02")
 	row := s.db.QueryRow(`
-		WITH latest AS (
+		WITH advance AS (
 			SELECT df.*,
 				ROW_NUMBER() OVER (
 					PARTITION BY SUBSTR(df.valid_date, 1, 10)
-					ORDER BY df.displayed_at DESC
+					ORDER BY CASE WHEN df.day_of_forecast = 1 THEN 0 ELSE 1 END, df.displayed_at ASC
 				) AS rn
 			FROM displayed_forecasts df
-			WHERE df.valid_date >= DATE('now', '-' || ? || ' days')
+			WHERE SUBSTR(df.valid_date, 1, 10) >= ?
 		)
 		SELECT 
 			COUNT(*) as count,
-			AVG(latest.corrected_temp_max - ds.temp_max) as avg_max_bias,
-			AVG(latest.corrected_temp_min - ds.temp_min) as avg_min_bias,
-			AVG(ABS(latest.corrected_temp_max - ds.temp_max)) as mae_max,
-			AVG(ABS(latest.corrected_temp_min - ds.temp_min)) as mae_min
-		FROM latest
-		JOIN daily_summaries ds ON SUBSTR(latest.valid_date, 1, 10) = SUBSTR(ds.date, 1, 10)
-		WHERE latest.rn = 1
+			AVG(advance.corrected_temp_max - ds.temp_max) as avg_max_bias,
+			AVG(advance.corrected_temp_min - ds.temp_min) as avg_min_bias,
+			AVG(ABS(advance.corrected_temp_max - ds.temp_max)) as mae_max,
+			AVG(ABS(advance.corrected_temp_min - ds.temp_min)) as mae_min
+		FROM advance
+		JOIN daily_summaries ds ON SUBSTR(advance.valid_date, 1, 10) = SUBSTR(ds.date, 1, 10)
+		WHERE advance.rn = 1
 			AND ds.station_id = ?
-			AND latest.corrected_temp_max IS NOT NULL
-			AND latest.corrected_temp_min IS NOT NULL
+			AND advance.corrected_temp_max IS NOT NULL
+			AND advance.corrected_temp_min IS NOT NULL
 			AND ds.temp_max IS NOT NULL
 			AND ds.temp_min IS NOT NULL
-	`, days, stationID)
+	`, cutoff, stationID)
 
 	var stats CorrectedAccuracyStats
 	err := row.Scan(&stats.Count, &stats.AvgMaxBias, &stats.AvgMinBias, &stats.MAEMax, &stats.MAEMin)

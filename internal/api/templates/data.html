@@ -161,6 +161,7 @@
             <table>
                 <thead>
                     <tr>
+                        <th>Date (UTC)</th>
                         <th>Source</th>
                         <th>Endpoint</th>
                         <th>Runs</th>
@@ -172,6 +173,7 @@
                 <tbody>
                     {{range .IngestHealth}}
                     <tr>
+                        <td class="mono">{{.Date}}</td>
                         <td class="mono">{{.Source}}</td>
                         <td class="mono">{{.Endpoint}}</td>
                         <td>{{.TotalRuns}}</td>
@@ -180,7 +182,7 @@
                         <td>{{.TotalRecords}}</td>
                     </tr>
                     {{else}}
-                    <tr><td colspan="6" style="color: var(--text-muted);">No ingest runs in last 24h</td></tr>
+                    <tr><td colspan="7" style="color: var(--text-muted);">No ingest runs in last 24h</td></tr>
                     {{end}}
                 </tbody>
             </table>

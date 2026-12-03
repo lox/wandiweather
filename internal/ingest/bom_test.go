@@ -245,13 +245,55 @@ func TestParseBOMHourlyAPIForecasts(t *testing.T) {
 
 func TestNewBOMAPIClientDefaults(t *testing.T) {
 	daily := NewBOMDailyAPIClient("")
-	if daily.LocationID() != "r3811m" || daily.Endpoint() != "locations/r3811m/forecasts/daily" {
-		t.Fatalf("daily client = (%q, %q), want Wangaratta r3811m", daily.LocationID(), daily.Endpoint())
+	if daily.LocationID() != "r32wbd" || daily.Endpoint() != "locations/r32wbd/forecasts/daily" {
+		t.Fatalf("daily client = (%q, %q), want Wandiligong r32wbd", daily.LocationID(), daily.Endpoint())
 	}
 
 	hourly := NewBOMHourlyAPIClient("")
 	if hourly.LocationID() != "r32wbd" || hourly.Endpoint() != "locations/r32wbd/forecasts/hourly" {
 		t.Fatalf("hourly client = (%q, %q), want Wandiligong r32wbd", hourly.LocationID(), hourly.Endpoint())
+	}
+}
+
+func TestParseBOMDailyAPIForecasts_WandiligongNullShortTextAndIconFallback(t *testing.T) {
+	body := []byte(`{
+		"data": [
+			{
+				"date": "2026-12-03T13:00:00Z",
+				"temp_max": 28,
+				"temp_min": 13,
+				"icon_descriptor": "mostly_sunny",
+				"short_text": null,
+				"extended_text": "Mostly sunny. Slight chance of a shower in the afternoon. Overnight temperatures falling to between 12 and 16 with daytime temperatures reaching 23 to 31.",
+				"rain": {"amount": {"min": 0, "max": null, "units": "mm"}, "chance": 20}
+			},
+			{
+				"date": "2026-12-07T13:00:00Z",
+				"temp_max": 25,
+				"temp_min": 7,
+				"icon_descriptor": "partly_cloudy",
+				"short_text": null,
+				"extended_text": null,
+				"rain": {"amount": {"min": 0, "max": null, "units": "mm"}, "chance": 0}
+			}
+		]
+	}`)
+
+	forecasts, result, err := parseBOMDailyAPIForecasts(body, "r32wbd", time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("parseBOMDailyAPIForecasts: %v", err)
+	}
+	if result.ParseErrors != 0 || len(forecasts) != 2 {
+		t.Fatalf("parsed %d forecasts with %d parse errors", len(forecasts), result.ParseErrors)
+	}
+	if !forecasts[0].Narrative.Valid || forecasts[0].Narrative.String != "Mostly sunny." {
+		t.Fatalf("day 0 Narrative = %+v, want first sentence %q", forecasts[0].Narrative, "Mostly sunny.")
+	}
+	if !forecasts[0].NarrativeExtended.Valid || !strings.Contains(forecasts[0].NarrativeExtended.String, "Overnight temperatures") {
+		t.Fatalf("day 0 NarrativeExtended should preserve full text, got %+v", forecasts[0].NarrativeExtended)
+	}
+	if !forecasts[1].Narrative.Valid || forecasts[1].Narrative.String != "Partly cloudy." {
+		t.Fatalf("day 1 Narrative = %+v, want icon fallback %q", forecasts[1].Narrative, "Partly cloudy.")
 	}
 }
 

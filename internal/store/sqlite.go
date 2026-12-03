@@ -13,6 +13,9 @@ type Store struct {
 }
 
 func New(db *sql.DB, loc *time.Location) *Store {
+	if loc == nil {
+		loc = time.UTC
+	}
 	return &Store{db: db, loc: loc}
 }
 

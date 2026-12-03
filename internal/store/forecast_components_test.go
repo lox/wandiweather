@@ -219,6 +219,47 @@ func TestComputeObservedRainPeriod_HandlesMidnightReset(t *testing.T) {
 	}
 }
 
+func TestComputeObservedRainPeriod_DoesNotTruncateSubMinuteGaps(t *testing.T) {
+	store := setupTestStore(t)
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+
+	validDate := time.Date(2026, time.November, 28, 0, 0, 0, 0, loc)
+	stationID := "TEST001"
+	// Realistic ~5-minute PWS polling jitter alternating 4m58s and 5m02s across 24h.
+	// Per-gap integer truncation drops every 4m58s interval to 4m and discards the 2s
+	// remainder on 5m02s intervals, falsely marking a 99%+ covered day incomplete.
+	cur := validDate.Add(2 * time.Minute)
+	end := validDate.AddDate(0, 0, 1)
+	for i := 0; cur.Before(end); i++ {
+		if err := store.InsertObservation(models.Observation{
+			StationID:   stationID,
+			ObservedAt:  cur.UTC(),
+			PrecipTotal: sql.NullFloat64{Float64: float64(i) * 0.1, Valid: true},
+		}); err != nil {
+			t.Fatalf("insert observation %d: %v", i, err)
+		}
+		if i%2 == 0 {
+			cur = cur.Add(4*time.Minute + 58*time.Second)
+		} else {
+			cur = cur.Add(5*time.Minute + 2*time.Second)
+		}
+	}
+
+	period, err := store.ComputeObservedRainPeriod(stationID, validDate, "daily")
+	if err != nil {
+		t.Fatalf("ComputeObservedRainPeriod: %v", err)
+	}
+	if !period.IsComplete {
+		t.Fatalf("daily period IsComplete = false (coverage=%d min, obs=%d), want true", period.CoverageMinutes, period.ObservationCount)
+	}
+	if period.CoverageMinutes < 1430 {
+		t.Fatalf("CoverageMinutes = %d, want >= 1430", period.CoverageMinutes)
+	}
+}
+
 func TestForecastComponentVerification_IsIdempotent(t *testing.T) {
 	store := setupTestStore(t)
 	validDate := time.Date(2026, time.July, 10, 0, 0, 0, 0, time.UTC)

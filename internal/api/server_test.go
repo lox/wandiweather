@@ -1501,3 +1501,107 @@ func TestAPICurrent_InversionUsesStationElevations(t *testing.T) {
 		})
 	}
 }
+
+func TestAPIUnifiedDailyRainAndZeroPrecipDisplay(t *testing.T) {
+	t.Parallel()
+
+	s, loc := setupTestStore(t)
+	if err := s.UpsertStation(models.Station{
+		StationID:     "IWANDI23",
+		Name:          "Wandiligong",
+		Elevation:     386,
+		ElevationTier: "valley_floor",
+		IsPrimary:     true,
+		Active:        true,
+	}); err != nil {
+		t.Fatalf("UpsertStation: %v", err)
+	}
+
+	now := time.Now().In(loc)
+	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	tomorrowDate := todayDate.AddDate(0, 0, 1)
+	fetchedAt := now.UTC().Add(-10 * time.Minute).Truncate(time.Second)
+
+	insertObservation(t, s, "IWANDI23", now.UTC().Add(-5*time.Minute), 16)
+
+	// Today: BOM predicts 60% / 0-2mm rain while WU predicts 13% / 0mm.
+	insertForecastForLiveBOMTest(t, s, models.Forecast{
+		Source:        "wu",
+		FetchedAt:     fetchedAt,
+		ValidDate:     todayDate,
+		DayOfForecast: 0,
+		TempMax:       sql.NullFloat64{Float64: 26, Valid: true},
+		TempMin:       sql.NullFloat64{Float64: 11, Valid: true},
+		PrecipChance:  sql.NullInt64{Int64: 13, Valid: true},
+		PrecipAmount:  sql.NullFloat64{Float64: 0, Valid: true},
+	})
+	insertForecastForLiveBOMTest(t, s, models.Forecast{
+		Source:        "bom_daily_api",
+		FetchedAt:     fetchedAt,
+		ValidDate:     todayDate,
+		DayOfForecast: 0,
+		TempMax:       sql.NullFloat64{Float64: 22, Valid: true},
+		TempMin:       sql.NullFloat64{Float64: 10, Valid: true},
+		PrecipChance:  sql.NullInt64{Int64: 60, Valid: true},
+		PrecipRange:   sql.NullString{String: "0 to 2 mm", Valid: true},
+		PrecipAmount:  sql.NullFloat64{Float64: 2, Valid: true},
+		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+	})
+
+	// Tomorrow: BOM dry day ("0 mm", 0% chance) — must omit precip_display in /api/widget.
+	insertForecastForLiveBOMTest(t, s, models.Forecast{
+		Source:        "wu",
+		FetchedAt:     fetchedAt,
+		ValidDate:     tomorrowDate,
+		DayOfForecast: 1,
+		TempMax:       sql.NullFloat64{Float64: 30, Valid: true},
+		TempMin:       sql.NullFloat64{Float64: 12, Valid: true},
+		PrecipChance:  sql.NullInt64{Int64: 5, Valid: true},
+	})
+	insertForecastForLiveBOMTest(t, s, models.Forecast{
+		Source:        "bom_daily_api",
+		FetchedAt:     fetchedAt,
+		ValidDate:     tomorrowDate,
+		DayOfForecast: 1,
+		TempMax:       sql.NullFloat64{Float64: 27, Valid: true},
+		TempMin:       sql.NullFloat64{Float64: 13, Valid: true},
+		PrecipChance:  sql.NullInt64{Int64: 0, Valid: true},
+		PrecipRange:   sql.NullString{String: "0 mm", Valid: true},
+		PrecipAmount:  sql.NullFloat64{Float64: 0, Valid: true},
+		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+	})
+
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+	srv.SetNowFunc(func() time.Time { return now })
+
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/widget", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("/api/widget status = %d, want 200", w.Code)
+	}
+
+	var widget api.WidgetResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &widget); err != nil {
+		t.Fatalf("decode /api/widget: %v", err)
+	}
+	if widget.Today == nil {
+		t.Fatal("expected Today payload")
+	}
+	if widget.Today.PrecipChance != 60 || widget.Today.PrecipDisplay != "0–2mm" {
+		t.Fatalf("widget.Today rain = (%d%%, %q), want (60%%, %q)", widget.Today.PrecipChance, widget.Today.PrecipDisplay, "0–2mm")
+	}
+	if len(widget.Daily) < 2 {
+		t.Fatalf("len(widget.Daily) = %d, want >= 2", len(widget.Daily))
+	}
+	// Day 1 (tomorrow) uses BOM max (27), WU min (12), BOM 0% chance, and empty PrecipDisplay (not "0 mm").
+	day1 := widget.Daily[1]
+	if day1.TempMax == nil || *day1.TempMax != 27 || day1.TempMin == nil || *day1.TempMin != 12 {
+		t.Fatalf("day1 temps = (%v, %v), want (27, 12)", day1.TempMax, day1.TempMin)
+	}
+	if day1.PrecipChance == nil || *day1.PrecipChance != 0 {
+		t.Fatalf("day1 precip_chance = %v, want 0", day1.PrecipChance)
+	}
+	if day1.PrecipDisplay != "" {
+		t.Fatalf("day1 precip_display = %q, want empty on dry 0 mm day", day1.PrecipDisplay)
+	}
+}
