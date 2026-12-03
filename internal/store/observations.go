@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -483,19 +484,23 @@ func (s *Store) GetTodayStatsExtended(stationID string, localDate time.Time) (*T
 	}
 
 	if result.MinTemp.Valid {
-		s.db.QueryRow(`
+		if err := s.db.QueryRow(`
 			SELECT observed_at FROM observations
 			WHERE station_id = ? AND observed_at >= ? AND observed_at <= ? AND temp IS NOT NULL
 			ORDER BY temp ASC, observed_at ASC LIMIT 1
-		`, stationID, startUTC, endUTC).Scan(&result.MinTempTime)
+		`, stationID, startUTC, endUTC).Scan(&result.MinTempTime); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 	}
 
 	if result.MaxTemp.Valid {
-		s.db.QueryRow(`
+		if err := s.db.QueryRow(`
 			SELECT observed_at FROM observations
 			WHERE station_id = ? AND observed_at >= ? AND observed_at <= ? AND temp IS NOT NULL
 			ORDER BY temp DESC, observed_at ASC LIMIT 1
-		`, stationID, startUTC, endUTC).Scan(&result.MaxTempTime)
+		`, stationID, startUTC, endUTC).Scan(&result.MaxTempTime); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 	}
 
 	return result, nil

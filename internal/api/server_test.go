@@ -434,24 +434,28 @@ func TestAccuracyPage_WithData(t *testing.T) {
 	t.Parallel()
 	s, loc := setupTestStore(t)
 
-	s.UpsertStation(models.Station{
+	if err := s.UpsertStation(models.Station{
 		StationID:     "TEST1",
 		Name:          "Test Station",
 		ElevationTier: "valley_floor",
 		IsPrimary:     true,
 		Active:        true,
-	})
+	}); err != nil {
+		t.Fatalf("UpsertStation: %v", err)
+	}
 
 	now := time.Now().UTC()
 	validDate := time.Date(now.Year(), now.Month(), now.Day()-1, 0, 0, 0, 0, time.UTC)
-	s.InsertForecast(models.Forecast{
+	if err := s.InsertForecast(models.Forecast{
 		Source:        "wu",
 		FetchedAt:     validDate.Add(-24 * time.Hour),
 		ValidDate:     validDate,
 		DayOfForecast: 1,
 		TempMax:       sql.NullFloat64{Float64: 30, Valid: true},
 		TempMin:       sql.NullFloat64{Float64: 15, Valid: true},
-	})
+	}); err != nil {
+		t.Fatalf("InsertForecast: %v", err)
+	}
 
 	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/accuracy", nil)
@@ -692,31 +696,37 @@ func TestAccuracyPage_ChartPresent(t *testing.T) {
 	t.Parallel()
 	s, loc := setupTestStore(t)
 
-	s.UpsertStation(models.Station{
+	if err := s.UpsertStation(models.Station{
 		StationID:     "TEST1",
 		Name:          "Test Station",
 		ElevationTier: "valley_floor",
 		IsPrimary:     true,
 		Active:        true,
-	})
+	}); err != nil {
+		t.Fatalf("UpsertStation: %v", err)
+	}
 
 	now := time.Now().UTC()
 	for i := 1; i <= 3; i++ {
 		validDate := time.Date(now.Year(), now.Month(), now.Day()-i, 0, 0, 0, 0, time.UTC)
-		s.InsertForecast(models.Forecast{
+		if err := s.InsertForecast(models.Forecast{
 			Source:        "wu",
 			FetchedAt:     validDate.Add(-24 * time.Hour),
 			ValidDate:     validDate,
 			DayOfForecast: 1,
 			TempMax:       sql.NullFloat64{Float64: float64(25 + i), Valid: true},
 			TempMin:       sql.NullFloat64{Float64: float64(10 + i), Valid: true},
-		})
-		s.InsertForecastVerification(models.ForecastVerification{
+		}); err != nil {
+			t.Fatalf("InsertForecast: %v", err)
+		}
+		if err := s.InsertForecastVerification(models.ForecastVerification{
 			ForecastID:  int64(i),
 			ValidDate:   validDate,
 			BiasTempMax: sql.NullFloat64{Float64: float64(i), Valid: true},
 			BiasTempMin: sql.NullFloat64{Float64: float64(-i), Valid: true},
-		})
+		}); err != nil {
+			t.Fatalf("InsertForecastVerification: %v", err)
+		}
 	}
 
 	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())

@@ -25,7 +25,7 @@ func TestCurrentAirQualityParsesWH41Response(t *testing.T) {
 			t.Fatalf("call_back = %q, want all", got)
 		}
 
-		fmt.Fprint(w, `{
+		_, _ = fmt.Fprint(w, `{
 			"code": 0,
 			"msg": "ok",
 			"data": {
@@ -88,7 +88,7 @@ func TestCurrentAirQuality_AllowsPM25WithoutAQI(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{
+		_, _ = fmt.Fprint(w, `{
 			"code": 0,
 			"msg": "ok",
 			"data": {
@@ -140,7 +140,7 @@ func TestCurrentAirQualityUsesCache(t *testing.T) {
 	requestCount := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
-		fmt.Fprint(w, `{
+		_, _ = fmt.Fprint(w, `{
 			"code": 0,
 			"msg": "ok",
 			"data": {
@@ -190,7 +190,7 @@ func TestFetchAirQualityHistoryParsesWH41Response(t *testing.T) {
 			t.Fatalf("cycle_type = %q, want %q", got, HistoryCycle5Min)
 		}
 
-		fmt.Fprint(w, `{
+		_, _ = fmt.Fprint(w, `{
 			"code": 0,
 			"msg": "success",
 			"data": {
@@ -259,7 +259,7 @@ func TestFetchAirQualityHistoryReturnsEcowittAPIError(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{
+		_, _ = fmt.Fprint(w, `{
 			"code": -1,
 			"msg": "The number of interface accesses reached the upper limit",
 			"data": []
@@ -296,7 +296,7 @@ func TestFetchAirQualityHistoryRetriesRateLimit(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
 		if requestCount < 3 {
-			fmt.Fprint(w, `{
+			_, _ = fmt.Fprint(w, `{
 				"code": -1,
 				"msg": "The number of interface accesses reached the upper limit",
 				"data": []
@@ -304,7 +304,7 @@ func TestFetchAirQualityHistoryRetriesRateLimit(t *testing.T) {
 			return
 		}
 
-		fmt.Fprint(w, `{
+		_, _ = fmt.Fprint(w, `{
 			"code": 0,
 			"msg": "success",
 			"data": {
@@ -356,7 +356,7 @@ func TestClientThrottlesRequests(t *testing.T) {
 	requestTimes := make([]time.Time, 0, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestTimes = append(requestTimes, time.Now())
-		fmt.Fprint(w, `{
+		_, _ = fmt.Fprint(w, `{
 			"code": 0,
 			"msg": "ok",
 			"data": {
