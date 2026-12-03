@@ -272,7 +272,7 @@ func (d *DailyJobs) ComputeDailySummaries(forDate time.Time) error {
 
 	var prevDays []models.DailySummary
 	if primaryStation != nil {
-		prevDays, _ = d.store.GetRecentDailySummaries(primaryStation.StationID, 2)
+		prevDays, _ = d.store.GetPreviousDailySummaries(primaryStation.StationID, forDate, 2)
 	}
 
 	forecasts, _ := d.store.GetForecastsForDate(forDate)
@@ -366,12 +366,14 @@ func (d *DailyJobs) VerifyForecasts(forDate time.Time) error {
 		return err
 	}
 
+	validDate := time.Date(forDate.Year(), forDate.Month(), forDate.Day(), 0, 0, 0, 0, time.UTC)
+
 	verified := 0
 	for _, fc := range forecasts {
 		// Each forecast is already unique per (source, day_of_forecast) from the query
 		v := models.ForecastVerification{
 			ForecastID:     fc.ID,
-			ValidDate:      forDate,
+			ValidDate:      validDate,
 			ActualTempMax:  actuals.TempMax,
 			ActualTempMin:  actuals.TempMin,
 			ActualWindGust: actuals.WindGust,

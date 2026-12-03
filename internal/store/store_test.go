@@ -996,3 +996,240 @@ func TestIngestHealth_Aggregation(t *testing.T) {
 		t.Error("Expected health summary for wu/pws/observations/current")
 	}
 }
+
+func TestGetObservations_LocalTimezoneBounds(t *testing.T) {
+	store := setupTestStore(t)
+	mel, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Melbourne location: %v", err)
+	}
+
+	// Simulate AEDT (+11:00) where local wall-clock time is 11h ahead of UTC.
+	// Without .UTC() normalization in GetObservations, lexicographic string
+	// comparison in SQLite drops the first 11 hours of the 24-hour window.
+	endLocal := time.Date(2026, time.November, 29, 18, 0, 0, 0, mel) // 07:00 UTC
+	startLocal := endLocal.Add(-24 * time.Hour)                      // Nov 28 07:00 UTC
+
+	for h := 0; h <= 24; h++ {
+		obsTime := startLocal.Add(time.Duration(h) * time.Hour).UTC()
+		if err := store.InsertObservation(models.Observation{
+			StationID:  "IWANDI23",
+			ObservedAt: obsTime,
+			Temp:       sql.NullFloat64{Float64: 15.0 + float64(h%6), Valid: true},
+		}); err != nil {
+			t.Fatalf("InsertObservation hour %d: %v", h, err)
+		}
+	}
+
+	got, err := store.GetObservations("IWANDI23", startLocal, endLocal)
+	if err != nil {
+		t.Fatalf("GetObservations: %v", err)
+	}
+	if len(got) != 25 {
+		t.Fatalf("GetObservations returned %d rows across 24h local bounds, want 25", len(got))
+	}
+}
+
+func TestGetCorrectedAccuracyStats_UsesEarliestAdvanceForecast(t *testing.T) {
+	store := setupTestStore(t)
+	mel, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Melbourne location: %v", err)
+	}
+
+	yesterday := time.Now().In(mel).AddDate(0, 0, -1)
+	validDate := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, time.UTC)
+
+	if err := store.UpsertDailySummary(models.DailySummary{
+		Date:      validDate,
+		StationID: "IWANDI23",
+		TempMax:   sql.NullFloat64{Float64: 26, Valid: true},
+		TempMin:   sql.NullFloat64{Float64: 14, Valid: true},
+	}); err != nil {
+		t.Fatalf("UpsertDailySummary: %v", err)
+	}
+
+	for _, fc := range []models.Forecast{
+		{Source: "wu", FetchedAt: validDate.Add(-12 * time.Hour), ValidDate: validDate, DayOfForecast: 1, TempMax: sql.NullFloat64{Float64: 25, Valid: true}, TempMin: sql.NullFloat64{Float64: 15, Valid: true}},
+		{Source: "bom_daily_api", FetchedAt: validDate.Add(-12 * time.Hour), ValidDate: validDate, DayOfForecast: 1, TempMax: sql.NullFloat64{Float64: 31, Valid: true}, TempMin: sql.NullFloat64{Float64: 15, Valid: true}},
+		{Source: "wu", FetchedAt: validDate.Add(11 * time.Hour), ValidDate: validDate, DayOfForecast: 0, TempMax: sql.NullFloat64{Float64: 25, Valid: true}, TempMin: sql.NullFloat64{Float64: 13, Valid: true}},
+		{Source: "bom_daily_api", FetchedAt: validDate.Add(11 * time.Hour), ValidDate: validDate, DayOfForecast: 0, TempMax: sql.NullFloat64{Float64: 31, Valid: true}},
+	} {
+		if err := store.InsertForecast(fc); err != nil {
+			t.Fatalf("InsertForecast: %v", err)
+		}
+	}
+	allFC, err := store.GetForecastsForDate(validDate)
+	if err != nil {
+		t.Fatalf("GetForecastsForDate: %v", err)
+	}
+	var wu1, bom1, wu0, bom0 int64
+	for _, fc := range allFC {
+		switch {
+		case fc.Source == "wu" && fc.DayOfForecast == 1:
+			wu1 = fc.ID
+		case fc.Source == "bom_daily_api" && fc.DayOfForecast == 1:
+			bom1 = fc.ID
+		case fc.Source == "wu" && fc.DayOfForecast == 0:
+			wu0 = fc.ID
+		case fc.Source == "bom_daily_api" && fc.DayOfForecast == 0:
+			bom0 = fc.ID
+		}
+	}
+
+	// Advance morning forecast (error: +5 max, +2 min).
+	if err := store.UpsertDisplayedForecast(models.DisplayedForecast{
+		DisplayedAt:      time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 1, 0, 0, mel).UTC(),
+		ValidDate:        validDate,
+		DayOfForecast:    1,
+		WUForecastID:     sql.NullInt64{Int64: wu1, Valid: true},
+		BOMForecastID:    sql.NullInt64{Int64: bom1, Valid: true},
+		RawTempMax:       sql.NullFloat64{Float64: 31, Valid: true},
+		RawTempMin:       sql.NullFloat64{Float64: 15, Valid: true},
+		CorrectedTempMax: sql.NullFloat64{Float64: 31, Valid: true},
+		CorrectedTempMin: sql.NullFloat64{Float64: 16, Valid: true},
+	}); err != nil {
+		t.Fatalf("UpsertDisplayedForecast(advance): %v", err)
+	}
+
+	// Late evening clamped forecast (error: 0 max, 0 min — hindsight leakage if graded).
+	if err := store.UpsertDisplayedForecast(models.DisplayedForecast{
+		DisplayedAt:      time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 23, 0, 0, 0, mel).UTC(),
+		ValidDate:        validDate,
+		DayOfForecast:    0,
+		WUForecastID:     sql.NullInt64{Int64: wu0, Valid: true},
+		BOMForecastID:    sql.NullInt64{Int64: bom0, Valid: true},
+		RawTempMax:       sql.NullFloat64{Float64: 31, Valid: true},
+		RawTempMin:       sql.NullFloat64{Float64: 13, Valid: true},
+		CorrectedTempMax: sql.NullFloat64{Float64: 26, Valid: true},
+		CorrectedTempMin: sql.NullFloat64{Float64: 14, Valid: true},
+	}); err != nil {
+		t.Fatalf("UpsertDisplayedForecast(clamped): %v", err)
+	}
+
+	stats, err := store.GetCorrectedAccuracyStats("IWANDI23", 30)
+	if err != nil {
+		t.Fatalf("GetCorrectedAccuracyStats: %v", err)
+	}
+	if stats.Count != 1 {
+		t.Fatalf("Count = %d, want 1", stats.Count)
+	}
+	if !stats.MAEMax.Valid || stats.MAEMax.Float64 != 5.0 {
+		t.Errorf("MAEMax = %+v, want 5.0 (advance forecast, not evening clamped 0.0)", stats.MAEMax)
+	}
+	if !stats.MAEMin.Valid || stats.MAEMin.Float64 != 2.0 {
+		t.Errorf("MAEMin = %+v, want 2.0 (advance forecast, not evening clamped 0.0)", stats.MAEMin)
+	}
+}
+
+func TestComputeDailySummary_CalmFractionKMHThreshold(t *testing.T) {
+	store := setupTestStore(t)
+	mel, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Melbourne location: %v", err)
+	}
+
+	day := time.Date(2026, time.October, 15, 0, 0, 0, 0, mel)
+	// Night window is 18:00 previous day to 06:00 local.
+	// Insert 4 readings: 0, 3.0, 5.0 km/h (all < 5.4 km/h = 1.5 m/s) and 6.0 km/h (>= 5.4 km/h).
+	speeds := []float64{0.0, 3.0, 5.0, 6.0}
+	for i, ws := range speeds {
+		at := time.Date(2026, time.October, 14, 21+i, 0, 0, 0, mel).UTC()
+		if err := store.InsertObservation(models.Observation{
+			StationID:  "IWANDI23",
+			ObservedAt: at,
+			Temp:       sql.NullFloat64{Float64: 10, Valid: true},
+			WindSpeed:  sql.NullFloat64{Float64: ws, Valid: true},
+		}); err != nil {
+			t.Fatalf("InsertObservation %d: %v", i, err)
+		}
+	}
+	if err := store.InsertObservation(models.Observation{
+		StationID:  "IWANDI23",
+		ObservedAt: time.Date(2026, time.October, 15, 12, 0, 0, 0, mel).UTC(),
+		Temp:       sql.NullFloat64{Float64: 22, Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertObservation daytime: %v", err)
+	}
+
+	summary, err := store.ComputeDailySummary("IWANDI23", day)
+	if err != nil {
+		t.Fatalf("ComputeDailySummary: %v", err)
+	}
+	if !summary.CalmFractionNight.Valid || summary.CalmFractionNight.Float64 != 0.75 {
+		t.Fatalf("CalmFractionNight = %+v, want 0.75 (3 of 4 readings < 5.4 km/h)", summary.CalmFractionNight)
+	}
+}
+
+func TestGetRainVerificationStats_UsesBOMMidpointAndChance(t *testing.T) {
+	store := setupTestStore(t)
+	mel, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Melbourne location: %v", err)
+	}
+
+	yesterday := time.Now().In(mel).AddDate(0, 0, -1)
+	validDate := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, time.UTC)
+
+	day1 := validDate
+	day2 := validDate.AddDate(0, 0, -1)
+
+	for _, fc := range []models.Forecast{
+		{
+			Source:        bomDailyAPISource,
+			FetchedAt:     day1.Add(-24 * time.Hour),
+			ValidDate:     day1,
+			DayOfForecast: 1,
+			PrecipChance:  sql.NullInt64{Int64: 20, Valid: true},
+			PrecipMin:     sql.NullFloat64{Float64: 0, Valid: true},
+			PrecipMax:     sql.NullFloat64{Float64: 1, Valid: true},
+			PrecipAmount:  sql.NullFloat64{Float64: 1, Valid: true},
+		},
+		{
+			Source:        bomDailyAPISource,
+			FetchedAt:     day2.Add(-24 * time.Hour),
+			ValidDate:     day2,
+			DayOfForecast: 1,
+			PrecipChance:  sql.NullInt64{Int64: 80, Valid: true},
+			PrecipMin:     sql.NullFloat64{Float64: 5, Valid: true},
+			PrecipMax:     sql.NullFloat64{Float64: 15, Valid: true},
+			PrecipAmount:  sql.NullFloat64{Float64: 15, Valid: true},
+		},
+	} {
+		if err := store.InsertForecast(fc); err != nil {
+			t.Fatalf("InsertForecast: %v", err)
+		}
+		fcs, err := store.GetForecastsForDate(fc.ValidDate)
+		if err != nil || len(fcs) == 0 {
+			t.Fatalf("GetForecastsForDate: %v", err)
+		}
+		actual := 0.0
+		if fc.ValidDate.Equal(day2) {
+			actual = 10.0
+		}
+		if err := store.InsertForecastVerification(models.ForecastVerification{
+			ForecastID:     fcs[0].ID,
+			ValidDate:      fc.ValidDate,
+			ForecastPrecip: fc.PrecipAmount,
+			ActualPrecip:   sql.NullFloat64{Float64: actual, Valid: true},
+			BiasPrecip:     sql.NullFloat64{Float64: fc.PrecipAmount.Float64 - actual, Valid: true},
+		}); err != nil {
+			t.Fatalf("InsertForecastVerification: %v", err)
+		}
+	}
+
+	stats, err := store.GetRainVerificationStats(30)
+	if err != nil {
+		t.Fatalf("GetRainVerificationStats: %v", err)
+	}
+	if len(stats) != 1 {
+		t.Fatalf("len(stats) = %d, want 1", len(stats))
+	}
+	got := stats[0]
+	if got.Hits != 1 || got.CorrectDry != 1 || got.FalseAlarms != 0 || got.Misses != 0 {
+		t.Errorf("confusion matrix = %+v, want 1 hit, 1 correct_dry, 0 false_alarms, 0 misses", got)
+	}
+	if got.MAEPrecip != 0.0 {
+		t.Errorf("MAEPrecip = %v, want 0.0 (midpoint of 5..15 vs actual 10)", got.MAEPrecip)
+	}
+}
