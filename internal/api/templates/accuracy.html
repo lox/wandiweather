@@ -201,7 +201,7 @@
         </div>
         
         {{if or .WUStats .BOMStats}}
-        <div class="section-title">Forecast Accuracy Comparison</div>
+        <div class="section-title">Forecast Accuracy Comparison (All-Time)</div>
         <div class="stats-card">
             <div class="source-compare">
                 {{if .WUStats}}
@@ -253,7 +253,7 @@
         {{end}}
         
         {{if .CorrectedStats}}
-        <div class="section-title">Bias-Corrected Forecast Accuracy</div>
+        <div class="section-title">Bias-Corrected Forecast Accuracy (Last 30 Days)</div>
         <div class="stats-card">
             <div class="source-compare">
                 <div class="source-box" style="grid-column: span 2;">
@@ -269,12 +269,12 @@
                     </div>
                 </div>
             </div>
-            <div class="stat-count">{{.CorrectedStats.Count}} days · BOM max + WU min with rolling bias correction</div>
+            <div class="stat-count">{{.CorrectedStats.Count}} days · Earliest advance forecast (BOM max + WU min with rolling bias correction)</div>
         </div>
         {{end}}
         
         {{if .LeadTimeData}}
-        <div class="section-title">Accuracy by Lead Time</div>
+        <div class="section-title">Accuracy by Lead Time (Last 30 Days)</div>
         <div class="stats-card">
             <table class="lead-table">
                 <thead>
@@ -302,7 +302,7 @@
         {{end}}
         
         {{if .RegimeStats}}
-        <div class="section-title">Accuracy by Weather Regime</div>
+        <div class="section-title">Accuracy by Weather Regime (Last 30 Days)</div>
         <div class="stats-card">
             <table class="lead-table">
                 <thead>
@@ -330,7 +330,7 @@
         {{end}}
         
         {{if .RainStats}}
-        <div class="section-title">Rain Prediction Accuracy</div>
+        <div class="section-title">Rain Prediction Accuracy (Last 30 Days)</div>
         <div class="stats-card">
             <div class="source-compare">
                 {{range .RainStats}}
@@ -351,7 +351,7 @@
                     <div class="stat-row">
                         <div class="stat-mini">
                             <div class="value">±{{printf "%.1f" .MAEPrecip}}mm</div>
-                            <div class="label">Amount MAE</div>
+                            <div class="label">Wet-day MAE</div>
                         </div>
                     </div>
                     <div class="stat-sublabel" style="margin-top: 0.5rem;">{{.Hits}} hits · {{.Misses}} misses · {{.FalseAlarms}} false · {{.CorrectDry}} dry</div>
@@ -402,7 +402,7 @@
         {{end}}
         
         <div class="footer">
-            <a href="/">WandiWeather</a> · Verification since Dec 2024
+            <a href="/">WandiWeather</a> · Verification since Dec 2025
         </div>
     </div>
     {{if .ChartLabels}}

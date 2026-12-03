@@ -69,6 +69,7 @@ func (s *Store) ComputeObservedRainPeriod(stationID string, validDate time.Time,
 	var previousAt time.Time
 	var previousTotal float64
 	var precipTotal float64
+	var covered time.Duration
 	var unsafeReset bool
 	for rows.Next() {
 		var observedAt time.Time
@@ -84,7 +85,7 @@ func (s *Store) ComputeObservedRainPeriod(stationID string, validDate time.Time,
 				unsafeReset = true
 			}
 			if gap > 0 && gap <= maxRainObservationGap && (!gaugeReset || gap <= maxRainResetObservationGap) {
-				result.CoverageMinutes += int(gap / time.Minute)
+				covered += gap
 			}
 			if !gaugeReset {
 				precipTotal += total - previousTotal
@@ -98,6 +99,7 @@ func (s *Store) ComputeObservedRainPeriod(stationID string, validDate time.Time,
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate rain observations: %w", err)
 	}
+	result.CoverageMinutes = int(covered / time.Minute)
 	if result.ObservationCount >= 2 {
 		result.PrecipTotal = sql.NullFloat64{Float64: precipTotal, Valid: true}
 	}

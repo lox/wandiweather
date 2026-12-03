@@ -17,7 +17,7 @@ func (s *Store) InsertObservation(obs models.Observation) error {
 		INSERT INTO observations (station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, obs_type, aggregation_period_minutes, quality_flags)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(station_id, observed_at) DO NOTHING
-	`, obs.StationID, obs.ObservedAt, obs.Temp, obs.Humidity, obs.Dewpoint, obs.Pressure, obs.WindSpeed, obs.WindGust, obs.WindDir, obs.PrecipRate, obs.PrecipTotal, obs.SolarRadiation, obs.UV, obs.HeatIndex, obs.WindChill, obs.QCStatus, obs.RawJSON, obsType, obs.AggregationPeriod, obs.QualityFlags)
+	`, obs.StationID, obs.ObservedAt.UTC(), obs.Temp, obs.Humidity, obs.Dewpoint, obs.Pressure, obs.WindSpeed, obs.WindGust, obs.WindDir, obs.PrecipRate, obs.PrecipTotal, obs.SolarRadiation, obs.UV, obs.HeatIndex, obs.WindChill, obs.QCStatus, obs.RawJSON, obsType, obs.AggregationPeriod, obs.QualityFlags)
 	return err
 }
 
@@ -49,7 +49,7 @@ func (s *Store) GetObservations(stationID string, start, end time.Time) ([]model
 		FROM observations
 		WHERE station_id = ? AND observed_at >= ? AND observed_at <= ?
 		ORDER BY observed_at ASC
-	`, stationID, start, end)
+	`, stationID, start.UTC(), end.UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (s *Store) GetCleanObservations(stationID string, start, end time.Time) ([]
 		  AND (quality_flags IS NULL OR quality_flags = '' OR quality_flags = '[]')
 		  AND obs_type IN ('instant', 'hourly_aggregate')
 		ORDER BY observed_at ASC
-	`, stationID, start, end)
+	`, stationID, start.UTC(), end.UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,8 @@ func (s *Store) ComputeDailySummary(stationID string, date time.Time) (*models.D
 		summary.DiurnalRange = sql.NullFloat64{Float64: summary.TempMax.Float64 - summary.TempMin.Float64, Valid: true}
 	}
 
-	const calmThreshold = 1.5
+	// 1.5 m/s expressed in km/h (WU metric observations report wind_speed in km/h).
+	const calmThresholdKMH = 5.4
 
 	if err := s.db.QueryRow(`
 		SELECT AVG(wind_speed)
@@ -200,7 +201,7 @@ func (s *Store) ComputeDailySummary(stationID string, date time.Time) (*models.D
 			COUNT(*)
 		FROM observations
 		WHERE station_id = ? AND observed_at >= ? AND observed_at < ? AND wind_speed IS NOT NULL
-	`, calmThreshold, stationID, nightStart, nightEnd).Scan(&calmCount, &totalCount); err != nil && err != sql.ErrNoRows {
+	`, calmThresholdKMH, stationID, nightStart, nightEnd).Scan(&calmCount, &totalCount); err != nil && err != sql.ErrNoRows {
 		return nil, fmt.Errorf("calm fraction night: %w", err)
 	}
 	if totalCount.Valid && totalCount.Int64 > 0 {
@@ -350,9 +351,9 @@ func (s *Store) GetDailySummaries(stationID string, start, end time.Time) ([]mod
 	rows, err := s.db.Query(`
 		SELECT date, station_id, temp_max, temp_max_time, temp_min, temp_min_time, temp_avg, humidity_avg, pressure_avg, precip_total, wind_max_gust, inversion_detected, inversion_strength
 		FROM daily_summaries
-		WHERE station_id = ? AND date >= ? AND date <= ?
+		WHERE station_id = ? AND SUBSTR(date, 1, 10) >= ? AND SUBSTR(date, 1, 10) <= ?
 		ORDER BY date ASC
-	`, stationID, start, end)
+	`, stationID, start.Format("2006-01-02"), end.Format("2006-01-02"))
 	if err != nil {
 		return nil, err
 	}
@@ -554,6 +555,32 @@ func (s *Store) GetRecentDailySummaries(stationID string, days int) ([]models.Da
 	}
 	defer rows.Close()
 
+	return scanDailySummaries(rows)
+}
+
+// GetPreviousDailySummaries returns up to N daily summaries strictly before beforeDate.
+// Used during daily summary computation and backfill so regime classification never reads
+// the current or future dates.
+func (s *Store) GetPreviousDailySummaries(stationID string, beforeDate time.Time, days int) ([]models.DailySummary, error) {
+	dateStr := beforeDate.Format("2006-01-02")
+	rows, err := s.db.Query(`
+		SELECT date, station_id, temp_max, temp_max_time, temp_min, temp_min_time, temp_avg, 
+		       humidity_avg, pressure_avg, precip_total, wind_max_gust, inversion_detected, inversion_strength,
+		       regime_heatwave, regime_inversion, regime_clear_calm
+		FROM daily_summaries
+		WHERE station_id = ? AND SUBSTR(date, 1, 10) < ?
+		ORDER BY date DESC
+		LIMIT ?
+	`, stationID, dateStr, days)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanDailySummaries(rows)
+}
+
+func scanDailySummaries(rows *sql.Rows) ([]models.DailySummary, error) {
 	var summaries []models.DailySummary
 	for rows.Next() {
 		var ds models.DailySummary
@@ -617,15 +644,19 @@ type RainHistory struct {
 // GetRainHistory returns total rainfall for the past 7 days, 30 days, and 365 days
 // from daily_summaries.
 func (s *Store) GetRainHistory(stationID string) (*RainHistory, error) {
+	now := time.Now().In(s.loc)
+	weekCutoff := now.AddDate(0, 0, -7).Format("2006-01-02")
+	monthCutoff := now.AddDate(0, 0, -30).Format("2006-01-02")
+	yearCutoff := now.AddDate(0, 0, -365).Format("2006-01-02")
 	result := &RainHistory{}
 	err := s.db.QueryRow(`
 		SELECT
-			COALESCE(SUM(CASE WHEN date >= date('now', '-7 days') THEN precip_total ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN date >= date('now', '-30 days') THEN precip_total ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN date >= date('now', '-365 days') THEN precip_total ELSE 0 END), 0)
+			COALESCE(SUM(CASE WHEN SUBSTR(date, 1, 10) >= ? THEN precip_total ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN SUBSTR(date, 1, 10) >= ? THEN precip_total ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN SUBSTR(date, 1, 10) >= ? THEN precip_total ELSE 0 END), 0)
 		FROM daily_summaries
-		WHERE station_id = ? AND date >= date('now', '-365 days')
-	`, stationID).Scan(&result.Week, &result.Month, &result.Year)
+		WHERE station_id = ? AND SUBSTR(date, 1, 10) >= ?
+	`, weekCutoff, monthCutoff, yearCutoff, stationID, yearCutoff).Scan(&result.Week, &result.Month, &result.Year)
 	if err != nil {
 		return nil, err
 	}

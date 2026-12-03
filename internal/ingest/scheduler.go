@@ -706,7 +706,7 @@ func (s *Scheduler) BackfillAirQualityHistory(days int) error {
 }
 
 func (s *Scheduler) RunDailyJobs() error {
-	yesterday := time.Now().AddDate(0, 0, -1)
+	yesterday := time.Now().In(s.loc).AddDate(0, 0, -1)
 	return s.daily.RunAll(yesterday)
 }
 

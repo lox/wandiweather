@@ -220,4 +220,49 @@ func TestComputeDailySummariesInversionUnknownWithoutUpperStation(t *testing.T) 
 	}
 }
 
+func TestComputeDailySummaries_HeatwaveIgnoresFutureDays(t *testing.T) {
+	jobs, s, loc := setupDailyJobsTest(t)
+
+	// Seed two later hot days (>=32°C) so GetRecentDailySummaries would return them
+	// when backfilling an earlier cool day.
+	for _, dayNum := range []int{20, 21} {
+		d := time.Date(2026, time.January, dayNum, 0, 0, 0, 0, time.UTC)
+		if err := s.UpsertDailySummary(models.DailySummary{
+			Date:      d,
+			StationID: "PRIMARY",
+			TempMax:   sql.NullFloat64{Float64: 35, Valid: true},
+			TempMin:   sql.NullFloat64{Float64: 18, Valid: true},
+		}); err != nil {
+			t.Fatalf("upsert hot day %d: %v", dayNum, err)
+		}
+	}
+
+	coolDay := time.Date(2026, time.January, 10, 0, 0, 0, 0, loc)
+	for _, hr := range []int{6, 12, 15} {
+		temp := 12.0
+		if hr >= 12 {
+			temp = 24.0
+		}
+		if err := s.InsertObservation(models.Observation{
+			StationID:  "PRIMARY",
+			ObservedAt: time.Date(2026, time.January, 10, hr, 0, 0, 0, loc).UTC(),
+			Temp:       sql.NullFloat64{Float64: temp, Valid: true},
+		}); err != nil {
+			t.Fatalf("insert cool observation: %v", err)
+		}
+	}
+
+	if err := jobs.ComputeDailySummaries(coolDay); err != nil {
+		t.Fatalf("ComputeDailySummaries: %v", err)
+	}
+
+	prev, err := s.GetPreviousDailySummaries("PRIMARY", time.Date(2026, time.January, 11, 0, 0, 0, 0, time.UTC), 1)
+	if err != nil || len(prev) != 1 {
+		t.Fatalf("GetPreviousDailySummaries = %+v, %v", prev, err)
+	}
+	if prev[0].RegimeHeatwave.Valid && prev[0].RegimeHeatwave.Bool {
+		t.Errorf("cool 24°C day falsely marked regime_heatwave=true due to later hot days in DB")
+	}
+}
+
 func ptr(v float64) *float64 { return &v }
