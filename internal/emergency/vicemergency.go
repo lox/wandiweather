@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lox/wandiweather/internal/htmlutil"
@@ -56,44 +55,46 @@ type Alert struct {
 	Lon         float64
 }
 
-// Client fetches and filters VicEmergency alerts.
+// Feed holds filtered local emergency alerts and district fire danger forecasts
+// extracted from a single VicEmergency GeoJSON fetch.
+type Feed struct {
+	Alerts     []Alert
+	FireDanger []FireDangerForecast
+}
+
+// Client fetches VicEmergency alerts and fire danger ratings from events-geojson.json.
 type Client struct {
-	httpClient *http.Client
-	centerLat  float64
-	centerLon  float64
-	radiusKM   float64
-
-	mu          sync.RWMutex
-	cachedAlerts []Alert
-	lastFetch   time.Time
+	httpClient   *http.Client
+	eventsURL    string
+	centerLat    float64
+	centerLon    float64
+	radiusKM     float64
+	fireDistrict string
+	loc          *time.Location
 }
 
-// NewClient creates a new VicEmergency client centered on a location.
-func NewClient(lat, lon, radiusKM float64) *Client {
+// NewClient creates a new VicEmergency client centered on a location and fire district.
+func NewClient(lat, lon, radiusKM float64, fireDistrict string, loc *time.Location) *Client {
+	if fireDistrict == "" {
+		fireDistrict = DefaultFireDistrict
+	}
+	if loc == nil {
+		loc = melbourneLocation()
+	}
 	return &Client{
-		httpClient: httputil.NewClient(),
-		centerLat:  lat,
-		centerLon:  lon,
-		radiusKM:   radiusKM,
+		httpClient:   httputil.NewClient(),
+		eventsURL:    eventsURL,
+		centerLat:    lat,
+		centerLon:    lon,
+		radiusKM:     radiusKM,
+		fireDistrict: fireDistrict,
+		loc:          loc,
 	}
 }
 
-// Alerts returns cached alerts, fetching fresh data if stale.
-func (c *Client) Alerts(ctx context.Context) ([]Alert, error) {
-	c.mu.RLock()
-	if time.Since(c.lastFetch) < 2*time.Minute && c.cachedAlerts != nil {
-		alerts := c.cachedAlerts
-		c.mu.RUnlock()
-		return alerts, nil
-	}
-	c.mu.RUnlock()
-
-	return c.Fetch(ctx)
-}
-
-// Fetch retrieves fresh alerts from VicEmergency.
-func (c *Client) Fetch(ctx context.Context) ([]Alert, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", eventsURL, nil)
+// Fetch retrieves fresh alerts and district fire danger forecasts from VicEmergency.
+func (c *Client) Fetch(ctx context.Context) (*Feed, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.eventsURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -114,21 +115,10 @@ func (c *Client) Fetch(ctx context.Context) ([]Alert, error) {
 		return nil, fmt.Errorf("decode geojson: %w", err)
 	}
 
-	alerts := c.filterAlerts(geoJSON.Features)
-
-	c.mu.Lock()
-	c.cachedAlerts = alerts
-	c.lastFetch = time.Now()
-	c.mu.Unlock()
-
-	return alerts, nil
-}
-
-// CachedAlerts returns the last fetched alerts without making a network request.
-func (c *Client) CachedAlerts() []Alert {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.cachedAlerts
+	return &Feed{
+		Alerts:     c.filterAlerts(geoJSON.Features),
+		FireDanger: extractFireDanger(geoJSON.Properties, c.fireDistrict, c.loc),
+	}, nil
 }
 
 // filterAlerts processes GeoJSON features and returns relevant alerts.
@@ -137,9 +127,13 @@ func (c *Client) filterAlerts(features []Feature) []Alert {
 	seen := make(map[string]bool)
 
 	for _, f := range features {
-		// Skip non-warning/incident features
+		// Skip non-warning/incident features and district TFB polygons
+		// (Total Fire Bans are handled structurally via properties.conditions).
 		feedType := f.Properties.FeedType
 		if feedType != "warning" && feedType != "incident" {
+			continue
+		}
+		if f.Properties.SourceFeed == "cfa-fdrtfb" || strings.EqualFold(f.Properties.Category2, "Total Fire Ban") {
 			continue
 		}
 

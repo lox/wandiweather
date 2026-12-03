@@ -7,6 +7,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/lox/wandiweather/internal/emergency"
 	"github.com/lox/wandiweather/internal/models"
 )
 
@@ -994,6 +995,43 @@ func TestIngestHealth_Aggregation(t *testing.T) {
 	}
 	if !found {
 		t.Error("Expected health summary for wu/pws/observations/current")
+	}
+}
+
+func TestFireDangerRoundTrip(t *testing.T) {
+	store := setupTestStore(t)
+
+	day := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	fetchedAt := time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC)
+
+	if err := store.UpsertFireDanger(emergency.FireDangerForecast{
+		Date:         day,
+		Rating:       emergency.RatingHigh,
+		TotalFireBan: true,
+		District:     emergency.DefaultFireDistrict,
+	}, fetchedAt); err != nil {
+		t.Fatalf("UpsertFireDanger(true): %v", err)
+	}
+
+	// Overwrite with TotalFireBan=false (same as deploy clearing a stale false-positive row).
+	if err := store.UpsertFireDanger(emergency.FireDangerForecast{
+		Date:         day,
+		Rating:       emergency.RatingHigh,
+		TotalFireBan: false,
+		District:     emergency.DefaultFireDistrict,
+	}, fetchedAt.Add(5*time.Minute)); err != nil {
+		t.Fatalf("UpsertFireDanger(false): %v", err)
+	}
+
+	got, err := store.GetFireDanger(day, emergency.DefaultFireDistrict)
+	if err != nil {
+		t.Fatalf("GetFireDanger: %v", err)
+	}
+	if got.Date.Format("2006-01-02") != "2026-12-03" {
+		t.Errorf("Date = %v, want 2026-12-03", got.Date)
+	}
+	if got.Rating != emergency.RatingHigh || got.TotalFireBan || got.District != emergency.DefaultFireDistrict {
+		t.Errorf("GetFireDanger = %+v, want HIGH TFB=false North East", got)
 	}
 }
 

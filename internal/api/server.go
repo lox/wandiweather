@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lox/wandiweather/internal/ecowitt"
-	"github.com/lox/wandiweather/internal/emergency"
 	"github.com/lox/wandiweather/internal/imagegen"
 	"github.com/lox/wandiweather/internal/store"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -29,14 +28,13 @@ type Server struct {
 	loc             *time.Location
 	tmpl            *template.Template
 	airQuality      airQualityProvider
-	imageCache      *imagegen.Cache
-	imageGen        *imagegen.Generator
-	genMu           sync.Mutex // Prevents concurrent generation of same image
-	emergencyClient *emergency.Client
-	ogImageCache    *imagegen.OGImageCache
-	pushEnabled     bool
-	pushLimiter     pushRateLimiter
-	now             func() time.Time
+	imageCache   *imagegen.Cache
+	imageGen     *imagegen.Generator
+	genMu        sync.Mutex // Prevents concurrent generation of same image
+	ogImageCache *imagegen.OGImageCache
+	pushEnabled  bool
+	pushLimiter  pushRateLimiter
+	now          func() time.Time
 }
 
 // NewServer creates a new Server instance.
@@ -55,21 +53,16 @@ func NewServer(store *store.Store, port string, loc *time.Location, airQuality a
 		imageGen = gen
 	}
 
-	// Initialize VicEmergency client for Wandiligong area (fetch up to max watch radius;
-	// web/widget UI filters to DefaultRadiusKM while APNs watches honor per-device radius).
-	emergencyClient := emergency.NewClient(-36.794, 146.977, emergency.MaxWatchRadiusKM)
-
 	return &Server{
-		store:           store,
-		port:            port,
-		loc:             loc,
-		tmpl:            tmpl,
-		airQuality:      airQuality,
-		imageCache:      imagegen.NewCache(imageCacheDir),
-		imageGen:        imageGen,
-		emergencyClient: emergencyClient,
-		ogImageCache:    imagegen.NewOGImageCache(5 * time.Minute),
-		now:             time.Now,
+		store:        store,
+		port:         port,
+		loc:          loc,
+		tmpl:         tmpl,
+		airQuality:   airQuality,
+		imageCache:   imagegen.NewCache(imageCacheDir),
+		imageGen:     imageGen,
+		ogImageCache: imagegen.NewOGImageCache(5 * time.Minute),
+		now:          time.Now,
 	}
 }
 
@@ -94,11 +87,6 @@ func (s *Server) ImageCache() *imagegen.Cache {
 // between the HTTP handler and scheduler to prevent duplicate API calls.
 func (s *Server) ImageGenMutex() *sync.Mutex {
 	return &s.genMu
-}
-
-// EmergencyClient returns the VicEmergency client for use by the scheduler.
-func (s *Server) EmergencyClient() *emergency.Client {
-	return s.emergencyClient
 }
 
 // SetPushEnabled marks whether APNs Live Activity delivery is configured on this server.

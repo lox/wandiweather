@@ -10,7 +10,6 @@ import (
 
 	"github.com/lox/wandiweather/internal/ecowitt"
 	"github.com/lox/wandiweather/internal/emergency"
-	"github.com/lox/wandiweather/internal/firedanger"
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/imagegen"
 	"github.com/lox/wandiweather/internal/models"
@@ -32,11 +31,11 @@ type Scheduler struct {
 	imageGen         *imagegen.Generator
 	imageCache       *imagegen.Cache
 	imageGenMu       *sync.Mutex // Shared with server to prevent duplicate API calls
-	airQualityClient *ecowitt.Client
-	emergencyClient  *emergency.Client
-	fireDangerClient *firedanger.Client
-	onDataUpdated    func(context.Context)
-	cron             *cron.Cron
+	airQualityClient     *ecowitt.Client
+	emergencyClient      *emergency.Client
+	lastLoggedFireDanger string
+	onDataUpdated        func(context.Context)
+	cron                 *cron.Cron
 }
 
 func NewScheduler(store *store.Store, pws *PWS, forecast *ForecastClient, stationIDs []string, loc *time.Location) *Scheduler {
@@ -58,14 +57,9 @@ func NewScheduler(store *store.Store, pws *PWS, forecast *ForecastClient, statio
 	}
 }
 
-// SetEmergencyClient configures the scheduler to poll for emergency alerts.
+// SetEmergencyClient configures the scheduler to poll VicEmergency for alerts and fire danger ratings.
 func (s *Scheduler) SetEmergencyClient(client *emergency.Client) {
 	s.emergencyClient = client
-}
-
-// SetFireDangerClient configures the scheduler to poll for fire danger ratings.
-func (s *Scheduler) SetFireDangerClient(client *firedanger.Client) {
-	s.fireDangerClient = client
 }
 
 // SetImageGenerator configures the scheduler to pre-generate weather images after forecast ingestion.
@@ -110,8 +104,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	s.ingestForecasts()
 	s.ingestBOMHourlyForecasts()
 	s.ingestOpenMeteoForecasts()
-	s.ingestAlerts()
-	s.ingestFireDanger()
+	s.ingestEmergency()
 	s.checkWeatherImage()
 	s.notifyDataUpdated(ctx)
 
@@ -159,12 +152,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 	// Interval-based tickers for frequent polling
 	obsTicker := time.NewTicker(s.obsInterval)
-	alertTicker := time.NewTicker(5 * time.Minute)
-	fdrTicker := time.NewTicker(30 * time.Minute)
+	emergencyTicker := time.NewTicker(5 * time.Minute)
 	imageTicker := time.NewTicker(1 * time.Hour)
 	defer obsTicker.Stop()
-	defer alertTicker.Stop()
-	defer fdrTicker.Stop()
+	defer emergencyTicker.Stop()
 	defer imageTicker.Stop()
 
 	for {
@@ -177,11 +168,8 @@ func (s *Scheduler) Run(ctx context.Context) {
 			s.ingestObservations()
 			s.ingestAirQuality()
 			s.notifyDataUpdated(ctx)
-		case <-alertTicker.C:
-			s.ingestAlerts()
-			s.notifyDataUpdated(ctx)
-		case <-fdrTicker.C:
-			s.ingestFireDanger()
+		case <-emergencyTicker.C:
+			s.ingestEmergency()
 			s.notifyDataUpdated(ctx)
 		case <-imageTicker.C:
 			s.checkWeatherImage()
@@ -490,39 +478,7 @@ func (s *Scheduler) currentSmokeLevel(now time.Time) forecast.SmokeLevel {
 	return forecast.SmokeLevelFromAirQuality(reading.RealTimeAQI, reading.HasRealTimeAQI, reading.PM25)
 }
 
-func (s *Scheduler) ingestFireDanger() {
-	if s.fireDangerClient == nil {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	forecasts, err := s.fireDangerClient.Fetch(ctx)
-	if err != nil {
-		log.Printf("scheduler: fetch fire danger: %v", err)
-		return
-	}
-
-	now := time.Now()
-	for _, f := range forecasts {
-		if err := s.store.UpsertFireDanger(f, now); err != nil {
-			log.Printf("scheduler: upsert fire danger %s: %v", f.Date.Format("2006-01-02"), err)
-		}
-	}
-
-	if len(forecasts) > 0 {
-		// Log today's rating
-		today := forecasts[0]
-		tfb := ""
-		if today.TotalFireBan {
-			tfb = " [TOTAL FIRE BAN]"
-		}
-		log.Printf("scheduler: fire danger %s: %s%s", today.Date.Format("Mon"), today.Rating, tfb)
-	}
-}
-
-func (s *Scheduler) ingestAlerts() {
+func (s *Scheduler) ingestEmergency() {
 	if s.emergencyClient == nil {
 		return
 	}
@@ -530,24 +486,42 @@ func (s *Scheduler) ingestAlerts() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	alerts, err := s.emergencyClient.Fetch(ctx)
+	feed, err := s.emergencyClient.Fetch(ctx)
 	if err != nil {
-		log.Printf("scheduler: fetch alerts: %v", err)
+		log.Printf("scheduler: fetch emergency feed: %v", err)
 		return
 	}
 
 	now := time.Now()
 	inserted := 0
-	for _, alert := range alerts {
+	for _, alert := range feed.Alerts {
 		if err := s.store.UpsertAlert(alert, now); err != nil {
 			log.Printf("scheduler: upsert alert %s: %v", alert.ID, err)
 			continue
 		}
 		inserted++
 	}
-
-	if len(alerts) > 0 {
+	if len(feed.Alerts) > 0 {
 		log.Printf("scheduler: stored %d emergency alerts", inserted)
+	}
+
+	for _, f := range feed.FireDanger {
+		if err := s.store.UpsertFireDanger(f, now); err != nil {
+			log.Printf("scheduler: upsert fire danger %s: %v", f.Date.Format("2006-01-02"), err)
+		}
+	}
+
+	if len(feed.FireDanger) > 0 {
+		today := feed.FireDanger[0]
+		tfb := ""
+		if today.TotalFireBan {
+			tfb = " [TOTAL FIRE BAN]"
+		}
+		summary := fmt.Sprintf("%s: %s%s", today.Date.Format("2006-01-02"), today.Rating, tfb)
+		if summary != s.lastLoggedFireDanger {
+			s.lastLoggedFireDanger = summary
+			log.Printf("scheduler: fire danger %s: %s%s", today.Date.Format("Mon"), today.Rating, tfb)
+		}
 	}
 }
 
@@ -628,8 +602,7 @@ func (s *Scheduler) IngestOnce() error {
 	s.ingestForecasts()
 	s.ingestBOMHourlyForecasts()
 	s.ingestOpenMeteoForecasts()
-	s.ingestAlerts()
-	s.ingestFireDanger()
+	s.ingestEmergency()
 	return nil
 }
 

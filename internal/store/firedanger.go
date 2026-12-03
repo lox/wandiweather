@@ -3,11 +3,11 @@ package store
 import (
 	"time"
 
-	"github.com/lox/wandiweather/internal/firedanger"
+	"github.com/lox/wandiweather/internal/emergency"
 )
 
 // UpsertFireDanger inserts or updates a fire danger rating.
-func (s *Store) UpsertFireDanger(f firedanger.DayForecast, fetchedAt time.Time) error {
+func (s *Store) UpsertFireDanger(f emergency.FireDangerForecast, fetchedAt time.Time) error {
 	_, err := s.db.Exec(`
 		INSERT INTO fire_danger_ratings (date, district, rating, total_fire_ban, fetched_at)
 		VALUES (?, ?, ?, ?, ?)
@@ -20,22 +20,24 @@ func (s *Store) UpsertFireDanger(f firedanger.DayForecast, fetchedAt time.Time) 
 }
 
 // GetFireDanger returns the fire danger rating for a specific date and district.
-func (s *Store) GetFireDanger(date time.Time, district string) (*firedanger.DayForecast, error) {
+func (s *Store) GetFireDanger(date time.Time, district string) (*emergency.FireDangerForecast, error) {
 	row := s.db.QueryRow(`
 		SELECT date, district, rating, total_fire_ban
 		FROM fire_danger_ratings
 		WHERE date = ? AND district = ?
 	`, date.Format("2006-01-02"), district)
 
-	var f firedanger.DayForecast
+	var f emergency.FireDangerForecast
 	var dateStr string
 	var rating string
 	if err := row.Scan(&dateStr, &f.District, &rating, &f.TotalFireBan); err != nil {
 		return nil, err
 	}
 
-	f.Rating = firedanger.Rating(rating)
+	f.Rating = emergency.FireDangerRating(rating)
 	if t, err := time.Parse("2006-01-02", dateStr); err == nil {
+		f.Date = t
+	} else if t, err := time.Parse(time.RFC3339, dateStr); err == nil {
 		f.Date = t
 	}
 
@@ -43,7 +45,7 @@ func (s *Store) GetFireDanger(date time.Time, district string) (*firedanger.DayF
 }
 
 // GetTodayFireDanger returns today's fire danger rating for the default district.
-func (s *Store) GetTodayFireDanger(loc *time.Location) (*firedanger.DayForecast, error) {
+func (s *Store) GetTodayFireDanger(loc *time.Location) (*emergency.FireDangerForecast, error) {
 	today := time.Now().In(loc)
-	return s.GetFireDanger(today, "North East")
+	return s.GetFireDanger(today, emergency.DefaultFireDistrict)
 }

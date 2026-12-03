@@ -3,7 +3,6 @@ package api
 import (
 	"github.com/lox/wandiweather/internal/ecowitt"
 	"github.com/lox/wandiweather/internal/emergency"
-	"github.com/lox/wandiweather/internal/firedanger"
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/models"
 	"github.com/lox/wandiweather/internal/store"
@@ -31,7 +30,7 @@ type CurrentData struct {
 	Moon           *MoonData
 	Alerts         []emergency.Alert
 	UrgentAlerts   []emergency.Alert
-	FireDanger     *firedanger.DayForecast
+	FireDanger     *emergency.FireDangerForecast
 	HasValleyTemp  bool                      `json:"-"`
 	BaseCondition  forecast.WeatherCondition `json:"-"`
 	ConditionLabel string                    `json:"-"`
