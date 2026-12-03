@@ -7,7 +7,10 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
-const bomDailyAPISource = "bom_daily_api"
+const (
+	bomDailyAPISource        = "bom_daily_api"
+	wandiligongBOMLocationID = "r32wbd"
+)
 
 type DayActuals struct {
 	TempMax   sql.NullFloat64
@@ -172,8 +175,9 @@ func (s *Store) GetBiasStatsFromVerification(windowDays int) ([]BiasRow, error) 
 		JOIN forecasts f ON v.forecast_id = f.id
 		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 		  AND (v.bias_temp_max IS NOT NULL OR v.bias_temp_min IS NOT NULL)
+		  AND (f.source != '`+bomDailyAPISource+`' OR f.location_id IS NULL OR f.location_id = '' OR f.location_id = ?)
 		GROUP BY f.source, f.day_of_forecast
-	`, cutoff)
+	`, cutoff, wandiligongBOMLocationID)
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +219,29 @@ func (s *Store) UpsertCorrectionStats(stats CorrectionStats) error {
 			updated_at = excluded.updated_at
 	`, stats.Source, stats.Target, stats.DayOfForecast, stats.Regime, stats.WindowDays, stats.SampleSize, stats.MeanBias, stats.MAE, stats.UpdatedAt)
 	return err
+}
+
+// ReplaceCorrectionStatsForRegime atomically replaces all correction stats rows for a regime
+// so stale rows for retired sources or relocated feeds do not linger.
+func (s *Store) ReplaceCorrectionStatsForRegime(regime string, stats []CorrectionStats) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`DELETE FROM forecast_correction_stats WHERE regime = ?`, regime); err != nil {
+		return err
+	}
+	for _, st := range stats {
+		if _, err := tx.Exec(`
+			INSERT INTO forecast_correction_stats (source, target, day_of_forecast, regime, window_days, sample_size, mean_bias, mae, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, st.Source, st.Target, st.DayOfForecast, regime, st.WindowDays, st.SampleSize, st.MeanBias, st.MAE, st.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetCorrectionStats(source, target string, dayOfForecast int) (*CorrectionStats, error) {

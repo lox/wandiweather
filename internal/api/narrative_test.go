@@ -148,6 +148,18 @@ func TestChooseTemps(t *testing.T) {
 			wantHave: true,
 		},
 		{
+			name: "corrected BOM beats corrected WU for max while corrected WU beats corrected BOM for min",
+			day: &ForecastDay{
+				BOMCorrectedMax: ptr(28),
+				BOMCorrectedMin: ptr(12),
+				WUCorrectedMax:  ptr(31),
+				WUCorrectedMin:  ptr(9),
+			},
+			wantHi:   28,
+			wantLo:   9,
+			wantHave: true,
+		},
+		{
 			name: "corrected BOM beats raw WU",
 			day: &ForecastDay{
 				BOMCorrectedMax: ptr(33),
@@ -162,10 +174,14 @@ func TestChooseTemps(t *testing.T) {
 			wantHave: true,
 		},
 		{
-			name: "corrected WU temps",
+			name: "corrected WU beats raw BOM during BOM warmup",
 			day: &ForecastDay{
 				WUCorrectedMax: ptr(35),
 				WUCorrectedMin: ptr(11),
+				BOM: &models.Forecast{
+					TempMax: sql.NullFloat64{Float64: 30, Valid: true},
+					TempMin: sql.NullFloat64{Float64: 8, Valid: true},
+				},
 				WU: &models.Forecast{
 					TempMax: sql.NullFloat64{Float64: 29, Valid: true},
 					TempMin: sql.NullFloat64{Float64: 10, Valid: true},
@@ -173,6 +189,22 @@ func TestChooseTemps(t *testing.T) {
 			},
 			wantHi:   35,
 			wantLo:   11,
+			wantHave: true,
+		},
+		{
+			name: "raw BOM beats raw WU for max while raw WU beats raw BOM for min",
+			day: &ForecastDay{
+				BOM: &models.Forecast{
+					TempMax: sql.NullFloat64{Float64: 28, Valid: true},
+					TempMin: sql.NullFloat64{Float64: 13, Valid: true},
+				},
+				WU: &models.Forecast{
+					TempMax: sql.NullFloat64{Float64: 32, Valid: true},
+					TempMin: sql.NullFloat64{Float64: 10, Valid: true},
+				},
+			},
+			wantHi:   28,
+			wantLo:   10,
 			wantHave: true,
 		},
 		{
@@ -329,6 +361,50 @@ func TestBuildPrecipDisplayFallsBackToLiveBOMSource(t *testing.T) {
 	}, store)
 	if got != "4mm" {
 		t.Fatalf("buildPrecipDisplay() = %q, want WU fallback when daily API range missing", got)
+	}
+
+	// Explicit BOM dry day ("0 mm") must omit precip display and not fall back to stale ranges or WU.
+	store.ranges["bom_daily_api"] = "3 to 8 mm"
+	got = buildPrecipDisplay(&ForecastDay{
+		Date: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
+		BOM: &models.Forecast{
+			Source:      "bom_daily_api",
+			PrecipRange: sql.NullString{String: "0 mm", Valid: true},
+		},
+		WU: &models.Forecast{PrecipAmount: sql.NullFloat64{Float64: 4, Valid: true}},
+	}, store)
+	if got != "" {
+		t.Fatalf("buildPrecipDisplay(0 mm) = %q, want empty string", got)
+	}
+}
+
+func TestFormatPrecipRangeAndDailyPrecipChance(t *testing.T) {
+	rangeCases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{"0 mm", ""},
+		{"0 to 0 mm", ""},
+		{"0 to 1 mm", "0–1mm"},
+		{"3 to 8 mm", "3–8mm"},
+		{"5 mm", "5mm"},
+		{"< 1 mm", "< 1 mm"},
+	}
+	for _, tc := range rangeCases {
+		if got := formatPrecipRange(tc.in); got != tc.want {
+			t.Errorf("formatPrecipRange(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// BOM precip chance takes precedence over WU, with WU fallback when BOM is absent.
+	bomWet := &models.Forecast{PrecipChance: sql.NullInt64{Int64: 60, Valid: true}}
+	wuDry := &models.Forecast{PrecipChance: sql.NullInt64{Int64: 13, Valid: true}}
+	if got, ok := chooseDailyPrecipChance(bomWet, wuDry); !ok || got != 60 {
+		t.Fatalf("chooseDailyPrecipChance(BOM 60, WU 13) = (%d, %v), want (60, true)", got, ok)
+	}
+	if got, ok := chooseDailyPrecipChance(&models.Forecast{}, wuDry); !ok || got != 13 {
+		t.Fatalf("chooseDailyPrecipChance(empty BOM, WU 13) = (%d, %v), want (13, true)", got, ok)
 	}
 }
 

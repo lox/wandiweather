@@ -32,7 +32,6 @@ func melbourneLocation() (*time.Location, error) {
 
 const (
 	bomAPIBaseURL       = "https://api.weather.bom.gov.au/v1"
-	wangarattaGeohash6  = "r3811m"
 	wandiligongGeohash6 = "r32wbd"
 	bomDailyAPISource   = "bom_daily_api"
 	bomHourlyAPISource  = "bom_hourly_api"
@@ -53,7 +52,7 @@ type BOMHourlyAPIClient struct {
 func NewBOMDailyAPIClient(locationID string) *BOMDailyAPIClient {
 	locationID = strings.ToLower(strings.TrimSpace(locationID))
 	if locationID == "" {
-		locationID = wangarattaGeohash6
+		locationID = wandiligongGeohash6
 	}
 
 	return &BOMDailyAPIClient{
@@ -121,12 +120,13 @@ type bomDailyResponse struct {
 }
 
 type bomDailyForecast struct {
-	Date         string   `json:"date"`
-	TempMax      *float64 `json:"temp_max"`
-	TempMin      *float64 `json:"temp_min"`
-	ExtendedText *string  `json:"extended_text"`
-	ShortText    *string  `json:"short_text"`
-	Rain         *bomRain `json:"rain"`
+	Date           string   `json:"date"`
+	TempMax        *float64 `json:"temp_max"`
+	TempMin        *float64 `json:"temp_min"`
+	IconDescriptor *string  `json:"icon_descriptor"`
+	ExtendedText   *string  `json:"extended_text"`
+	ShortText      *string  `json:"short_text"`
+	Rain           *bomRain `json:"rain"`
 }
 
 type bomRain struct {
@@ -269,7 +269,7 @@ func parseBOMDailyAPIForecasts(body []byte, locationID string, fetchedAt time.Ti
 
 		fc.NarrativeShort = trimmedNullString(day.ShortText)
 		fc.NarrativeExtended = trimmedNullString(day.ExtendedText)
-		if narrative := pickNarrative(day.ShortText, day.ExtendedText); narrative != "" {
+		if narrative := pickNarrative(day.ShortText, day.ExtendedText, day.IconDescriptor); narrative != "" {
 			fc.Narrative = sql.NullString{String: narrative, Valid: true}
 		}
 
@@ -426,16 +426,52 @@ func nullFloat64(value *float64) sql.NullFloat64 {
 	return sql.NullFloat64{Float64: *value, Valid: true}
 }
 
-func pickNarrative(shortText, extendedText *string) string {
+func pickNarrative(shortText, extendedText, iconDescriptor *string) string {
 	if shortText != nil {
 		if s := strings.TrimSpace(*shortText); s != "" {
 			return s
 		}
 	}
 	if extendedText != nil {
-		return strings.TrimSpace(*extendedText)
+		if s := firstSentence(strings.TrimSpace(*extendedText)); s != "" {
+			return s
+		}
+	}
+	if iconDescriptor != nil {
+		return iconDescriptorNarrative(*iconDescriptor)
 	}
 	return ""
+}
+
+func firstSentence(s string) string {
+	if s == "" {
+		return ""
+	}
+	if idx := strings.Index(s, ". "); idx >= 0 {
+		return strings.TrimSpace(s[:idx+1])
+	}
+	return s
+}
+
+func iconDescriptorNarrative(icon string) string {
+	lower := strings.ToLower(strings.TrimSpace(icon))
+	switch lower {
+	case "":
+		return ""
+	case "wind":
+		return "Windy."
+	case "shower":
+		return "Showers."
+	case "light_shower":
+		return "Light showers."
+	case "heavy_shower":
+		return "Heavy showers."
+	case "storm":
+		return "Storms."
+	default:
+		label := strings.ReplaceAll(lower, "_", " ")
+		return strings.ToUpper(label[:1]) + label[1:] + "."
+	}
 }
 
 func buildPrecipRange(min, max *float64, units string) sql.NullString {
