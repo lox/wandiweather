@@ -14,7 +14,6 @@ import (
 
 	"github.com/lox/wandiweather/internal/ecowitt"
 	"github.com/lox/wandiweather/internal/emergency"
-	"github.com/lox/wandiweather/internal/firedanger"
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/models"
 	"github.com/lox/wandiweather/internal/store"
@@ -99,9 +98,9 @@ func TestAPIWidget_ReturnsFlatPayload(t *testing.T) {
 	}
 
 	// Fire danger.
-	if err := st.UpsertFireDanger(firedanger.DayForecast{
+	if err := st.UpsertFireDanger(emergency.FireDangerForecast{
 		Date:         time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC),
-		Rating:       firedanger.RatingHigh,
+		Rating:       emergency.RatingHigh,
 		TotalFireBan: true,
 		District:     "North East",
 	}, now.UTC()); err != nil {
@@ -189,8 +188,8 @@ func TestAPIWidget_ReturnsFlatPayload(t *testing.T) {
 	if got.AirQuality == nil || got.AirQuality.PM25 != 28.5 || got.AirQuality.AQI == nil || *got.AirQuality.AQI != 86 {
 		t.Fatalf("air_quality = %+v, want PM2.5 28.5 / AQI 86", got.AirQuality)
 	}
-	if got.FireDanger == nil || !got.FireDanger.TotalFireBan || got.FireDanger.Rating != string(firedanger.RatingHigh) {
-		t.Fatalf("fire_danger = %+v, want %s + TFB", got.FireDanger, firedanger.RatingHigh)
+	if got.FireDanger == nil || !got.FireDanger.TotalFireBan || got.FireDanger.Rating != string(emergency.RatingHigh) {
+		t.Fatalf("fire_danger = %+v, want %s + TFB", got.FireDanger, emergency.RatingHigh)
 	}
 	if len(got.Alerts) != 1 || !got.Alerts[0].Urgent {
 		t.Fatalf("alerts = %+v, want 1 urgent alert", got.Alerts)

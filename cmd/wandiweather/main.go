@@ -18,7 +18,7 @@ import (
 	"github.com/lox/wandiweather/internal/api"
 	"github.com/lox/wandiweather/internal/apns"
 	"github.com/lox/wandiweather/internal/ecowitt"
-	"github.com/lox/wandiweather/internal/firedanger"
+	"github.com/lox/wandiweather/internal/emergency"
 	"github.com/lox/wandiweather/internal/ingest"
 	"github.com/lox/wandiweather/internal/models"
 	"github.com/lox/wandiweather/internal/store"
@@ -167,11 +167,15 @@ func main() {
 		scheduler.SetImageGenerator(gen, server.ImageCache(), server.ImageGenMutex())
 	}
 
-	// Share emergency client between server and scheduler
-	scheduler.SetEmergencyClient(server.EmergencyClient())
-
-	// Set up fire danger client for North East district
-	scheduler.SetFireDangerClient(firedanger.NewNorthEastClient())
+	// Poll VicEmergency for local alerts (up to MaxWatchRadiusKM; web/widget UI filters to
+	// DefaultRadiusKM while APNs watches honor per-device radius) and North East fire danger.
+	scheduler.SetEmergencyClient(emergency.NewClient(
+		wandiligongLat,
+		wandiligongLon,
+		emergency.MaxWatchRadiusKM,
+		emergency.DefaultFireDistrict,
+		loc,
+	))
 
 	// Configure optional APNs Live Activity push delivery
 	apnsClient, err := apns.NewClientFromEnv()

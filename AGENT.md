@@ -88,7 +88,7 @@ Forecast fetching uses `robfig/cron` for fixed-time collection (Melbourne timezo
 | :05 hourly | BOM hourly forecast (`bom_hourly_api`, Wandiligong `r32wbd`) |
 | :20 hourly | Open-Meteo shadow forecasts (`open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless`), stored only when a new model run is available |
 
-Observations poll every 5 minutes. Alerts poll every 5 minutes. Fire danger polls every 30 minutes.
+Observations poll every 5 minutes. Alerts and fire danger poll every 5 minutes (VicEmergency GeoJSON).
 
 ## Data Collection (ML-Ready)
 

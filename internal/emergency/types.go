@@ -4,8 +4,29 @@ import "encoding/json"
 
 // GeoJSON represents the VicEmergency events feed structure.
 type GeoJSON struct {
-	Type     string    `json:"type"`
-	Features []Feature `json:"features"`
+	Type       string            `json:"type"`
+	Properties GeoJSONProperties `json:"properties"`
+	Features   []Feature         `json:"features"`
+}
+
+// GeoJSONProperties holds top-level metadata and statewide conditions from VicEmergency.
+type GeoJSONProperties struct {
+	Conditions  *Conditions `json:"conditions,omitempty"`
+	LastUpdated string      `json:"lastUpdated,omitempty"`
+}
+
+// Conditions holds per-district Fire Danger Ratings and Total Fire Ban status.
+type Conditions struct {
+	FDR       map[string]string   `json:"fdr"`
+	TFB       map[string]string   `json:"tfb"`
+	Forecasts []ConditionForecast `json:"forecasts"`
+}
+
+// ConditionForecast holds one day of per-district fire danger and TFB status.
+type ConditionForecast struct {
+	Date string            `json:"date"`
+	FDR  map[string]string `json:"fdr"`
+	TFB  map[string]string `json:"tfb"`
 }
 
 // Feature represents a single emergency event.
