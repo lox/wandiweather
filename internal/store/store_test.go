@@ -1233,3 +1233,133 @@ func TestGetRainVerificationStats_UsesBOMMidpointAndChance(t *testing.T) {
 		t.Errorf("MAEPrecip = %v, want 0.0 (midpoint of 5..15 vs actual 10)", got.MAEPrecip)
 	}
 }
+
+func TestGetVerificationForecastsPrefersWandiligongOverWangaratta(t *testing.T) {
+	store := setupTestStore(t)
+	loc, _ := time.LoadLocation("Australia/Melbourne")
+	store.loc = loc
+
+	validDate := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	// Earlier Wangaratta fetch vs later Wandiligong fetch, both before validDate midnight.
+	wangFetch := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+	wandiFetch := time.Date(2026, 12, 3, 2, 0, 0, 0, time.UTC)
+
+	if err := store.InsertForecast(models.Forecast{
+		Source:        "bom_daily_api",
+		FetchedAt:     wangFetch,
+		ValidDate:     validDate,
+		DayOfForecast: 1,
+		TempMax:       sql.NullFloat64{Float64: 34, Valid: true},
+		LocationID:    sql.NullString{String: "r3811m", Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertForecast Wangaratta: %v", err)
+	}
+	if err := store.InsertForecast(models.Forecast{
+		Source:        "bom_daily_api",
+		FetchedAt:     wandiFetch,
+		ValidDate:     validDate,
+		DayOfForecast: 1,
+		TempMax:       sql.NullFloat64{Float64: 29, Valid: true},
+		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertForecast Wandiligong: %v", err)
+	}
+
+	got, err := store.GetVerificationForecasts(validDate)
+	if err != nil {
+		t.Fatalf("GetVerificationForecasts: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("len(got) = %d, want 1", len(got))
+	}
+	if got[0].LocationID.String != "r32wbd" || got[0].TempMax.Float64 != 29 {
+		t.Fatalf("got = %+v, want Wandiligong r32wbd 29°C", got[0])
+	}
+
+	// Historical date with only Wangaratta still verifies cleanly.
+	histDate := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
+	if err := store.InsertForecast(models.Forecast{
+		Source:        "bom_daily_api",
+		FetchedAt:     time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC),
+		ValidDate:     histDate,
+		DayOfForecast: 1,
+		TempMax:       sql.NullFloat64{Float64: 15, Valid: true},
+		LocationID:    sql.NullString{String: "r3811m", Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertForecast historical: %v", err)
+	}
+	histGot, err := store.GetVerificationForecasts(histDate)
+	if err != nil {
+		t.Fatalf("GetVerificationForecasts historical: %v", err)
+	}
+	if len(histGot) != 1 || histGot[0].LocationID.String != "r3811m" {
+		t.Fatalf("historical got = %+v, want fallback to r3811m", histGot)
+	}
+}
+
+func TestGetBiasStatsExcludesWangarattaBOMDailyAPI(t *testing.T) {
+	store := setupTestStore(t)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	day1 := today.AddDate(0, 0, -2)
+	day2 := today.AddDate(0, 0, -1)
+
+	insertVerified := func(source, locID string, validDate time.Time, biasMax float64) {
+		t.Helper()
+		fc := models.Forecast{
+			Source:        source,
+			FetchedAt:     validDate.Add(-12 * time.Hour),
+			ValidDate:     validDate,
+			DayOfForecast: 1,
+			TempMax:       sql.NullFloat64{Float64: 25, Valid: true},
+		}
+		if locID != "" {
+			fc.LocationID = sql.NullString{String: locID, Valid: true}
+		}
+		if err := store.InsertForecast(fc); err != nil {
+			t.Fatalf("InsertForecast: %v", err)
+		}
+		fcs, err := store.GetForecastsForDate(validDate)
+		if err != nil || len(fcs) == 0 {
+			t.Fatalf("GetForecastsForDate: %v", err)
+		}
+		var id int64
+		for _, f := range fcs {
+			if f.Source == source && f.LocationID.String == locID {
+				id = f.ID
+				break
+			}
+		}
+		if id == 0 {
+			t.Fatalf("could not find inserted forecast %s/%s", source, locID)
+		}
+		if err := store.InsertForecastVerification(models.ForecastVerification{
+			ForecastID:  id,
+			ValidDate:   validDate,
+			BiasTempMax: sql.NullFloat64{Float64: biasMax, Valid: true},
+		}); err != nil {
+			t.Fatalf("InsertForecastVerification: %v", err)
+		}
+	}
+
+	// Wangaratta r3811m (+4.0°C hot bias) must be excluded; Wandiligong r32wbd (-0.5°C) included.
+	insertVerified("bom_daily_api", "r3811m", day1, 4.0)
+	insertVerified("bom_daily_api", "r32wbd", day2, -0.5)
+	insertVerified("wu", "", day2, 1.5)
+
+	rows, err := store.GetBiasStatsFromVerification(30)
+	if err != nil {
+		t.Fatalf("GetBiasStatsFromVerification: %v", err)
+	}
+	bySource := make(map[string]BiasRow)
+	for _, r := range rows {
+		bySource[r.Source] = r
+	}
+	bomRow, ok := bySource["bom_daily_api"]
+	if !ok || bomRow.CountMax != 1 || bomRow.AvgBiasMax != -0.5 {
+		t.Fatalf("bom_daily_api bias row = %+v (ok=%v), want CountMax=1 AvgBiasMax=-0.5", bomRow, ok)
+	}
+	wuRow, ok := bySource["wu"]
+	if !ok || wuRow.CountMax != 1 || wuRow.AvgBiasMax != 1.5 {
+		t.Fatalf("wu bias row = %+v (ok=%v), want CountMax=1 AvgBiasMax=1.5", wuRow, ok)
+	}
+}

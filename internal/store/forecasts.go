@@ -121,24 +121,24 @@ func (s *Store) GetVerificationForecasts(validDate time.Time) ([]models.Forecast
 	cutoff := time.Date(validDate.Year(), validDate.Month(), validDate.Day(), 0, 0, 0, 0, s.loc).UTC()
 
 	rows, err := s.db.Query(`
-		SELECT f.id, f.source, f.fetched_at, f.valid_date, f.day_of_forecast,
-		       f.temp_max, f.temp_min, f.humidity, f.precip_chance, f.precip_amount, f.precip_range,
-		       f.precip_min, f.precip_max, f.precip_units,
-		       f.wind_speed, f.wind_dir, f.narrative, f.narrative_short, f.narrative_extended, f.location_id
-		FROM forecasts f
-		INNER JOIN (
-			SELECT source, day_of_forecast, MIN(fetched_at) as first_fetch
+		WITH ranked AS (
+			SELECT `+forecastSelectColumns+`,
+			       ROW_NUMBER() OVER (
+			           PARTITION BY source, day_of_forecast
+			           ORDER BY
+			               CASE WHEN source = '`+bomDailyAPISource+`' AND location_id = ? THEN 0 ELSE 1 END,
+			               fetched_at ASC
+			       ) AS rn
 			FROM forecasts
 			WHERE SUBSTR(valid_date, 1, 10) = ?
 			  AND fetched_at < ?
 			  AND temp_max IS NOT NULL
-			GROUP BY source, day_of_forecast
-		) sel ON f.source = sel.source 
-		     AND f.day_of_forecast = sel.day_of_forecast 
-		     AND f.fetched_at = sel.first_fetch
-		WHERE SUBSTR(f.valid_date, 1, 10) = ?
-		ORDER BY f.source, f.day_of_forecast
-	`, dateStr, cutoff, dateStr)
+		)
+		SELECT `+forecastSelectColumns+`
+		FROM ranked
+		WHERE rn = 1
+		ORDER BY source, day_of_forecast
+	`, wandiligongBOMLocationID, dateStr, cutoff)
 	if err != nil {
 		return nil, err
 	}

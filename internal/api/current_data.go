@@ -292,15 +292,15 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 				Explanation:       tempResult.Explanation,
 			}
 
-			// Precip from WU (has more detail)
-			if wuForecast != nil {
-				if wuForecast.PrecipChance.Valid {
-					tf.PrecipChance = wuForecast.PrecipChance.Int64
-					tf.HasPrecip = wuForecast.PrecipChance.Int64 > 10
-				}
-				if wuForecast.PrecipAmount.Valid {
-					tf.PrecipAmount = wuForecast.PrecipAmount.Float64
-				}
+			// Prefer BOM daily rain chance/amount (Wandiligong), falling back to WU
+			if chance, ok := chooseDailyPrecipChance(bomForecast, wuForecast); ok {
+				tf.PrecipChance = chance
+				tf.HasPrecip = chance > 10
+			}
+			if bomForecast != nil && bomForecast.PrecipAmount.Valid {
+				tf.PrecipAmount = bomForecast.PrecipAmount.Float64
+			} else if wuForecast != nil && wuForecast.PrecipAmount.Valid {
+				tf.PrecipAmount = wuForecast.PrecipAmount.Float64
 			}
 
 			// Build narrative
