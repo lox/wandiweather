@@ -20,7 +20,7 @@ const (
 	maxPushBodyBytes     = 8 * 1024
 	maxDeviceIDLen       = 128
 	maxHexTokenLen       = 512
-	maxRegisteredDevices = 256
+	maxRegisteredDevices = 10000
 	pushRateLimitPerMin  = 30
 )
 

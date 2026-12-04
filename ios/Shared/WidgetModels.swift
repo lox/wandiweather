@@ -622,10 +622,10 @@ public extension WidgetResponse {
                 midAvg: 0,
                 upperAvg: 11.8,
                 stations: [
-                    WidgetStation(id: "IWANDI23", name: "Wandiligong (Primary)", elevation: 386, tier: "valley_floor", temp: 8.4),
-                    WidgetStation(id: "IWANDI25", name: "Wandiligong (Shade)", elevation: 386, tier: "valley_floor", temp: 8.6),
-                    WidgetStation(id: "IBRIGH180", name: "Bright", elevation: 313, tier: "valley_floor", temp: 8.5),
-                    WidgetStation(id: "ISMOKO2", name: "Smoko", elevation: 464, tier: "upper", temp: 11.8)
+                    WidgetStation(id: "IWANDI25", name: "Wandiligong (Primary)", elevation: 386, tier: "valley_floor", temp: 8.4),
+                    WidgetStation(id: "IBRIGH180", name: "Bright", elevation: 313, tier: "valley_floor", temp: 8.6),
+                    WidgetStation(id: "ISMOKO2", name: "Smoko", elevation: 464, tier: "upper", temp: 11.8),
+                    WidgetStation(id: "IWANDI23", name: "Wandiligong (WH26)", elevation: 386, tier: "reference", temp: 9.8)
                 ]
             ),
             airQuality: WidgetAirQuality(

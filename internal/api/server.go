@@ -102,6 +102,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/accuracy", s.handleAccuracy)
 	mux.HandleFunc("/data", s.handleData)
+	mux.HandleFunc("/privacy", s.handlePrivacy)
+	mux.HandleFunc("/support", s.handleSupport)
 	mux.HandleFunc("/health", s.handleHealth)
 
 	// Partials (HTMX)

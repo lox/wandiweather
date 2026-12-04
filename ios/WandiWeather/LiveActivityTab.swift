@@ -120,7 +120,7 @@ struct WatchesTab: View {
                 return ("bolt.badge.checkmark.fill", Color(hex: "#22c55e"), "Auto-push live: server starts, updates every 5m, and ends watches while locked.")
             }
             if store.apnsServerConfigured == false {
-                return ("antenna.radiowaves.left.and.right", palette.accentColor, "Preferences synced. Auto-push activates automatically once APNs key is set on server.")
+                return ("bell.badge.fill", palette.accentColor, "Watch preferences saved. Pin any watch below, or enable automatic alerts when valley conditions trigger.")
             }
             return ("bell.badge.fill", palette.accentColor, "Choose which Wandiligong conditions wake Dynamic Island & Lock Screen automatically.")
         }()

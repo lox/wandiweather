@@ -2,14 +2,28 @@ import Foundation
 import UIKit
 
 public struct WandiSnapshot: Sendable {
+    public enum Source: Sendable, Equatable {
+        case live
+        case cached
+        case sample
+    }
+
     public let response: WidgetResponse
     public let watercolorImageData: Data?
-    public let isFallback: Bool
+    public let source: Source
 
-    public init(response: WidgetResponse, watercolorImageData: Data?, isFallback: Bool = false) {
+    public var isFallback: Bool { source != .live }
+
+    public init(response: WidgetResponse, watercolorImageData: Data?, source: Source = .live) {
         self.response = response
         self.watercolorImageData = watercolorImageData
-        self.isFallback = isFallback
+        self.source = source
+    }
+
+    public init(response: WidgetResponse, watercolorImageData: Data?, isFallback: Bool) {
+        self.response = response
+        self.watercolorImageData = watercolorImageData
+        self.source = isFallback ? .cached : .live
     }
 }
 
@@ -18,8 +32,9 @@ public actor WandiAPIClient {
 
     private let session: URLSession
     private let decoder: JSONDecoder
+    private let cacheDirectory: URL?
 
-    public init(session: URLSession? = nil) {
+    public init(session: URLSession? = nil, cacheDirectory: URL? = nil) {
         if let session {
             self.session = session
         } else {
@@ -29,6 +44,7 @@ public actor WandiAPIClient {
             self.session = URLSession(configuration: cfg)
         }
         self.decoder = WandiAPIClient.makeDecoder()
+        self.cacheDirectory = cacheDirectory
     }
 
     private static let iso8601Fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
@@ -48,18 +64,23 @@ public actor WandiAPIClient {
         return dec
     }
 
+    public func loadCachedSnapshot() -> WandiSnapshot? {
+        guard let cached = loadCachedResponse() else { return nil }
+        let imageData = loadCachedImage(forKey: cached.condition.key)
+        return WandiSnapshot(response: cached, watercolorImageData: imageData, source: .cached)
+    }
+
     public func fetchSnapshot(baseURL: URL = WidgetSharedStore.baseURL, hourlyHours: Int = 24) async -> WandiSnapshot {
         do {
             let response = try await fetchWidgetResponse(baseURL: baseURL, hourlyHours: hourlyHours)
             saveCachedResponse(response)
             let imageData = await fetchWatercolorImage(baseURL: baseURL, response: response)
-            return WandiSnapshot(response: response, watercolorImageData: imageData, isFallback: false)
+            return WandiSnapshot(response: response, watercolorImageData: imageData, source: .live)
         } catch {
-            if let cached = loadCachedResponse() {
-                let imageData = loadCachedImage(forKey: cached.condition.key)
-                return WandiSnapshot(response: cached, watercolorImageData: imageData, isFallback: true)
+            if let cached = loadCachedSnapshot() {
+                return cached
             }
-            return WandiSnapshot(response: .sample, watercolorImageData: nil, isFallback: true)
+            return WandiSnapshot(response: .sample, watercolorImageData: nil, source: .sample)
         }
     }
 
@@ -122,7 +143,7 @@ public actor WandiAPIClient {
     // MARK: - Local Cache
 
     private func ensureCacheDir() -> URL {
-        let dir = WidgetSharedStore.cacheDirectory
+        let dir = cacheDirectory ?? WidgetSharedStore.cacheDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

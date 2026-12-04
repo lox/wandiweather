@@ -46,8 +46,9 @@ final class WandiWeatherTests: XCTestCase {
             "mid_avg": 0,
             "upper_avg": 15.4,
             "stations": [
-              { "id": "IWANDI23", "name": "Wandiligong (Primary)", "elevation": 386, "tier": "valley_floor", "temp": 12.5 },
-              { "id": "ISMOKO2", "name": "Smoko", "elevation": 464, "tier": "upper", "temp": 15.4 }
+              { "id": "IWANDI25", "name": "Wandiligong (Primary)", "elevation": 386, "tier": "valley_floor", "temp": 12.5 },
+              { "id": "ISMOKO2", "name": "Smoko", "elevation": 464, "tier": "upper", "temp": 15.4 },
+              { "id": "IWANDI23", "name": "Wandiligong (WH26)", "elevation": 386, "tier": "reference", "temp": 15.1 }
             ]
           },
           "air_quality": {
@@ -136,7 +137,8 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(sample.recommendedLiveActivityKind, .rain)
         XCTAssertTrue(sample.statusPills.contains(where: { $0.tone == .inversion }))
         XCTAssertEqual(sample.inversion?.elevationTiers.map(\.id), ["valley_floor", "upper"])
-        XCTAssertEqual(sample.inversion?.elevationTiers.first?.elevationLabel, "~362m")
+        // Reference-tier IWANDI23 is excluded from valley floor elevation averaging: avg(386, 313) = 350m.
+        XCTAssertEqual(sample.inversion?.elevationTiers.first?.elevationLabel, "~350m")
         XCTAssertEqual(sample.inversion?.elevationTiers.last?.title, "Smoko")
         XCTAssertEqual(sample.inversion?.elevationTiers.last?.elevationLabel, "464m")
     }
@@ -251,9 +253,10 @@ final class WandiWeatherTests: XCTestCase {
             midAvg: 0.0,
             upperAvg: 1.5,
             stations: [
-                WidgetStation(id: "IWANDI23", name: "Wandiligong (Primary)", elevation: 386, tier: "valley_floor", temp: -2.0),
+                WidgetStation(id: "IWANDI25", name: "Wandiligong (Primary)", elevation: 386, tier: "valley_floor", temp: -2.0),
                 WidgetStation(id: "IMID1", name: "Mid Station", elevation: 430, tier: "mid_slope", temp: 0.0),
-                WidgetStation(id: "ISMOKO2", name: "Smoko", elevation: 464, tier: "upper", temp: 1.5)
+                WidgetStation(id: "ISMOKO2", name: "Smoko", elevation: 464, tier: "upper", temp: 1.5),
+                WidgetStation(id: "IWANDI23", name: "Wandiligong (WH26)", elevation: 386, tier: "reference", temp: 1.2)
             ]
         )
         XCTAssertEqual(freezingMid.elevationTiers.map(\.id), ["valley_floor", "mid_slope", "upper"])
@@ -268,12 +271,26 @@ final class WandiWeatherTests: XCTestCase {
             midAvg: 0.0,
             upperAvg: 9.8,
             stations: [
-                WidgetStation(id: "IWANDI23", name: "Wandiligong (Primary)", elevation: 386, tier: "valley_floor", temp: 10.0),
+                WidgetStation(id: "IWANDI25", name: "Wandiligong (Primary)", elevation: 386, tier: "valley_floor", temp: 10.0),
                 WidgetStation(id: "IMID1", name: "Mid Station", elevation: 430, tier: "mid_slope", temp: nil),
                 WidgetStation(id: "ISMOKO2", name: "Smoko", elevation: 464, tier: "upper", temp: 9.8)
             ]
         )
         XCTAssertEqual(offlineMid.elevationTiers.map(\.id), ["valley_floor", "upper"])
+    }
+
+    func testFetchSnapshotReportsSampleSourceOfflineWithoutCache() async {
+        StubURLProtocol.reset(statusCode: 503)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wandi-offline-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let client = WandiAPIClient(session: URLSession(configuration: config), cacheDirectory: tempDir)
+        let snap = await client.fetchSnapshot(baseURL: URL(string: "https://example.test")!, hourlyHours: 12)
+        XCTAssertEqual(snap.source, .sample)
+        XCTAssertTrue(snap.isFallback)
     }
 
     func testFetchWidgetResponseThrowsOn404WithoutLegacyFallback() async {

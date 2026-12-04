@@ -13,8 +13,9 @@ final class WeatherStore {
 
     var selectedTab: AppTab = .valley
     var showWidgetsSheet = false
-    var snapshot: WandiSnapshot = WandiSnapshot(response: .sample, watercolorImageData: nil, isFallback: true)
+    var snapshot: WandiSnapshot = WandiSnapshot(response: .sample, watercolorImageData: nil, source: .sample)
     var isLoading = false
+    var hasCompletedInitialFetch = false
     var lastFetchAt: Date?
     var statusMessage: String?
     var activeActivityKind: WandiWeatherActivityAttributes.EventKind?
@@ -29,6 +30,10 @@ final class WeatherStore {
     private var latestPushToStartToken: String?
     private var isSyncingPush = false
     private var needsAnotherPushSync = false
+
+    var isInitialLoading: Bool { !hasCompletedInitialFetch && snapshot.source == .sample }
+    var isShowingCachedData: Bool { snapshot.source == .cached }
+    var isUnavailableOffline: Bool { hasCompletedInitialFetch && snapshot.source == .sample }
 
     init() {
         let args = ProcessInfo.processInfo.arguments
@@ -55,11 +60,17 @@ final class WeatherStore {
     func refresh() async {
         isLoading = true
         defer { isLoading = false }
+        if snapshot.source == .sample, let cached = await WandiAPIClient.shared.loadCachedSnapshot() {
+            snapshot = cached
+        }
         let fetched = await WandiAPIClient.shared.fetchSnapshot(hourlyHours: 24)
         snapshot = fetched
-        lastFetchAt = Date()
-        WidgetCenter.shared.reloadAllTimelines()
-        await updateRunningLiveActivities()
+        hasCompletedInitialFetch = true
+        if fetched.source == .live {
+            lastFetchAt = Date()
+            WidgetCenter.shared.reloadAllTimelines()
+            await updateRunningLiveActivities()
+        }
         if let kind = autoStartLiveActivityKind {
             autoStartLiveActivityKind = nil
             await startLiveActivity(kind: kind)

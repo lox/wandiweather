@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Privacy Policy - WandiWeather</title>
+    <style>
+        :root {
+            --bg: {{.Palette.Background}};
+            --card: {{.Palette.Card}};
+            --card-border: {{.Palette.CardBorder}};
+            --text: {{.Palette.Text}};
+            --text-muted: {{.Palette.TextMuted}};
+            --accent: {{.Palette.Accent}};
+            --accent-alt: {{.Palette.AccentAlt}};
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            padding: 1rem;
+            line-height: 1.55;
+        }
+        .container { max-width: 720px; margin: 0 auto; padding-bottom: 2rem; }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.25rem;
+        }
+        h1 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.015em; }
+        .back { color: var(--accent); text-decoration: none; font-size: 0.88rem; font-weight: 500; }
+        .back:hover { text-decoration: underline; }
+        .section-title {
+            font-size: 0.74rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            margin-bottom: 0.55rem;
+            margin-top: 1.35rem;
+        }
+        .section-title:first-of-type { margin-top: 0; }
+        .card {
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
+            padding: 1rem 1.1rem;
+            margin-bottom: 1rem;
+            font-size: 0.92rem;
+        }
+        .card p + p { margin-top: 0.75rem; }
+        ul { margin: 0.5rem 0 0.25rem 1.2rem; }
+        li + li { margin-top: 0.4rem; }
+        a { color: var(--accent); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        code {
+            font-family: 'SF Mono', Monaco, ui-monospace, monospace;
+            font-size: 0.82rem;
+            background: color-mix(in srgb, var(--text) 7%, var(--card));
+            padding: 0.1rem 0.35rem;
+            border-radius: 5px;
+        }
+        .meta {
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            margin-top: 1.5rem;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Privacy Policy</h1>
+            <a class="back" href="/">← Wandiligong</a>
+        </header>
+
+        <div class="section-title">Overview</div>
+        <div class="card">
+            <p>WandiWeather (the iOS app and <code>wandiweather.com</code>) is a community weather service for Wandiligong, Victoria. It is designed to work without user accounts, advertising, third-party analytics, or cross-app tracking.</p>
+        </div>
+
+        <div class="section-title">What Data We Do Not Collect</div>
+        <div class="card">
+            <ul>
+                <li><strong>No accounts or personal profile data:</strong> WandiWeather does not ask for your name, email address, phone number, or login.</li>
+                <li><strong>No location data:</strong> The app displays fixed weather data for Wandiligong, Victoria and never requests access to your device's GPS or location services.</li>
+                <li><strong>No tracking or third-party analytics:</strong> WandiWeather contains no advertising SDKs, analytics trackers, or cross-app identifiers.</li>
+            </ul>
+        </div>
+
+        <div class="section-title">Live Activity Push Data (iOS App)</div>
+        <div class="card">
+            <p>To support optional Dynamic Island and Lock Screen Live Activity alerts (for rain, smoke, VicEmergency notices, and frost/inversions), the iOS app stores and sends a minimal set of technical data to <code>wandiweather.com</code>:</p>
+            <ul>
+                <li>A randomly generated app-installation identifier (<code>device_id</code>) stored locally on your device.</li>
+                <li>Apple Push Notification service (APNs) Live Activity tokens issued by iOS so our server can start and update Live Activities on your device.</li>
+                <li>Your chosen watch toggles and trigger thresholds (for example, rain rate, PM2.5 threshold, emergency alert radius, and frost/inversion settings).</li>
+            </ul>
+            <p>This data is used solely to deliver weather Live Activities, is not linked to your identity, and is never sold or shared with third parties (tokens are transmitted only to Apple's APNs servers for delivery).</p>
+        </div>
+
+        <div class="section-title">Server Logs &amp; Retention</div>
+        <div class="card">
+            <p>Standard web server logs (such as IP address, timestamp, and request path) are processed transiently for reliability and rate limiting.</p>
+            <p>Stored Live Activity push registrations and watch preferences are automatically purged after <strong>90 days of inactivity</strong>. Uninstalling the app stops all refreshes immediately.</p>
+        </div>
+
+        <div class="section-title">Contact &amp; Deletion Requests</div>
+        <div class="card">
+            <p>If you have questions about this privacy policy or want your device's push registration removed earlier, email <a href="mailto:lachlan@ljd.cc">lachlan@ljd.cc</a>. For general help with the app, visit the <a href="/support">Support page</a>.</p>
+        </div>
+
+        <p class="meta">Effective December 2026 · WandiWeather</p>
+    </div>
+</body>
+</html>
