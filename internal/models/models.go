@@ -80,6 +80,10 @@ type Forecast struct {
 	Narrative         sql.NullString
 	NarrativeShort    sql.NullString
 	NarrativeExtended sql.NullString
+	UVMax             sql.NullFloat64
+	UVCategory        sql.NullString
+	UVStartTime       sql.NullTime
+	UVEndTime         sql.NullTime
 	RawJSON           string
 	LocationID        sql.NullString // Geocode (WU) or geohash (BOM)
 }
@@ -110,6 +114,7 @@ const (
 	ForecastMetricWindSpeed    = "wind_speed"
 	ForecastMetricWindGust     = "wind_gust"
 	ForecastMetricWindDir      = "wind_direction"
+	ForecastMetricUV           = "uv"
 )
 
 const (
@@ -117,6 +122,7 @@ const (
 	ForecastUnitMillimetres       = "mm"
 	ForecastUnitCelsius           = "celsius"
 	ForecastUnitKilometresPerHour = "km/h"
+	ForecastUnitIndex             = "index"
 )
 
 type ForecastComponent struct {

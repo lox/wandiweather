@@ -135,6 +135,10 @@ struct ValleyDashboardView: View {
                                 hourlyCard(w: w, palette: palette)
                             }
 
+                            if w.uvSummary.hasDisplayData {
+                                uvCard(w: w, palette: palette)
+                            }
+
                             telemetryGrid(w: w, palette: palette)
 
                             if let inv = w.inversion {
@@ -550,7 +554,108 @@ struct ValleyDashboardView: View {
         let timeStr = WandiClock.hourLabel(pt.time)
         let tempStr = pt.temp.map { String(format: "%.1f°", $0) } ?? "--°"
         let rainStr = pt.precipChance.map { "\($0)% rain" } ?? ""
-        return [timeStr, tempStr, rainStr].filter { !$0.isEmpty }.joined(separator: " · ")
+        let uvStr = pt.uv.flatMap { $0 >= 1 ? "UV \(Int($0.rounded()))" : nil } ?? ""
+        return [timeStr, tempStr, uvStr, rainStr].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    // MARK: - UV Index Card
+
+    private func uvCard(w: WidgetResponse, palette: WidgetPalette) -> some View {
+        let uv = w.uvSummary
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: uv.sfSymbol)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(uv.isNight ? palette.textMutedColor : uv.badgeColor)
+                Text("UV INDEX")
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.6)
+                    .foregroundStyle(palette.textMutedColor)
+                Spacer()
+                Text(uv.badgeLabel)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(uv.badgeColor, in: Capsule())
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(uv.displayValue)
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.textColor)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(uv.adviceText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.textColor)
+                        .lineLimit(1)
+                    if let win = uv.protectionWindowText, !uv.isNight {
+                        Text("Sun protection \(win)")
+                            .font(.caption2)
+                            .foregroundStyle(palette.textMutedColor)
+                    } else if uv.isNight, let tom = uv.tomorrowPeakUV, tom >= 1 {
+                        let r = Int(tom.rounded())
+                        Text("Tomorrow's peak: UV \(r) (\(UVCategory.forIndex(tom).label))")
+                            .font(.caption2)
+                            .foregroundStyle(palette.textMutedColor)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if !uv.isNight, let peak = uv.todayPeakUV {
+                    let peakRounded = Int(peak.rounded())
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("PEAK \(peakRounded)")
+                            .font(.caption.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(UVCategory.forIndex(peak).color)
+                        Text(UVCategory.forIndex(peak).label)
+                            .font(.caption2)
+                            .foregroundStyle(palette.textMutedColor)
+                    }
+                } else if uv.isNight, let obs = uv.observedPeakUV, obs >= 1 {
+                    let obsRounded = Int(obs.rounded())
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("TODAY \(obsRounded)")
+                            .font(.caption.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.textMutedColor)
+                        Text(uv.observedPeakTime ?? UVCategory.forIndex(obs).label)
+                            .font(.caption2)
+                            .foregroundStyle(palette.textMutedColor)
+                    }
+                }
+            }
+
+            UVSpectrumBar(
+                fraction: uv.gaugeFraction,
+                isDimmed: uv.isNight || uv.effectiveIndex == nil,
+                markerBorderColor: palette.cardColor
+            )
+
+            HStack {
+                Text("0 Low")
+                Spacer()
+                Text("3 Mod")
+                Spacer()
+                Text("6 High")
+                Spacer()
+                Text("8 V.High")
+                Spacer()
+                Text("11+ Ext")
+            }
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(palette.textMutedColor)
+        }
+        .padding(14)
+        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
+        )
     }
 
     // MARK: - Telemetry Grid

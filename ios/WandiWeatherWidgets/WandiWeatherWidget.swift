@@ -116,3 +116,49 @@ struct WandiWeatherWidget: Widget {
         .contentMarginsDisabled()
     }
 }
+
+// MARK: - Dedicated Lock Screen UV Widget
+
+struct WandiUVWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: WandiTimelineEntry
+
+    var body: some View {
+        switch family {
+        case .accessoryCircular:
+            LockScreenUVCircularView(response: entry.snapshot.response)
+                .containerBackground(for: .widget) { Color.clear }
+
+        case .accessoryRectangular:
+            LockScreenUVRectangularView(response: entry.snapshot.response)
+                .containerBackground(for: .widget) { Color.clear }
+
+        case .accessoryInline:
+            LockScreenUVInlineView(response: entry.snapshot.response)
+                .containerBackground(for: .widget) { Color.clear }
+
+        default:
+            LockScreenUVCircularView(response: entry.snapshot.response)
+                .containerBackground(for: .widget) { Color.clear }
+        }
+    }
+}
+
+struct WandiUVWidget: Widget {
+    let kind = "WandiUVWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: WandiWidgetConfigIntent.self, provider: WandiTimelineProvider()) { entry in
+            WandiUVWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "wandiweather://dashboard"))
+        }
+        .configurationDisplayName("UV Index")
+        .description("Live Wandiligong UV index, Australian risk level, daily peak, and sun protection window.")
+        .supportedFamilies([
+            .accessoryCircular,
+            .accessoryRectangular,
+            .accessoryInline
+        ])
+        .contentMarginsDisabled()
+    }
+}

@@ -65,24 +65,31 @@ type WidgetCurrent struct {
 	WindSpeed      *float64 `json:"wind_speed,omitempty"`
 	WindGust       *float64 `json:"wind_gust,omitempty"`
 	WindDir        string   `json:"wind_dir,omitempty"`
+	UV             *float64 `json:"uv,omitempty"`
 	PrecipRate     *float64 `json:"precip_rate,omitempty"`
 	PrecipToday    *float64 `json:"precip_today,omitempty"`
 	IsRaining      bool     `json:"is_raining"`
 }
 
 type WidgetToday struct {
-	ForecastMin     *float64 `json:"forecast_min,omitempty"`
-	ForecastMax     *float64 `json:"forecast_max,omitempty"`
-	ObservedMin     *float64 `json:"observed_min,omitempty"`
-	ObservedMax     *float64 `json:"observed_max,omitempty"`
-	ObservedMinTime string   `json:"observed_min_time,omitempty"`
-	ObservedMaxTime string   `json:"observed_max_time,omitempty"`
-	PrecipChance    int64    `json:"precip_chance"`
-	PrecipDisplay   string   `json:"precip_display,omitempty"`
-	Narrative       string   `json:"narrative,omitempty"`
-	NowcastApplied  bool     `json:"nowcast_applied"`
-	Rain7d          *float64 `json:"rain_7d,omitempty"`
-	Rain30d         *float64 `json:"rain_30d,omitempty"`
+	ForecastMin       *float64   `json:"forecast_min,omitempty"`
+	ForecastMax       *float64   `json:"forecast_max,omitempty"`
+	ObservedMin       *float64   `json:"observed_min,omitempty"`
+	ObservedMax       *float64   `json:"observed_max,omitempty"`
+	ObservedMinTime   string     `json:"observed_min_time,omitempty"`
+	ObservedMaxTime   string     `json:"observed_max_time,omitempty"`
+	ObservedMaxUV     *float64   `json:"observed_max_uv,omitempty"`
+	ObservedMaxUVTime string     `json:"observed_max_uv_time,omitempty"`
+	ForecastUVMax     *float64   `json:"forecast_uv_max,omitempty"`
+	UVCategory        string     `json:"uv_category,omitempty"`
+	UVStartTime       *time.Time `json:"uv_start_time,omitempty"`
+	UVEndTime         *time.Time `json:"uv_end_time,omitempty"`
+	PrecipChance      int64      `json:"precip_chance"`
+	PrecipDisplay     string     `json:"precip_display,omitempty"`
+	Narrative         string     `json:"narrative,omitempty"`
+	NowcastApplied    bool       `json:"nowcast_applied"`
+	Rain7d            *float64   `json:"rain_7d,omitempty"`
+	Rain30d           *float64   `json:"rain_30d,omitempty"`
 }
 
 type WidgetInversion struct {
@@ -142,6 +149,8 @@ type WidgetDailyDay struct {
 	PrecipChance  *int64   `json:"precip_chance,omitempty"`
 	PrecipDisplay string   `json:"precip_display,omitempty"`
 	Narrative     string   `json:"narrative,omitempty"`
+	UVMax         *float64 `json:"uv_max,omitempty"`
+	UVCategory    string   `json:"uv_category,omitempty"`
 }
 
 type WidgetMoon struct {
@@ -254,6 +263,10 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 			v := obs.WindGust.Float64
 			wc.WindGust = &v
 		}
+		if obs.UV.Valid {
+			v := obs.UV.Float64
+			wc.UV = &v
+		}
 		if current.HasPrecipRate {
 			v := current.PrecipRate
 			wc.PrecipRate = &v
@@ -281,6 +294,10 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 			maxT := current.TodayForecast.TempMax
 			wt.ForecastMin = &minT
 			wt.ForecastMax = &maxT
+			wt.ForecastUVMax = current.TodayForecast.UVMax
+			wt.UVCategory = current.TodayForecast.UVCategory
+			wt.UVStartTime = current.TodayForecast.UVStartTime
+			wt.UVEndTime = current.TodayForecast.UVEndTime
 			wt.PrecipChance = current.TodayForecast.PrecipChance
 			wt.PrecipDisplay = current.TodayForecast.PrecipDisplay
 			wt.Narrative = current.TodayForecast.Narrative
@@ -296,6 +313,11 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 				v := current.TodayStats.MaxTemp
 				wt.ObservedMax = &v
 				wt.ObservedMaxTime = current.TodayStats.MaxTempTime
+			}
+			if current.TodayStats.MaxUVValid {
+				v := current.TodayStats.MaxUV
+				wt.ObservedMaxUV = &v
+				wt.ObservedMaxUVTime = current.TodayStats.MaxUVTime
 			}
 		}
 		if current.RainHistory != nil {
@@ -398,6 +420,15 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 			if d.HasPrecipChance {
 				p := d.EffectivePrecipPct
 				wd.PrecipChance = &p
+			}
+			if d.BOM != nil {
+				if d.BOM.UVMax.Valid {
+					v := d.BOM.UVMax.Float64
+					wd.UVMax = &v
+				}
+				if d.BOM.UVCategory.Valid {
+					wd.UVCategory = d.BOM.UVCategory.String
+				}
 			}
 			resp.Daily = append(resp.Daily, wd)
 		}

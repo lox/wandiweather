@@ -11,7 +11,8 @@ import (
 const forecastSelectColumns = `id, source, fetched_at, valid_date, day_of_forecast,
 	       temp_max, temp_min, humidity, precip_chance, precip_amount, precip_range,
 	       precip_min, precip_max, precip_units,
-	       wind_speed, wind_dir, narrative, narrative_short, narrative_extended, location_id`
+	       wind_speed, wind_dir, narrative, narrative_short, narrative_extended,
+	       uv_max, uv_category, uv_start_time, uv_end_time, location_id`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -38,6 +39,10 @@ func scanForecast(scanner rowScanner, f *models.Forecast) error {
 		&f.Narrative,
 		&f.NarrativeShort,
 		&f.NarrativeExtended,
+		&f.UVMax,
+		&f.UVCategory,
+		&f.UVStartTime,
+		&f.UVEndTime,
 		&f.LocationID,
 	)
 }
@@ -59,14 +64,16 @@ func (s *Store) InsertForecast(f models.Forecast) error {
 			temp_max, temp_min, humidity, precip_chance, precip_amount, precip_range,
 			precip_min, precip_max, precip_units,
 			wind_speed, wind_dir, narrative, narrative_short, narrative_extended,
+			uv_max, uv_category, uv_start_time, uv_end_time,
 			raw_json, location_id
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, fetched_at, valid_date) DO NOTHING
 	`, source, f.FetchedAt, f.ValidDate, f.DayOfForecast,
 		f.TempMax, f.TempMin, f.Humidity, f.PrecipChance, f.PrecipAmount, f.PrecipRange,
 		f.PrecipMin, f.PrecipMax, f.PrecipUnits,
 		f.WindSpeed, f.WindDir, f.Narrative, f.NarrativeShort, f.NarrativeExtended,
+		f.UVMax, f.UVCategory, f.UVStartTime, f.UVEndTime,
 		f.RawJSON, f.LocationID)
 	if err != nil {
 		return err

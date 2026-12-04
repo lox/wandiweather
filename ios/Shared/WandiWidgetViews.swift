@@ -407,6 +407,115 @@ public struct LockScreenRectangularView: View {
     }
 }
 
+// MARK: - Lock Screen UV Accessories
+
+public struct LockScreenUVCircularView: View {
+    public let response: WidgetResponse
+    public init(response: WidgetResponse) { self.response = response }
+
+    public var body: some View {
+        let uv = response.uvSummary
+        Gauge(value: uv.gaugeValue, in: 0...UVSummary.scaleMax) {
+            Text("UV")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+        } currentValueLabel: {
+            Text(uv.displayValue)
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .monospacedDigit()
+        }
+        .gaugeStyle(.accessoryCircular)
+        .tint(uv.isNight ? Gradient(colors: [.secondary]) : UVCategory.spectrumGradient)
+    }
+}
+
+public struct LockScreenUVRectangularView: View {
+    public let response: WidgetResponse
+    public init(response: WidgetResponse) { self.response = response }
+
+    public var body: some View {
+        let uv = response.uvSummary
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: uv.sfSymbol)
+                    .font(.caption.weight(.bold))
+                Text(uv.headlineText)
+                    .font(.headline.weight(.bold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+            }
+
+            Gauge(value: uv.gaugeValue, in: 0...UVSummary.scaleMax) {
+                EmptyView()
+            }
+            .gaugeStyle(.accessoryLinear)
+            .tint(uv.isNight ? Gradient(colors: [.secondary]) : UVCategory.spectrumGradient)
+
+            Text(uv.rectangularDetailText)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+    }
+}
+
+public struct LockScreenUVInlineView: View {
+    public let response: WidgetResponse
+    public init(response: WidgetResponse) { self.response = response }
+
+    public var body: some View {
+        let uv = response.uvSummary
+        Label(uv.inlineText, systemImage: uv.sfSymbol)
+    }
+}
+
+public struct UVSpectrumBar: View {
+    public let fraction: Double
+    public let isDimmed: Bool
+    public let markerBorderColor: Color
+
+    public init(fraction: Double, isDimmed: Bool = false, markerBorderColor: Color = .white) {
+        self.fraction = min(1.0, max(0.0, fraction))
+        self.isDimmed = isDimmed
+        self.markerBorderColor = markerBorderColor
+    }
+
+    public var body: some View {
+        GeometryReader { geo in
+            let height: CGFloat = 7
+            let dotSize: CGFloat = 13
+            let travel = max(0, geo.size.width - dotSize)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            gradient: UVCategory.spectrumGradient,
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .opacity(isDimmed ? 0.35 : 0.92)
+                    .frame(height: height)
+
+                Circle()
+                    .fill(isDimmed ? Color.secondary : Color.white)
+                    .frame(width: dotSize, height: dotSize)
+                    .overlay(
+                        Circle()
+                            .stroke(markerBorderColor.opacity(0.65), lineWidth: 1.5)
+                    )
+                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                    .offset(x: travel * fraction)
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: 14)
+    }
+}
+
 // MARK: - Shared Live Activity Banner (Lock Screen / Watch Smart Stack / In-App Preview)
 
 public struct LiveActivityBannerView: View {

@@ -180,6 +180,13 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			ts.MaxGust = todayStats.MaxGust.Float64
 			ts.HasWind = true
 		}
+		if todayStats.MaxUV.Valid {
+			ts.MaxUV = todayStats.MaxUV.Float64
+			ts.MaxUVValid = true
+		}
+		if todayStats.MaxUVTime.Valid {
+			ts.MaxUVTime = todayStats.MaxUVTime.Time.In(loc).Format("3:04 PM")
+		}
 		data.TodayStats = ts
 	}
 
@@ -301,6 +308,23 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 				tf.PrecipAmount = bomForecast.PrecipAmount.Float64
 			} else if wuForecast != nil && wuForecast.PrecipAmount.Valid {
 				tf.PrecipAmount = wuForecast.PrecipAmount.Float64
+			}
+			if bomForecast != nil {
+				if bomForecast.UVMax.Valid {
+					v := bomForecast.UVMax.Float64
+					tf.UVMax = &v
+				}
+				if bomForecast.UVCategory.Valid {
+					tf.UVCategory = bomForecast.UVCategory.String
+				}
+				if bomForecast.UVStartTime.Valid {
+					t := bomForecast.UVStartTime.Time.In(loc)
+					tf.UVStartTime = &t
+				}
+				if bomForecast.UVEndTime.Valid {
+					t := bomForecast.UVEndTime.Time.In(loc)
+					tf.UVEndTime = &t
+				}
 			}
 
 			// Build narrative

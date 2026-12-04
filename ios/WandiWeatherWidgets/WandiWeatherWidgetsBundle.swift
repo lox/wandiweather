@@ -5,6 +5,7 @@ import WidgetKit
 struct WandiWeatherWidgetsBundle: WidgetBundle {
     var body: some Widget {
         WandiWeatherWidget()
+        WandiUVWidget()
         WandiLiveActivityWidget()
         WandiRefreshControlWidget()
     }

@@ -491,6 +491,11 @@ func buildHourlyForecastPoint(period models.ForecastPeriod, loc *time.Location) 
 				v := int(math.Round(component.Value.Float64))
 				point.Humidity = &v
 			}
+		case models.ForecastMetricUV:
+			if component.Value.Valid {
+				v := component.Value.Float64
+				point.UV = &v
+			}
 		case models.ForecastMetricPrecipChance:
 			if component.Value.Valid {
 				v := int(math.Round(component.Value.Float64))
