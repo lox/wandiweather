@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Support - WandiWeather</title>
+    <style>
+        :root {
+            --bg: {{.Palette.Background}};
+            --card: {{.Palette.Card}};
+            --card-border: {{.Palette.CardBorder}};
+            --text: {{.Palette.Text}};
+            --text-muted: {{.Palette.TextMuted}};
+            --accent: {{.Palette.Accent}};
+            --accent-alt: {{.Palette.AccentAlt}};
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            padding: 1rem;
+            line-height: 1.55;
+        }
+        .container { max-width: 720px; margin: 0 auto; padding-bottom: 2rem; }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.25rem;
+        }
+        h1 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.015em; }
+        .back { color: var(--accent); text-decoration: none; font-size: 0.88rem; font-weight: 500; }
+        .back:hover { text-decoration: underline; }
+        .section-title {
+            font-size: 0.74rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            margin-bottom: 0.55rem;
+            margin-top: 1.35rem;
+        }
+        .section-title:first-of-type { margin-top: 0; }
+        .card {
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
+            padding: 1rem 1.1rem;
+            margin-bottom: 1rem;
+            font-size: 0.92rem;
+        }
+        .card p + p { margin-top: 0.75rem; }
+        ul { margin: 0.5rem 0 0.25rem 1.2rem; }
+        li + li { margin-top: 0.5rem; }
+        a { color: var(--accent); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .disclaimer {
+            border-left: 3px solid var(--accent-alt);
+            padding-left: 0.85rem;
+            color: var(--text);
+        }
+        .meta {
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            margin-top: 1.5rem;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>WandiWeather Support</h1>
+            <a class="back" href="/">← Wandiligong</a>
+        </header>
+
+        <div class="section-title">Contact</div>
+        <div class="card">
+            <p>Need help with WandiWeather, spotted an issue with a weather station, or want to share feedback? Email <a href="mailto:lachlan@ljd.cc">lachlan@ljd.cc</a>.</p>
+            <p>You can also inspect live <a href="/data">Station Health</a> and <a href="/accuracy">Forecast Accuracy</a> directly on the web.</p>
+        </div>
+
+        <div class="section-title">Using the iOS App</div>
+        <div class="card">
+            <ul>
+                <li><strong>Home Screen &amp; Lock Screen Widgets:</strong> Long-press your Home Screen or Lock Screen, tap <em>Edit → Add Widget</em>, and search for <em>WandiWeather</em>. The medium widget lets you switch between Hourly, Valley, and 3-Day views directly.</li>
+                <li><strong>Live Activities &amp; Watches:</strong> Open the <em>Watches</em> tab to toggle automatic alerts for VicEmergency &amp; Total Fire Ban, Rain, Smoke (PM2.5), and Overnight Frost / Inversion, or tap <em>Pin now</em> to keep any watch live on your Lock Screen and Dynamic Island.</li>
+                <li><strong>If Live Activities do not appear:</strong> Check <em>iOS Settings → Apps → WandiWeather → Live Activities</em> and make sure both Live Activities and More Frequent Updates are enabled.</li>
+            </ul>
+        </div>
+
+        <div class="section-title">Data Sources &amp; Attribution</div>
+        <div class="card">
+            <ul>
+                <li><strong>Local observations:</strong> Personal weather stations in the Wandiligong valley and surrounding Alpine Shire via Weather Underground (<code>IWANDI25</code>, <code>IWANDI23</code>, <code>IBRIGH180</code>, <code>ISMOKO2</code>) and local Ecowitt PM2.5 air quality telemetry.</li>
+                <li><strong>Forecasts:</strong> Bureau of Meteorology (<em>© Commonwealth of Australia, Bureau of Meteorology</em>) and Weather Underground, with rolling local bias correction.</li>
+                <li><strong>Emergency alerts &amp; fire danger:</strong> VicEmergency / Emergency Management Victoria (<em>State of Victoria, CC BY 4.0</em>).</li>
+            </ul>
+        </div>
+
+        <div class="section-title">Emergency Disclaimer</div>
+        <div class="card">
+            <p class="disclaimer">WandiWeather is an unofficial, independent community weather app for Wandiligong, Victoria. It is not affiliated with the Bureau of Meteorology, VicEmergency, or the CFA, and must not be relied upon as your sole source of emergency warnings. Always monitor official <a href="https://emergency.vic.gov.au" target="_blank" rel="noopener">VicEmergency</a>, <a href="https://www.bom.gov.au" target="_blank" rel="noopener">Bureau of Meteorology</a>, and local ABC radio broadcasts during severe weather or bushfire conditions.</p>
+        </div>
+
+        <p class="meta"><a href="/privacy">Privacy Policy</a> · <a href="/accuracy">Forecast Accuracy</a> · <a href="/data">Station Health</a></p>
+    </div>
+</body>
+</html>

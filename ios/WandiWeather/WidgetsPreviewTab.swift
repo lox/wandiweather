@@ -9,7 +9,7 @@ struct WidgetsPreviewTab: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Every widget below renders the live WandiWeather WidgetKit views—compatible with Home Screen, Lock Screen, StandBy, CarPlay, and iOS 26 Liquid Glass.")
+                    Text("Live previews of every WandiWeather widget for your Home Screen, Lock Screen, and StandBy.")
                         .font(.caption)
                         .foregroundStyle(palette.textMutedColor)
 

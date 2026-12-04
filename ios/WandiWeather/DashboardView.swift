@@ -14,8 +14,12 @@ struct RootTabView: View {
             }
         }
         .tint(store.weather.palette.accentColor)
+        .preferredColorScheme(store.weather.condition.isNight ? .dark : .light)
+        .environment(\.colorScheme, store.weather.condition.isNight ? .dark : .light)
         .sheet(isPresented: $store.showWidgetsSheet) {
             WidgetsPreviewTab(store: store)
+                .preferredColorScheme(store.weather.condition.isNight ? .dark : .light)
+                .environment(\.colorScheme, store.weather.condition.isNight ? .dark : .light)
         }
     }
 }
@@ -33,91 +37,124 @@ struct ValleyDashboardView: View {
         let localAlerts = w.alerts.filter { !$0.urgent }
 
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 14) {
-                    if !urgentAlerts.isEmpty {
-                        alertsSection(urgentAlerts)
+            Group {
+                if store.isInitialLoading {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .controlSize(.large)
+                        Text("Loading Wandiligong weather…")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.textMutedColor)
                     }
-
-                    heroPostcard(snapshot: store.snapshot)
-
-                    if let active = store.activeActivityKind {
-                        Button {
-                            store.selectedTab = .watches
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: active.sfSymbol)
-                                    .foregroundStyle(Color(hex: active.accentHex))
-                                Text("\(active.title) is live in Dynamic Island")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(palette.textColor)
-                                Spacer()
-                                Text("Manage")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(palette.accentColor)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(Color(hex: active.accentHex).opacity(0.45), lineWidth: 1)
-                            )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.backgroundColor.ignoresSafeArea())
+                } else if store.isUnavailableOffline {
+                    ContentUnavailableView {
+                        Label("Unable to Load Weather", systemImage: "wifi.slash")
+                            .foregroundStyle(palette.textColor)
+                    } description: {
+                        Text("Connect to the internet to fetch live Wandiligong valley conditions from wandiweather.com.")
+                            .foregroundStyle(palette.textMutedColor)
+                    } actions: {
+                        Button("Try Again") {
+                            Task { await store.refresh() }
                         }
-                        .buttonStyle(.plain)
-                    } else if w.hasActiveWatchCondition {
-                        let rec = w.recommendedLiveActivityKind
-                        HStack(spacing: 8) {
-                            Image(systemName: rec.sfSymbol)
-                                .foregroundStyle(Color(hex: rec.accentHex))
-                            Text("\(rec.title) active in valley")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.textColor)
-                            Spacer()
-                            Button("Pin live") {
-                                Task { await store.startLiveActivity(kind: rec) }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.backgroundColor.ignoresSafeArea())
+                } else {
+                    ScrollView {
+                        VStack(spacing: 14) {
+                            if store.isShowingCachedData {
+                                offlineCachedBanner(updatedAt: w.updatedAt, palette: palette)
                             }
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color(hex: rec.accentHex).opacity(0.18), in: Capsule())
-                            .foregroundStyle(Color(hex: rec.accentHex))
+
+                            if !urgentAlerts.isEmpty {
+                                alertsSection(urgentAlerts)
+                            }
+
+                            heroPostcard(snapshot: store.snapshot)
+
+                            if let active = store.activeActivityKind {
+                                Button {
+                                    store.selectedTab = .watches
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: active.sfSymbol)
+                                            .foregroundStyle(Color(hex: active.accentHex))
+                                        Text("\(active.title) is live in Dynamic Island")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.textColor)
+                                        Spacer()
+                                        Text("Manage")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.accentColor)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
+                                    .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(Color(hex: active.accentHex).opacity(0.45), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            } else if w.hasActiveWatchCondition {
+                                let rec = w.recommendedLiveActivityKind
+                                HStack(spacing: 8) {
+                                    Image(systemName: rec.sfSymbol)
+                                        .foregroundStyle(Color(hex: rec.accentHex))
+                                    Text("\(rec.title) active in valley")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.textColor)
+                                    Spacer()
+                                    Button("Pin live") {
+                                        Task { await store.startLiveActivity(kind: rec) }
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color(hex: rec.accentHex).opacity(0.18), in: Capsule())
+                                    .foregroundStyle(Color(hex: rec.accentHex))
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(palette.cardBorderColor, lineWidth: 1)
+                                )
+                            }
+
+                            if !localAlerts.isEmpty {
+                                localAlertsBar(localAlerts, palette: palette)
+                            }
+
+                            if !w.hourly.isEmpty {
+                                hourlyCard(w: w, palette: palette)
+                            }
+
+                            telemetryGrid(w: w, palette: palette)
+
+                            if let inv = w.inversion {
+                                inversionCard(inv: inv, palette: palette)
+                            }
+
+                            if !w.daily.isEmpty {
+                                dailyForecastCard(days: w.daily, palette: palette)
+                            }
+
+                            webLinksFooter(palette: palette)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(palette.cardBorderColor, lineWidth: 1)
-                        )
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
                     }
-
-                    if !localAlerts.isEmpty {
-                        localAlertsBar(localAlerts, palette: palette)
+                    .background(palette.backgroundColor.ignoresSafeArea())
+                    .refreshable {
+                        await store.refresh()
                     }
-
-                    if !w.hourly.isEmpty {
-                        hourlyCard(w: w, palette: palette)
-                    }
-
-                    telemetryGrid(w: w, palette: palette)
-
-                    if let inv = w.inversion {
-                        inversionCard(inv: inv, palette: palette)
-                    }
-
-                    if !w.daily.isEmpty {
-                        dailyForecastCard(days: w.daily, palette: palette)
-                    }
-
-                    webLinksFooter(palette: palette)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-            .background(palette.backgroundColor.ignoresSafeArea())
-            .refreshable {
-                await store.refresh()
             }
             .navigationTitle("WandiWeather")
             .navigationBarTitleDisplayMode(.inline)
@@ -146,7 +183,31 @@ struct ValleyDashboardView: View {
         }
     }
 
-    // MARK: - Alerts
+    // MARK: - Offline Banner & Alerts
+
+    private func offlineCachedBanner(updatedAt: Date, palette: WidgetPalette) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi.slash")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(hex: "#b45309"))
+            Text("Offline · Cached \(WandiClock.shortTime(updatedAt))")
+                .font(.caption)
+                .foregroundStyle(palette.textMutedColor)
+            Spacer(minLength: 4)
+            Button("Retry") {
+                Task { await store.refresh() }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.accentColor)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color(hex: "#b45309").opacity(0.35), lineWidth: 1)
+        )
+    }
 
     private func alertsSection(_ alerts: [WidgetAlert]) -> some View {
         VStack(spacing: 8) {
@@ -459,6 +520,7 @@ struct ValleyDashboardView: View {
                             HStack(spacing: 4) {
                                 Text(WandiClock.hourLabel(win.start))
                                     .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.textColor)
                                 Text("\(win.chance)%")
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(palette.accentColor)
@@ -588,18 +650,27 @@ struct ValleyDashboardView: View {
             if let stations = inv.stations, !stations.isEmpty {
                 Divider().overlay(palette.cardBorderColor)
                 ForEach(stations.sorted(by: { $0.elevation > $1.elevation })) { st in
-                    HStack {
+                    let isReference = st.tier == "reference"
+                    HStack(spacing: 6) {
                         Text(st.name)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(palette.textColor)
+                            .font(.caption.weight(isReference ? .regular : .medium))
+                            .foregroundStyle(isReference ? palette.textMutedColor : palette.textColor)
                         Text("\(Int(st.elevation))m")
                             .font(.caption2)
                             .foregroundStyle(palette.textMutedColor)
+                        if isReference {
+                            Text("Ref")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(palette.textMutedColor)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(palette.backgroundColor, in: Capsule())
+                        }
                         Spacer()
                         Text(st.temp.map { String(format: "%.1f°", $0) } ?? "—")
-                            .font(.caption.weight(.bold))
+                            .font(.caption.weight(isReference ? .semibold : .bold))
                             .monospacedDigit()
-                            .foregroundStyle(palette.textColor)
+                            .foregroundStyle(isReference ? palette.textMutedColor : palette.textColor)
                     }
                 }
             }
@@ -703,32 +774,75 @@ struct ValleyDashboardView: View {
     }
 
     private func webLinksFooter(palette: WidgetPalette) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                webSheetURL = URL(string: "https://wandiweather.com/accuracy")
-            } label: {
-                Label("Forecast Accuracy", systemImage: "chart.bar.xaxis")
-                    .font(.caption.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorderColor, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Button {
+                    webSheetURL = URL(string: "https://wandiweather.com/accuracy")
+                } label: {
+                    Label("Forecast Accuracy", systemImage: "chart.bar.xaxis")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorderColor, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
 
-            Button {
-                webSheetURL = URL(string: "https://wandiweather.com/data")
-            } label: {
-                Label("Station Health", systemImage: "antenna.radiowaves.left.and.right")
-                    .font(.caption.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorderColor, lineWidth: 1))
+                Button {
+                    webSheetURL = URL(string: "https://wandiweather.com/data")
+                } label: {
+                    Label("Station Health", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorderColor, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .foregroundStyle(palette.textColor)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ABOUT & DATA SOURCES")
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.5)
+                    .foregroundStyle(palette.textMutedColor)
+
+                Text("Observations from local Wandiligong stations (Weather Underground & Ecowitt). Forecasts from Bureau of Meteorology (© Commonwealth of Australia) and Weather Underground. Emergency notices & fire danger from VicEmergency (State of Victoria).")
+                    .font(.caption2)
+                    .foregroundStyle(palette.textMutedColor)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("Unofficial community app — not a replacement for official Bureau of Meteorology, VicEmergency, or CFA warnings.")
+                    .font(.caption2)
+                    .foregroundStyle(palette.textMutedColor)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 14) {
+                    Button("Privacy Policy") {
+                        webSheetURL = URL(string: "https://wandiweather.com/privacy")
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.accentColor)
+
+                    Button("Support") {
+                        webSheetURL = URL(string: "https://wandiweather.com/support")
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.accentColor)
+
+                    Spacer()
+                }
+                .padding(.top, 2)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.cardColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
+            )
         }
-        .foregroundStyle(palette.textColor)
     }
 }
 

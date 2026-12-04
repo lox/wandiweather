@@ -16,6 +16,7 @@
 		5638F3C5F9B2FBFCF9C792F3 /* WandiWeatherActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65A5F5126D270B888D55E072 /* WandiWeatherActivityAttributes.swift */; };
 		651DB0CA7290C9E19A749530 /* WandiWeatherActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65A5F5126D270B888D55E072 /* WandiWeatherActivityAttributes.swift */; };
 		6AB51D211FE97F359EC70504 /* WidgetSharedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13621378D0D16EF2AC817953 /* WidgetSharedState.swift */; };
+		6E1DADF2F70C159D4D56E929 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5593428B94DBCDA64EE1D2FD /* PrivacyInfo.xcprivacy */; };
 		70630E1854AD42E3C773C633 /* WandiAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3813E8375DF9D1BE43AE42B7 /* WandiAppIntents.swift */; };
 		72384A7CD9E362EE1E51737B /* WandiWeatherWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5582E0552DACB6D8BE0FE5 /* WandiWeatherWidgetsBundle.swift */; };
 		797B354B64A9520859E0CB25 /* WandiWeatherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A3F8376162D963099A5678 /* WandiWeatherTests.swift */; };
@@ -29,6 +30,7 @@
 		ADD2F412A1DDB59F1E1B82B1 /* WandiWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 576A9A111BDA1BB38A5BF0C2 /* WandiWidgetViews.swift */; };
 		D4D7EA90B42D0967A91552B7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E4F5B04D3A6D534C794627E1 /* Assets.xcassets */; };
 		D747FF52FD6208437AFF3610 /* SafariView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2FF75E368F6D855A1965FD9 /* SafariView.swift */; };
+		E1F70FB8128AB3926C553AE8 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5593428B94DBCDA64EE1D2FD /* PrivacyInfo.xcprivacy */; };
 		E210ADDF6A2BE600BFABC2B6 /* WidgetModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85CB57D63463DFACFF759AB /* WidgetModels.swift */; };
 		EF2F576266394EA9629F0F33 /* WidgetSharedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13621378D0D16EF2AC817953 /* WidgetSharedState.swift */; };
 		F0657ACA0AFD88DD7453E57B /* WandiLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6286041A746FC6BE757C2DFB /* WandiLiveActivityWidget.swift */; };
@@ -77,6 +79,7 @@
 		3813E8375DF9D1BE43AE42B7 /* WandiAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiAppIntents.swift; sourceTree = "<group>"; };
 		42D16E51A6E5DBDB8932304C /* WandiWeather.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = WandiWeather.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		44A3F8376162D963099A5678 /* WandiWeatherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherTests.swift; sourceTree = "<group>"; };
+		5593428B94DBCDA64EE1D2FD /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		575F13BED2922723B5226DBB /* WandiWeatherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherApp.swift; sourceTree = "<group>"; };
 		576A9A111BDA1BB38A5BF0C2 /* WandiWidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWidgetViews.swift; sourceTree = "<group>"; };
 		6286041A746FC6BE757C2DFB /* WandiLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiLiveActivityWidget.swift; sourceTree = "<group>"; };
@@ -135,6 +138,7 @@
 		BDF1F34A8503E0DBF2C657E0 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				5593428B94DBCDA64EE1D2FD /* PrivacyInfo.xcprivacy */,
 				2ED2581E2D1E9DE5FFCC532F /* Theme.swift */,
 				6F2F9B8A2364265A8771D5FA /* WandiAPIClient.swift */,
 				3813E8375DF9D1BE43AE42B7 /* WandiAppIntents.swift */,
@@ -193,6 +197,7 @@
 			buildConfigurationList = 5AE275B3D67800DF038F3FB1 /* Build configuration list for PBXNativeTarget "WandiWeatherWidgets" */;
 			buildPhases = (
 				5BA3F8E9A3E08AD7FA6FF19C /* Sources */,
+				0BE5EC2035765BDBFECC25B0 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -258,23 +263,31 @@
 			mainGroup = FE85638B4B497A3B1A7B0075;
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
-			productRefGroup = EE108296815DC22158F93600 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				E13BFB877156DFCB0427663A /* WandiWeather */,
-				A7D735CF8C304D87DD51F699 /* WandiWeatherWidgets */,
 				A2637DDFF5DA90703136D612 /* WandiWeatherTests */,
+				A7D735CF8C304D87DD51F699 /* WandiWeatherWidgets */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		0BE5EC2035765BDBFECC25B0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6E1DADF2F70C159D4D56E929 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C74A53A7EE5CBA77654D4549 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				D4D7EA90B42D0967A91552B7 /* Assets.xcassets in Resources */,
+				E1F70FB8128AB3926C553AE8 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -356,7 +369,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app.tests;
 				SDKROOT = iphoneos;
 				SWIFT_STRICT_CONCURRENCY = minimal;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/WandiWeather.app/WandiWeather";
 			};
 			name = Debug;
@@ -375,7 +388,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app;
 				SDKROOT = iphoneos;
 				SWIFT_STRICT_CONCURRENCY = minimal;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -438,7 +451,7 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -455,7 +468,7 @@
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_STRICT_CONCURRENCY = minimal;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -473,7 +486,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app;
 				SDKROOT = iphoneos;
 				SWIFT_STRICT_CONCURRENCY = minimal;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -543,7 +556,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -560,7 +573,7 @@
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_STRICT_CONCURRENCY = minimal;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -577,7 +590,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.wandiweather.app.tests;
 				SDKROOT = iphoneos;
 				SWIFT_STRICT_CONCURRENCY = minimal;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/WandiWeather.app/WandiWeather";
 			};
 			name = Release;

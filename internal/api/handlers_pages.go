@@ -360,6 +360,22 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	s.renderTemplate(w, "accuracy.html", data)
 }
 
+type staticPageData struct {
+	Palette forecast.Palette
+}
+
+func (s *Server) handlePrivacy(w http.ResponseWriter, r *http.Request) {
+	s.renderTemplate(w, "privacy.html", staticPageData{
+		Palette: s.resolvePalette(r),
+	})
+}
+
+func (s *Server) handleSupport(w http.ResponseWriter, r *http.Request) {
+	s.renderTemplate(w, "support.html", staticPageData{
+		Palette: s.resolvePalette(r),
+	})
+}
+
 func (s *Server) handleData(w http.ResponseWriter, r *http.Request) {
 	data := DataPageData{
 		Palette:   s.resolvePalette(r),

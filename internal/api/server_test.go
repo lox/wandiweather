@@ -1673,3 +1673,37 @@ func TestAPIHistoryDefaultsToPrimaryAndReferenceTierExcludedFromInversion(t *tes
 		t.Fatalf("Inversion = %+v, want active with ValleyAvg 10.0", cur.Inversion)
 	}
 }
+
+func TestPrivacyAndSupportPages(t *testing.T) {
+	st, loc := setupTestStore(t)
+	srv := api.NewServer(st, "0", loc, nil, t.TempDir())
+	h := srv.Handler()
+
+	cases := []struct {
+		path     string
+		contains []string
+	}{
+		{
+			path:     "/privacy",
+			contains: []string{"Privacy Policy", "device_id", "90 days of inactivity", "lachlan@ljd.cc"},
+		},
+		{
+			path:     "/support",
+			contains: []string{"WandiWeather Support", "lachlan@ljd.cc", "Bureau of Meteorology", "VicEmergency", "unofficial"},
+		},
+	}
+
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", tc.path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range tc.contains {
+			if !strings.Contains(body, want) {
+				t.Errorf("GET %s missing %q", tc.path, want)
+			}
+		}
+	}
+}
