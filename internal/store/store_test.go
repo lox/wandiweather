@@ -1363,3 +1363,75 @@ func TestGetBiasStatsExcludesWangarattaBOMDailyAPI(t *testing.T) {
 		t.Fatalf("wu bias row = %+v (ok=%v), want CountMax=1 AvgBiasMax=1.5", wuRow, ok)
 	}
 }
+
+func TestGetActiveStationsOrdersPrimaryFirst(t *testing.T) {
+	store := setupTestStore(t)
+
+	if err := store.UpsertStation(models.Station{StationID: "AAA", Name: "Alpha", ElevationTier: "reference", IsPrimary: false, Active: true}); err != nil {
+		t.Fatalf("upsert AAA: %v", err)
+	}
+	if err := store.UpsertStation(models.Station{StationID: "ZZZ", Name: "Primary", ElevationTier: "valley_floor", IsPrimary: true, Active: true}); err != nil {
+		t.Fatalf("upsert ZZZ: %v", err)
+	}
+
+	stations, err := store.GetActiveStations()
+	if err != nil {
+		t.Fatalf("GetActiveStations: %v", err)
+	}
+	if len(stations) != 2 || stations[0].StationID != "ZZZ" {
+		t.Fatalf("stations = %+v, want primary ZZZ first", stations)
+	}
+}
+
+func TestGetCorrectedAccuracyStatsFiltersByStationID(t *testing.T) {
+	store := setupTestStore(t)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	day1 := today.AddDate(0, 0, -2)
+	day2 := today.AddDate(0, 0, -1)
+
+	for _, d := range []time.Time{day1, day2} {
+		if err := store.UpsertDailySummary(models.DailySummary{
+			Date:      d,
+			StationID: "IWANDI25",
+			TempMax:   sql.NullFloat64{Float64: 25, Valid: true},
+			TempMin:   sql.NullFloat64{Float64: 8, Valid: true},
+		}); err != nil {
+			t.Fatalf("UpsertDailySummary: %v", err)
+		}
+	}
+
+	// Day 1 was logged while targeting IWANDI23 (+3°C warmer min); must be excluded when grading IWANDI25.
+	if err := store.UpsertDisplayedForecast(models.DisplayedForecast{
+		DisplayedAt:      day1.Add(-12 * time.Hour),
+		ValidDate:        day1,
+		DayOfForecast:    1,
+		StationID:        sql.NullString{String: "IWANDI23", Valid: true},
+		CorrectedTempMax: sql.NullFloat64{Float64: 25, Valid: true},
+		CorrectedTempMin: sql.NullFloat64{Float64: 11, Valid: true},
+	}); err != nil {
+		t.Fatalf("UpsertDisplayedForecast IWANDI23: %v", err)
+	}
+
+	// Day 2 was logged while targeting IWANDI25 (0.5°C min error); must be included.
+	if err := store.UpsertDisplayedForecast(models.DisplayedForecast{
+		DisplayedAt:      day2.Add(-12 * time.Hour),
+		ValidDate:        day2,
+		DayOfForecast:    1,
+		StationID:        sql.NullString{String: "IWANDI25", Valid: true},
+		CorrectedTempMax: sql.NullFloat64{Float64: 26, Valid: true},
+		CorrectedTempMin: sql.NullFloat64{Float64: 8.5, Valid: true},
+	}); err != nil {
+		t.Fatalf("UpsertDisplayedForecast IWANDI25: %v", err)
+	}
+
+	stats, err := store.GetCorrectedAccuracyStats("IWANDI25", 30)
+	if err != nil {
+		t.Fatalf("GetCorrectedAccuracyStats: %v", err)
+	}
+	if stats.Count != 1 {
+		t.Fatalf("stats.Count = %d, want 1 (only IWANDI25 row)", stats.Count)
+	}
+	if !stats.MAEMin.Valid || stats.MAEMin.Float64 != 0.5 {
+		t.Fatalf("stats.MAEMin = %+v, want 0.5", stats.MAEMin)
+	}
+}

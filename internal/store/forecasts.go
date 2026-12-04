@@ -277,7 +277,7 @@ func (s *Store) UpdateNowcastActualMax(stationID string, date time.Time, actualM
 func (s *Store) UpsertDisplayedForecast(df models.DisplayedForecast) error {
 	_, err := s.db.Exec(`
 		INSERT INTO displayed_forecasts (
-			displayed_at, valid_date, day_of_forecast,
+			displayed_at, valid_date, day_of_forecast, station_id,
 			wu_forecast_id, bom_forecast_id,
 			raw_temp_max, raw_temp_min,
 			corrected_temp_max, corrected_temp_min,
@@ -286,9 +286,9 @@ func (s *Store) UpsertDisplayedForecast(df models.DisplayedForecast) error {
 			bias_samples_max, bias_samples_min,
 			bias_fallback_max, bias_fallback_min,
 			source_max, source_min
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(valid_date, day_of_forecast, wu_forecast_id, bom_forecast_id) DO NOTHING
-	`, df.DisplayedAt, df.ValidDate.Format("2006-01-02"), df.DayOfForecast,
+	`, df.DisplayedAt, df.ValidDate.Format("2006-01-02"), df.DayOfForecast, df.StationID,
 		df.WUForecastID, df.BOMForecastID,
 		df.RawTempMax, df.RawTempMin,
 		df.CorrectedTempMax, df.CorrectedTempMin,

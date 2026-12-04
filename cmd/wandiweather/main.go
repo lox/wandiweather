@@ -57,8 +57,8 @@ func imageCacheDir(dbPath string) string {
 }
 
 var defaultStations = []models.Station{
-	{StationID: "IWANDI23", Name: "Wandiligong (Primary)", Latitude: -36.794, Longitude: 146.977, Elevation: 386, ElevationTier: "valley_floor", IsPrimary: true, Active: true},
-	{StationID: "IWANDI25", Name: "Wandiligong (Shade)", Latitude: -36.794, Longitude: 146.977, Elevation: 386, ElevationTier: "valley_floor", IsPrimary: false, Active: true},
+	{StationID: "IWANDI25", Name: "Wandiligong (Primary)", Latitude: -36.794, Longitude: 146.977, Elevation: 386, ElevationTier: "valley_floor", IsPrimary: true, Active: true},
+	{StationID: "IWANDI23", Name: "Wandiligong (WH26)", Latitude: -36.794, Longitude: 146.977, Elevation: 386, ElevationTier: "reference", IsPrimary: false, Active: true},
 	{StationID: "IBRIGH180", Name: "Bright", Latitude: -36.729, Longitude: 146.968, Elevation: 313, ElevationTier: "valley_floor", IsPrimary: false, Active: true},
 	{StationID: "IVICTORI162", Name: "Wandiligong", Latitude: -36.757, Longitude: 146.986, Elevation: 392, ElevationTier: "valley_floor", IsPrimary: false, Active: false},
 	{StationID: "IHARRI6", Name: "Harrietville", Latitude: -36.900, Longitude: 147.057, Elevation: 520, ElevationTier: "upper", IsPrimary: false, Active: false},
@@ -67,8 +67,8 @@ var defaultStations = []models.Station{
 }
 
 var stationIDs = []string{
-	"IWANDI23",  // Primary station (valley floor)
-	"IWANDI25",  // Shade reference (valley floor)
+	"IWANDI25",  // Primary station (WH90 + WH40, valley floor)
+	"IWANDI23",  // Secondary reference (WH26 T/H + WH40, excluded from valley averaging)
 	"IBRIGH180", // Bright (valley floor)
 	"ISMOKO2",   // Smoko (upper, for inversion detection)
 }

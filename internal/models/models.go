@@ -11,7 +11,7 @@ type Station struct {
 	Latitude      float64
 	Longitude     float64
 	Elevation     float64
-	ElevationTier string // "valley_floor", "mid_slope", "upper"
+	ElevationTier string // "valley_floor", "mid_slope", "upper", "reference"
 	IsPrimary     bool
 	Active        bool
 }
@@ -250,6 +250,7 @@ type DisplayedForecast struct {
 	DisplayedAt      time.Time
 	ValidDate        time.Time
 	DayOfForecast    int
+	StationID        sql.NullString
 	WUForecastID     sql.NullInt64
 	BOMForecastID    sql.NullInt64
 	RawTempMax       sql.NullFloat64

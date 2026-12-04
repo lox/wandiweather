@@ -538,6 +538,7 @@ func (s *Store) GetCorrectedAccuracyStats(stationID string, days int) (*Correcte
 				) AS rn
 			FROM displayed_forecasts df
 			WHERE SUBSTR(df.valid_date, 1, 10) >= ?
+			  AND (df.station_id IS NULL OR df.station_id = ?)
 		)
 		SELECT 
 			COUNT(*) as count,
@@ -553,7 +554,7 @@ func (s *Store) GetCorrectedAccuracyStats(stationID string, days int) (*Correcte
 			AND advance.corrected_temp_min IS NOT NULL
 			AND ds.temp_max IS NOT NULL
 			AND ds.temp_min IS NOT NULL
-	`, cutoff, stationID)
+	`, cutoff, stationID, stationID)
 
 	var stats CorrectedAccuracyStats
 	err := row.Scan(&stats.Count, &stats.AvgMaxBias, &stats.AvgMinBias, &stats.MAEMax, &stats.MAEMin)

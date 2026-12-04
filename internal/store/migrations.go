@@ -573,6 +573,14 @@ CREATE TABLE IF NOT EXISTS live_activities (
 );
 `,
 	},
+	{
+		Version:     30,
+		Description: "Track target primary station_id on displayed_forecasts",
+		SQL: `
+ALTER TABLE displayed_forecasts ADD COLUMN station_id TEXT;
+UPDATE displayed_forecasts SET station_id = 'IWANDI23' WHERE station_id IS NULL;
+`,
+	},
 }
 
 func createForecastDataRegime(tx *sql.Tx) error {

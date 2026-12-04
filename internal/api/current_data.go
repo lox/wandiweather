@@ -151,7 +151,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 
 	statsStationID := primaryStationID
 	if statsStationID == "" {
-		statsStationID = "IWANDI23"
+		statsStationID = "IWANDI25"
 	}
 
 	todayStats, err := s.store.GetTodayStatsExtended(statsStationID, now)
@@ -324,6 +324,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 					DisplayedAt:   now.UTC(),
 					ValidDate:     todayDate,
 					DayOfForecast: dayOfForecast,
+					StationID:     sql.NullString{String: statsStationID, Valid: statsStationID != ""},
 				}
 				exp := tf.Explanation
 				df.WUForecastID = sql.NullInt64{Int64: wuForecast.ID, Valid: true}

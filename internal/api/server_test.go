@@ -1605,3 +1605,71 @@ func TestAPIUnifiedDailyRainAndZeroPrecipDisplay(t *testing.T) {
 		t.Fatalf("day1 precip_display = %q, want empty on dry 0 mm day", day1.PrecipDisplay)
 	}
 }
+
+func TestAPIHistoryDefaultsToPrimaryAndReferenceTierExcludedFromInversion(t *testing.T) {
+	t.Parallel()
+
+	s, loc := setupTestStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	for _, st := range []models.Station{
+		{StationID: "IWANDI25", Name: "Wandiligong (Primary)", Elevation: 386, ElevationTier: "valley_floor", IsPrimary: true, Active: true},
+		{StationID: "IWANDI23", Name: "Wandiligong (WH26)", Elevation: 386, ElevationTier: "reference", IsPrimary: false, Active: true},
+		{StationID: "ISMOKO2", Name: "Smoko", Elevation: 464, ElevationTier: "upper", IsPrimary: false, Active: true},
+	} {
+		if err := s.UpsertStation(st); err != nil {
+			t.Fatalf("UpsertStation %s: %v", st.StationID, err)
+		}
+	}
+
+	insertObservation(t, s, "IWANDI25", now.Add(-5*time.Minute), 10.0)
+	insertObservation(t, s, "IWANDI23", now.Add(-5*time.Minute), 16.0)
+	insertObservation(t, s, "ISMOKO2", now.Add(-5*time.Minute), 14.0)
+
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+	srv.SetNowFunc(func() time.Time { return now })
+
+	// /api/history without ?station= defaults to primary station (IWANDI25).
+	histW := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(histW, httptest.NewRequest(http.MethodGet, "/api/history", nil))
+	if histW.Code != http.StatusOK {
+		t.Fatalf("/api/history status = %d, want 200", histW.Code)
+	}
+	var hist []models.Observation
+	if err := json.Unmarshal(histW.Body.Bytes(), &hist); err != nil {
+		t.Fatalf("decode /api/history: %v", err)
+	}
+	if len(hist) != 1 || hist[0].StationID != "IWANDI25" {
+		t.Fatalf("/api/history = %+v, want 1 observation for IWANDI25", hist)
+	}
+
+	// /api/current keeps reference station IWANDI23 visible in AllStations,
+	// but excludes it from ValleyTemp and Inversion averaging.
+	curW := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(curW, httptest.NewRequest(http.MethodGet, "/api/current", nil))
+	if curW.Code != http.StatusOK {
+		t.Fatalf("/api/current status = %d, want 200", curW.Code)
+	}
+	var cur struct {
+		ValleyTemp  float64              `json:"ValleyTemp"`
+		Inversion   *api.InversionStatus `json:"Inversion"`
+		AllStations []struct {
+			Station models.Station `json:"Station"`
+		} `json:"AllStations"`
+	}
+	if err := json.Unmarshal(curW.Body.Bytes(), &cur); err != nil {
+		t.Fatalf("decode /api/current: %v", err)
+	}
+	if len(cur.AllStations) != 3 {
+		t.Fatalf("len(AllStations) = %d, want 3 (including reference IWANDI23)", len(cur.AllStations))
+	}
+	if cur.AllStations[0].Station.StationID != "IWANDI25" {
+		t.Fatalf("AllStations[0] = %q, want primary IWANDI25 first", cur.AllStations[0].Station.StationID)
+	}
+	if cur.ValleyTemp != 10.0 {
+		t.Fatalf("ValleyTemp = %.1f, want 10.0 (unpolluted by reference IWANDI23 at 16.0)", cur.ValleyTemp)
+	}
+	if cur.Inversion == nil || !cur.Inversion.Active || cur.Inversion.ValleyAvg != 10.0 {
+		t.Fatalf("Inversion = %+v, want active with ValleyAvg 10.0", cur.Inversion)
+	}
+}
