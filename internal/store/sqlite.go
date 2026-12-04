@@ -36,7 +36,7 @@ func (s *Store) UpsertStation(st models.Station) error {
 }
 
 func (s *Store) GetActiveStations() ([]models.Station, error) {
-	rows, err := s.db.Query(`SELECT station_id, name, latitude, longitude, elevation, elevation_tier, is_primary, active FROM stations WHERE active = TRUE`)
+	rows, err := s.db.Query(`SELECT station_id, name, latitude, longitude, elevation, elevation_tier, is_primary, active FROM stations WHERE active = TRUE ORDER BY is_primary DESC, station_id ASC`)
 	if err != nil {
 		return nil, err
 	}
