@@ -16,6 +16,10 @@ mise run daily     # Run daily jobs manually
 mise run pull-db   # Pull production database from Fly.io
 ```
 
+## iOS Releases
+
+Upload TestFlight builds with `ios/scripts/testflight.sh <build-number>`, never a plain signed `xcodebuild archive`, which creates a new Apple Development certificate on every fresh Mac. See `ios/RELEASING.md`.
+
 ## Production Commands
 
 Merges to `main` deploy automatically via Buildkite (`.buildkite/pipeline.yml`) using the `WANDIWEATHER_FLY_DEPLOY` Hosted cluster secret (app-scoped Fly deploy token, rotated every 90 days via `fly tokens create deploy --app wandiweather --name buildkite --expiry 2160h`).
