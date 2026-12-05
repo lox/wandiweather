@@ -18,7 +18,7 @@ mise run pull-db   # Pull production database from Fly.io
 
 ## iOS Releases
 
-Upload TestFlight builds with `ios/scripts/testflight.sh <build-number>`, never a plain signed `xcodebuild archive`, which creates a new Apple Development certificate on every fresh Mac. See `ios/RELEASING.md`.
+Upload TestFlight and App Store builds with `ios/scripts/testflight.sh <build-number>`, never a plain signed `xcodebuild archive`, which creates a new Apple Development certificate on every fresh Mac and can pick a beta Xcode on `macos-27` satellites. The script automatically selects a release (GM) Xcode and refuses beta builds. See `ios/RELEASING.md`.
 
 ## Production Commands
 
