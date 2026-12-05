@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -1703,6 +1704,84 @@ func TestPrivacyAndSupportPages(t *testing.T) {
 		for _, want := range tc.contains {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET %s missing %q", tc.path, want)
+			}
+		}
+	}
+}
+
+func TestFaviconAndTouchIconAssets(t *testing.T) {
+	st, loc := setupTestStore(t)
+	srv := api.NewServer(st, "0", loc, nil, t.TempDir())
+	h := srv.Handler()
+
+	pngMagic := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	icoMagic := []byte{0x00, 0x00, 0x01, 0x00}
+
+	assets := []struct {
+		path        string
+		contentType string
+		prefix      []byte
+	}{
+		{path: "/favicon.svg", contentType: "image/svg+xml", prefix: []byte("<svg")},
+		{path: "/favicon.ico", contentType: "image/x-icon", prefix: icoMagic},
+		{path: "/favicon-32x32.png", contentType: "image/png", prefix: pngMagic},
+		{path: "/apple-touch-icon.png", contentType: "image/png", prefix: pngMagic},
+	}
+
+	for _, asset := range assets {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, asset.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", asset.path, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != asset.contentType {
+			t.Errorf("GET %s Content-Type = %q, want %q", asset.path, got, asset.contentType)
+		}
+		if got := rec.Header().Get("Cache-Control"); got == "" {
+			t.Errorf("GET %s missing Cache-Control header", asset.path)
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("GET %s X-Content-Type-Options = %q, want nosniff", asset.path, got)
+		}
+		if !bytes.HasPrefix(rec.Body.Bytes(), asset.prefix) {
+			t.Errorf("GET %s body does not start with expected magic prefix", asset.path)
+		}
+
+		headRec := httptest.NewRecorder()
+		h.ServeHTTP(headRec, httptest.NewRequest(http.MethodHead, asset.path, nil))
+		if headRec.Code != http.StatusOK {
+			t.Errorf("HEAD %s status = %d, want 200", asset.path, headRec.Code)
+		}
+		if headRec.Body.Len() != 0 {
+			t.Errorf("HEAD %s body len = %d, want 0", asset.path, headRec.Body.Len())
+		}
+
+		postRec := httptest.NewRecorder()
+		h.ServeHTTP(postRec, httptest.NewRequest(http.MethodPost, asset.path, nil))
+		if postRec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s status = %d, want 405", asset.path, postRec.Code)
+		}
+		if got := postRec.Header().Get("Allow"); got != "GET, HEAD" {
+			t.Errorf("POST %s Allow = %q, want %q", asset.path, got, "GET, HEAD")
+		}
+	}
+
+	wantLinks := []string{
+		`href="/favicon.svg"`,
+		`href="/favicon-32x32.png"`,
+		`href="/favicon.ico"`,
+		`href="/apple-touch-icon.png"`,
+	}
+	for _, page := range []string{"/", "/accuracy", "/data", "/privacy", "/support"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, page, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", page, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, link := range wantLinks {
+			if !strings.Contains(body, link) {
+				t.Errorf("GET %s missing icon link %s", page, link)
 			}
 		}
 	}
