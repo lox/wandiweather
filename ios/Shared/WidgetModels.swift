@@ -257,12 +257,32 @@ public enum WandiClock {
         return style
     }()
 
+    private static let lockDateStyle: Date.FormatStyle = {
+        var style = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)
+        style.timeZone = melbourneTimeZone
+        return style
+    }()
+
+    private static let lockTimeStyle: Date.FormatStyle = {
+        var style = Date.FormatStyle.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()
+        style.timeZone = melbourneTimeZone
+        return style
+    }()
+
     public static func hourLabel(_ date: Date) -> String {
         date.formatted(hourStyle)
     }
 
     public static func shortTime(_ date: Date) -> String {
         date.formatted(timeStyle)
+    }
+
+    public static func lockScreenDate(_ date: Date) -> String {
+        date.formatted(lockDateStyle)
+    }
+
+    public static func lockScreenTime(_ date: Date) -> String {
+        date.formatted(lockTimeStyle)
     }
 }
 

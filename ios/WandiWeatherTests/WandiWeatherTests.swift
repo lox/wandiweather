@@ -520,6 +520,40 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(night.inlineLockScreenText, "14° Wandi · Clear")
         XCTAssertFalse(night.dashboardPills.contains(where: { $0.id == "uv" }))
     }
+
+    func testAtmosphericSurfacePolarityAndInstrumentHelpers() {
+        // Light alpine day palette uses light surface polarity.
+        XCTAssertFalse(WidgetPalette.alpineDay.isDarkSurface)
+
+        // Dark dawn/dusk/night palettes (such as hot_dusk) must resolve as dark surfaces
+        // even when condition.isNight is false.
+        let hotDusk = WidgetPalette(
+            background: "#261912",
+            card: "#332219",
+            cardBorder: "#4f3527",
+            text: "#fcf2e8",
+            textMuted: "#c9a48a",
+            accent: "#f59e42",
+            accentAlt: "#fb7145"
+        )
+        XCTAssertTrue(hotDusk.isDarkSurface)
+
+        // CompassDirection maps cardinal and intercardinal labels cleanly.
+        XCTAssertEqual(CompassDirection.degrees(for: "N"), 0)
+        XCTAssertEqual(CompassDirection.degrees(for: "E"), 90)
+        XCTAssertEqual(CompassDirection.degrees(for: "nw"), 315)
+        XCTAssertEqual(CompassDirection.degrees(for: " SSE "), 157.5)
+        XCTAssertNil(CompassDirection.degrees(for: "CALM"))
+        XCTAssertNil(CompassDirection.degrees(for: nil))
+
+        // AirQualityScale stays monotonic across Australian PM2.5 bands and clamps extremes.
+        XCTAssertEqual(AirQualityScale.normalizedPosition(pm25: -2), 0, accuracy: 0.0001)
+        XCTAssertLessThan(AirQualityScale.normalizedPosition(pm25: 6), 0.25)
+        XCTAssertEqual(AirQualityScale.normalizedPosition(pm25: 12), 0.25, accuracy: 0.0001)
+        XCTAssertEqual(AirQualityScale.normalizedPosition(pm25: 25), 0.50, accuracy: 0.0001)
+        XCTAssertEqual(AirQualityScale.normalizedPosition(pm25: 50), 0.75, accuracy: 0.0001)
+        XCTAssertEqual(AirQualityScale.normalizedPosition(pm25: 180), 1.0, accuracy: 0.0001)
+    }
 }
 
 private final class StubURLProtocol: URLProtocol {
