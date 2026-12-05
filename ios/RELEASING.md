@@ -18,9 +18,9 @@ App Store Connect accepts builds compiled with beta versions of Xcode for TestFl
 
 `scripts/testflight.sh` enforces a non-beta Xcode automatically:
 
-1. If `DEVELOPER_DIR` is set, the script verifies it points to a non-beta Xcode and fails if it points to a beta.
+1. If `DEVELOPER_DIR` is set (either to `.../Xcode*.app` or `.../Xcode*.app/Contents/Developer`), the script verifies it points to a non-beta Xcode and fails if it points to a beta.
 2. Otherwise, if the active `xcode-select` Xcode is a release (GM) build, it uses it.
-3. If the active Xcode is a beta or RC, it scans `/Applications/Xcode*.app` for the newest release (GM) Xcode (preferring GM over RC and ignoring all betas) and switches `DEVELOPER_DIR` to it.
+3. If the active Xcode is a beta or RC, it scans `/Applications/Xcode*.app` for the newest non-beta Xcode (preferring GM over RC for the same version and ignoring all betas) and switches `DEVELOPER_DIR` to it.
 4. If only beta versions of Xcode are installed, the script exits with an error instead of uploading an unsubmittable build.
 
 To pin a specific release Xcode explicitly:

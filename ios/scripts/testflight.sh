@@ -18,10 +18,10 @@ plist_val() { # <plist> <key>
   /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true
 }
 
-xcode_app_for_dev_dir() { # <developer-dir>
-  local dev_dir="${1%/}"
-  local app_dir="${dev_dir%/Contents/Developer}"
-  [[ "$app_dir" != "$dev_dir" && -d "$app_dir/Contents" ]] || return 1
+xcode_app_for_dev_dir() { # <developer-dir-or-app>
+  local path="${1%/}"
+  local app_dir="${path%/Contents/Developer}"
+  [[ -d "$app_dir/Contents" ]] || return 1
   local real_app
   real_app="$(cd "$app_dir" 2>/dev/null && pwd -P)" || return 1
   [[ "$(plist_val "$real_app/Contents/Info.plist" CFBundleIdentifier)" == "com.apple.dt.Xcode" ]] || return 1
@@ -66,9 +66,9 @@ xcode_sort_line() { # <real-xcode-app>
   IFS=. read -r b1 b2 b3 _ <<< "${bver:-0}"
   v1="${v1//[^0-9]/}"; v2="${v2//[^0-9]/}"; v3="${v3//[^0-9]/}"
   b1="${b1//[^0-9]/}"; b2="${b2//[^0-9]/}"; b3="${b3//[^0-9]/}"
-  printf '%d %06d %06d %06d %08d %08d %08d\t%s\n' \
-    "$gm_rank" \
+  printf '%06d %06d %06d %d %08d %08d %08d\t%s\n' \
     "$((10#${v1:-0}))" "$((10#${v2:-0}))" "$((10#${v3:-0}))" \
+    "$gm_rank" \
     "$((10#${b1:-0}))" "$((10#${b2:-0}))" "$((10#${b3:-0}))" \
     "$app"
 }
@@ -78,7 +78,7 @@ select_release_xcode() {
 
   if [[ -n "${DEVELOPER_DIR:-}" ]]; then
     if ! selected_app="$(xcode_app_for_dev_dir "$DEVELOPER_DIR")"; then
-      echo "error: DEVELOPER_DIR ($DEVELOPER_DIR) is not a valid Xcode Developer directory (expected .../Xcode*.app/Contents/Developer)." >&2
+      echo "error: DEVELOPER_DIR ($DEVELOPER_DIR) is not a valid Xcode path (expected .../Xcode*.app or .../Xcode*.app/Contents/Developer)." >&2
       exit 1
     fi
     if is_beta_xcode "$selected_app"; then
