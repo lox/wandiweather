@@ -3,6 +3,11 @@ import WidgetKit
 
 public extension Color {
     init(hex: String) {
+        let (r, g, b) = Self.rgbComponents(from: hex)
+        self.init(.sRGB, red: r, green: g, blue: b, opacity: 1.0)
+    }
+
+    static func rgbComponents(from hex: String) -> (Double, Double, Double) {
         let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var int: UInt64 = 0
         Scanner(string: cleaned).scanHexInt64(&int)
@@ -13,13 +18,7 @@ public extension Color {
         default:
             (r, g, b) = (24, 34, 48)
         }
-        self.init(
-            .sRGB,
-            red: Double(r) / 255.0,
-            green: Double(g) / 255.0,
-            blue: Double(b) / 255.0,
-            opacity: 1.0
-        )
+        return (Double(r) / 255.0, Double(g) / 255.0, Double(b) / 255.0)
     }
 }
 
@@ -31,6 +30,15 @@ public extension WidgetPalette {
     var textMutedColor: Color { Color(hex: textMuted) }
     var accentColor: Color { Color(hex: accent) }
     var accentAltColor: Color { Color(hex: accentAlt) }
+
+    /// Determines dark vs light surface polarity directly from the palette background's
+    /// relative luminance so dark dawn/dusk palettes (e.g. `hot_dusk`, `clear_warm_dawn`)
+    /// always pair with dark chrome and light text even when `condition.isNight` is false.
+    var isDarkSurface: Bool {
+        let (r, g, b) = Color.rgbComponents(from: background)
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return luminance < 0.45
+    }
 }
 
 public extension StatusPill.Tone {

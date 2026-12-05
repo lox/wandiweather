@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		0045FE0DBEB5BFB4BBAA69E3 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A98CD5D8389F998D334F6B8 /* DashboardView.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* AtmosphericSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* AtmosphericSurface.swift */; };
+		B2C3D4E5F60718293A4B5C6D /* WeatherInstruments.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5C6E /* WeatherInstruments.swift */; };
 		14490ABD99E789545AFF7B9B /* WidgetsPreviewTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = F536EDD193B45E4F43CE6CDE /* WidgetsPreviewTab.swift */; };
 		293B6FD9B3C352B4617EEB53 /* WandiAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3813E8375DF9D1BE43AE42B7 /* WandiAppIntents.swift */; };
 		33A2814147A93E9A8565689F /* LiveActivityTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62364ABBE0D36847FF16D0B /* LiveActivityTab.swift */; };
@@ -71,6 +73,8 @@
 
 /* Begin PBXFileReference section */
 		0A98CD5D8389F998D334F6B8 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5D /* AtmosphericSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtmosphericSurface.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B5C6E /* WeatherInstruments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherInstruments.swift; sourceTree = "<group>"; };
 		0EB513055FD2ED00F510C568 /* WandiWeatherWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandiWeatherWidget.swift; sourceTree = "<group>"; };
 		13621378D0D16EF2AC817953 /* WidgetSharedState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSharedState.swift; sourceTree = "<group>"; };
 		1934278FC2058434D9409088 /* WeatherStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherStore.swift; sourceTree = "<group>"; };
@@ -123,12 +127,14 @@
 			isa = PBXGroup;
 			children = (
 				E4F5B04D3A6D534C794627E1 /* Assets.xcassets */,
+				A1B2C3D4E5F60718293A4B5D /* AtmosphericSurface.swift */,
 				0A98CD5D8389F998D334F6B8 /* DashboardView.swift */,
 				7AF848B7952C259EE3DE86AF /* Info.plist */,
 				C62364ABBE0D36847FF16D0B /* LiveActivityTab.swift */,
 				B2FF75E368F6D855A1965FD9 /* SafariView.swift */,
 				6616304BD0ECE0CDFB69FB85 /* WandiWeather.entitlements */,
 				575F13BED2922723B5226DBB /* WandiWeatherApp.swift */,
+				B2C3D4E5F60718293A4B5C6E /* WeatherInstruments.swift */,
 				1934278FC2058434D9409088 /* WeatherStore.swift */,
 				F536EDD193B45E4F43CE6CDE /* WidgetsPreviewTab.swift */,
 			);
@@ -324,6 +330,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1B2C3D4E5F60718293A4B5C /* AtmosphericSurface.swift in Sources */,
 				0045FE0DBEB5BFB4BBAA69E3 /* DashboardView.swift in Sources */,
 				33A2814147A93E9A8565689F /* LiveActivityTab.swift in Sources */,
 				D747FF52FD6208437AFF3610 /* SafariView.swift in Sources */,
@@ -333,6 +340,7 @@
 				651DB0CA7290C9E19A749530 /* WandiWeatherActivityAttributes.swift in Sources */,
 				8EFF80A2D5092A9D4630B000 /* WandiWeatherApp.swift in Sources */,
 				FDEAF9B3907B77C5D8617312 /* WandiWidgetViews.swift in Sources */,
+				B2C3D4E5F60718293A4B5C6D /* WeatherInstruments.swift in Sources */,
 				43D7F05A34D530C84649496A /* WeatherStore.swift in Sources */,
 				E210ADDF6A2BE600BFABC2B6 /* WidgetModels.swift in Sources */,
 				EF2F576266394EA9629F0F33 /* WidgetSharedState.swift in Sources */,
