@@ -107,11 +107,13 @@ public struct SmallWidgetContentView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(pill.tone.backgroundColor.opacity(0.92), in: Capsule())
-            } else if let hl = w.highLowText {
+            } else if let hl = w.highLowWithUVText {
                 Text(hl)
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
         }
         .padding(14)
@@ -256,11 +258,13 @@ public struct LargeWidgetContentView: View {
                             Text(w.condition.label)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white)
-                            if let hl = w.highLowText {
+                            if let hl = w.highLowWithUVText {
                                 Text(hl)
                                     .font(.system(size: 11, weight: .medium, design: .rounded))
                                     .monospacedDigit()
                                     .foregroundStyle(.white.opacity(0.84))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                             }
                         }
                         Spacer()
@@ -397,13 +401,36 @@ public struct LockScreenRectangularView: View {
                     .font(.caption)
                     .lineLimit(1)
             }
-            if let hl = response.highLowText {
+            if let hl = response.highLowWithUVText {
                 Text(hl)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
         }
+    }
+}
+
+// MARK: - Lock Screen UV Circular Badge
+
+public struct LockScreenUVCircularView: View {
+    public let response: WidgetResponse
+    public init(response: WidgetResponse) { self.response = response }
+
+    public var body: some View {
+        let uv = response.uvSummary
+        Gauge(value: uv.gaugeValue, in: 0...UVSummary.scaleMax) {
+            Text("UV")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+        } currentValueLabel: {
+            Text(uv.displayValue)
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .monospacedDigit()
+        }
+        .gaugeStyle(.accessoryCircular)
+        .tint(uv.isNight ? Gradient(colors: [.secondary]) : UVCategory.spectrumGradient)
     }
 }
 

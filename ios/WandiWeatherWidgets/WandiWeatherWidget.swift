@@ -116,3 +116,29 @@ struct WandiWeatherWidget: Widget {
         .contentMarginsDisabled()
     }
 }
+
+// MARK: - Dedicated Lock Screen UV Badge Widget
+
+struct WandiUVWidgetEntryView: View {
+    let entry: WandiTimelineEntry
+
+    var body: some View {
+        LockScreenUVCircularView(response: entry.snapshot.response)
+            .containerBackground(for: .widget) { Color.clear }
+    }
+}
+
+struct WandiUVWidget: Widget {
+    let kind = "WandiUVWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: WandiWidgetConfigIntent.self, provider: WandiTimelineProvider()) { entry in
+            WandiUVWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "wandiweather://dashboard"))
+        }
+        .configurationDisplayName("UV Index")
+        .description("Live Wandiligong UV index badge for your Lock Screen.")
+        .supportedFamilies([.accessoryCircular])
+        .contentMarginsDisabled()
+    }
+}

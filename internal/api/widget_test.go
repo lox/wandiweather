@@ -289,3 +289,156 @@ func TestAPIWidget_FetchesLiveAirQualityOnce(t *testing.T) {
 		t.Fatalf("CurrentAirQuality called %d times, want 1", provider.calls)
 	}
 }
+
+func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
+	t.Parallel()
+
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load tz: %v", err)
+	}
+
+	st := store.New(db, loc)
+	if err := st.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	// Use a deterministic daytime timestamp on today's Melbourne date so
+	// GetLatestForecasts (which filters >= today) and GetTodayStatsExtended both match.
+	y, m, d := time.Now().In(loc).Date()
+	now := time.Date(y, m, d, 13, 30, 0, 0, loc)
+	todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+
+	if err := st.UpsertStation(models.Station{
+		StationID:     "IWANDI25",
+		Name:          "Wandiligong (Primary)",
+		Elevation:     386,
+		ElevationTier: "valley_floor",
+		IsPrimary:     true,
+		Active:        true,
+	}); err != nil {
+		t.Fatalf("UpsertStation: %v", err)
+	}
+
+	// Earlier peak UV and current live UV on IWANDI25.
+	earlierTime := now.Add(-30 * time.Minute)
+	if err := st.InsertObservation(models.Observation{
+		StationID:  "IWANDI25",
+		ObservedAt: earlierTime.UTC(),
+		Temp:       sql.NullFloat64{Float64: 24.0, Valid: true},
+		UV:         sql.NullFloat64{Float64: 9.4, Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertObservation peak: %v", err)
+	}
+	if err := st.InsertObservation(models.Observation{
+		StationID:  "IWANDI25",
+		ObservedAt: now.Add(-5 * time.Minute).UTC(),
+		Temp:       sql.NullFloat64{Float64: 22.5, Valid: true},
+		UV:         sql.NullFloat64{Float64: 5.2, Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertObservation latest: %v", err)
+	}
+
+	// BOM daily forecasts for today and tomorrow with UV peak and protection window.
+	uvStart := time.Date(now.Year(), now.Month(), now.Day(), 8, 40, 0, 0, loc).UTC()
+	uvEnd := time.Date(now.Year(), now.Month(), now.Day(), 17, 20, 0, 0, loc).UTC()
+	if err := st.InsertForecast(models.Forecast{
+		Source:        "bom_daily_api",
+		FetchedAt:     now.Add(-1 * time.Hour).UTC(),
+		ValidDate:     todayDate,
+		DayOfForecast: 0,
+		TempMax:       sql.NullFloat64{Float64: 29, Valid: true},
+		TempMin:       sql.NullFloat64{Float64: 12, Valid: true},
+		UVMax:         sql.NullFloat64{Float64: 12, Valid: true},
+		UVCategory:    sql.NullString{String: "extreme", Valid: true},
+		UVStartTime:   sql.NullTime{Time: uvStart, Valid: true},
+		UVEndTime:     sql.NullTime{Time: uvEnd, Valid: true},
+		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertForecast today: %v", err)
+	}
+	if err := st.InsertForecast(models.Forecast{
+		Source:        "bom_daily_api",
+		FetchedAt:     now.Add(-1 * time.Hour).UTC(),
+		ValidDate:     todayDate.AddDate(0, 0, 1),
+		DayOfForecast: 1,
+		TempMax:       sql.NullFloat64{Float64: 27, Valid: true},
+		TempMin:       sql.NullFloat64{Float64: 11, Valid: true},
+		UVMax:         sql.NullFloat64{Float64: 11, Valid: true},
+		UVCategory:    sql.NullString{String: "extreme", Valid: true},
+		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertForecast tomorrow: %v", err)
+	}
+
+	// BOM hourly forecast point with UV.
+	hourStart := now.UTC().Truncate(time.Hour)
+	if err := st.InsertForecastPeriod(models.ForecastPeriod{
+		Source:        "bom_hourly_api",
+		FetchedAt:     now.Add(-15 * time.Minute).UTC(),
+		ValidDate:     todayDate,
+		DayOfForecast: 0,
+		Period:        "hourly",
+		PeriodStart:   hourStart,
+		PeriodEnd:     hourStart.Add(time.Hour),
+		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+		RawPeriodKey:  hourStart.Format(time.RFC3339),
+		Components: []models.ForecastComponent{
+			{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: 23.0, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
+			{Metric: models.ForecastMetricUV, Value: sql.NullFloat64{Float64: 7.0, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitIndex, Valid: true}},
+		},
+	}); err != nil {
+		t.Fatalf("InsertForecastPeriod: %v", err)
+	}
+
+	srv := NewServer(st, "8080", loc, nil, t.TempDir())
+	srv.now = func() time.Time { return now }
+
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/widget?hours=12", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/widget status = %d, want 200, body=%s", w.Code, w.Body.String())
+	}
+
+	var got WidgetResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode /api/widget: %v", err)
+	}
+
+	if got.Current.UV == nil || *got.Current.UV != 5.2 {
+		t.Fatalf("current.uv = %v, want 5.2", got.Current.UV)
+	}
+	if got.Today == nil {
+		t.Fatalf("today is nil")
+	}
+	if got.Today.ObservedMaxUV == nil || *got.Today.ObservedMaxUV != 9.4 {
+		t.Fatalf("today.observed_max_uv = %v, want 9.4", got.Today.ObservedMaxUV)
+	}
+	if got.Today.ObservedMaxUVTime == "" {
+		t.Fatalf("today.observed_max_uv_time is empty")
+	}
+	if got.Today.ForecastUVMax == nil || *got.Today.ForecastUVMax != 12 {
+		t.Fatalf("today.forecast_uv_max = %v, want 12", got.Today.ForecastUVMax)
+	}
+	if got.Today.UVCategory != "extreme" {
+		t.Fatalf("today.uv_category = %q, want extreme", got.Today.UVCategory)
+	}
+	if got.Today.UVStartTime == nil || !got.Today.UVStartTime.Equal(uvStart) {
+		t.Fatalf("today.uv_start_time = %v, want %v", got.Today.UVStartTime, uvStart)
+	}
+	if got.Today.UVEndTime == nil || !got.Today.UVEndTime.Equal(uvEnd) {
+		t.Fatalf("today.uv_end_time = %v, want %v", got.Today.UVEndTime, uvEnd)
+	}
+	if len(got.Hourly) != 1 || got.Hourly[0].UV == nil || *got.Hourly[0].UV != 7.0 {
+		t.Fatalf("hourly[0].uv = %+v, want 7.0", got.Hourly)
+	}
+	if len(got.Daily) < 2 || got.Daily[0].UVMax == nil || *got.Daily[0].UVMax != 12 || got.Daily[1].UVMax == nil || *got.Daily[1].UVMax != 11 {
+		t.Fatalf("daily UV = %+v, want today=12 tomorrow=11", got.Daily)
+	}
+}

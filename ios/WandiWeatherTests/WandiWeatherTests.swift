@@ -184,6 +184,7 @@ final class WandiWeatherTests: XCTestCase {
                 feelsLike: nil,
                 dewpoint: nil,
                 humidity: nil,
+                uv: nil,
                 precipChance: chance,
                 precipMin: minMM,
                 precipMax: maxMM,
@@ -411,6 +412,113 @@ final class WandiWeatherTests: XCTestCase {
         let dict = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(dict["emergency_radius_km"] as? Double, 50.0)
         XCTAssertEqual(dict["frost_mode"] as? String, "inversion")
+    }
+
+    func testUVCategoryAustralianThresholds() {
+        XCTAssertEqual(UVCategory.forIndex(0.0), .low)
+        XCTAssertEqual(UVCategory.forIndex(2.4), .low)
+        XCTAssertEqual(UVCategory.forIndex(2.5), .moderate) // rounds to 3
+        XCTAssertEqual(UVCategory.forIndex(5.4), .moderate)
+        XCTAssertEqual(UVCategory.forIndex(5.6), .high)     // rounds to 6
+        XCTAssertEqual(UVCategory.forIndex(7.4), .high)
+        XCTAssertEqual(UVCategory.forIndex(7.6), .veryHigh) // rounds to 8
+        XCTAssertEqual(UVCategory.forIndex(10.4), .veryHigh)
+        XCTAssertEqual(UVCategory.forIndex(10.6), .extreme) // rounds to 11
+        XCTAssertEqual(UVCategory.forIndex(14.0), .extreme)
+    }
+
+    func testDecodesUVFieldsAndFormatsLockScreenDayAndNight() throws {
+        let dayJSON = """
+        {
+          "location": "Wandiligong",
+          "updated_at": "2026-12-05T10:30:00+11:00",
+          "condition": {
+            "key": "clear_warm_day_clear", "base": "clear_warm", "time_of_day": "day",
+            "smoke": "clear", "label": "Clear & Warm", "is_night": false, "sf_symbol": "sun.max.fill"
+          },
+          "palette": {
+            "background": "#eaeff4", "card": "#fafcfe", "card_border": "#d0dce8",
+            "text": "#161f2a", "text_muted": "#4d5f72", "accent": "#1d63b8", "accent_alt": "#b45309"
+          },
+          "image_url": "/weather-image",
+          "current": { "temp": 24.5, "uv": 7.6, "is_raining": false },
+          "today": {
+            "forecast_min": 11.0,
+            "forecast_max": 29.0,
+            "observed_max_uv": 8.1,
+            "observed_max_uv_time": "10:15 AM",
+            "forecast_uv_max": 12,
+            "uv_category": "extreme",
+            "uv_start_time": "2026-12-04T21:40:00Z",
+            "uv_end_time": "2026-12-05T06:20:00Z",
+            "precip_chance": 0,
+            "nowcast_applied": false
+          },
+          "alerts": [],
+          "hourly": [
+            { "time": "2026-12-05T11:00:00+11:00", "is_night": false, "temp": 26.0, "uv": 10 }
+          ],
+          "daily": [
+            { "date": "2026-12-05", "day_name": "Today", "date_str": "Dec 5", "is_today": true, "uv_max": 12, "uv_category": "extreme" },
+            { "date": "2026-12-06", "day_name": "Sun", "date_str": "Dec 6", "is_today": false, "uv_max": 11, "uv_category": "extreme" }
+          ]
+        }
+        """
+
+        let decoder = WandiAPIClient.makeDecoder()
+        let day = try decoder.decode(WidgetResponse.self, from: Data(dayJSON.utf8))
+        let uv = day.uvSummary
+
+        XCTAssertFalse(uv.isNight)
+        XCTAssertEqual(uv.displayValue, "8")
+        XCTAssertEqual(uv.category, .veryHigh)
+        XCTAssertEqual(uv.compactLabel, "UV: 8")
+        XCTAssertEqual(day.highLowWithUVText, "L:11°  H:29°  UV: 8")
+        XCTAssertEqual(day.inlineLockScreenText, "25° Wandi · UV: 8")
+        XCTAssertTrue(day.dashboardPills.contains(where: { $0.id == "uv" && $0.tone == .uvVeryHigh }))
+        XCTAssertFalse(day.statusPills.contains(where: { $0.id == "uv" }))
+        XCTAssertEqual(day.hourly.first?.uv, 10)
+
+        let nightJSON = """
+        {
+          "location": "Wandiligong",
+          "updated_at": "2026-12-05T22:30:00+11:00",
+          "condition": {
+            "key": "clear_cool_night_clear", "base": "clear_cool", "time_of_day": "night",
+            "smoke": "clear", "label": "Clear", "is_night": true, "sf_symbol": "moon.stars.fill"
+          },
+          "palette": {
+            "background": "#0f172a", "card": "#1e293b", "card_border": "#334155",
+            "text": "#f8fafc", "text_muted": "#94a3b8", "accent": "#38bdf8", "accent_alt": "#f59e0b"
+          },
+          "image_url": "/weather-image",
+          "current": { "temp": 14.0, "uv": 0, "is_raining": false },
+          "today": {
+            "forecast_min": 11.0,
+            "forecast_max": 29.0,
+            "observed_max_uv": 11.4,
+            "observed_max_uv_time": "1:15 PM",
+            "precip_chance": 0,
+            "nowcast_applied": false
+          },
+          "alerts": [],
+          "hourly": [],
+          "daily": [
+            { "date": "2026-12-05", "day_name": "Today", "date_str": "Dec 5", "is_today": true, "uv_max": 12, "uv_category": "extreme" },
+            { "date": "2026-12-06", "day_name": "Sun", "date_str": "Dec 6", "is_today": false, "uv_max": 11, "uv_category": "extreme" }
+          ]
+        }
+        """
+
+        let night = try decoder.decode(WidgetResponse.self, from: Data(nightJSON.utf8))
+        let nightUV = night.uvSummary
+        XCTAssertTrue(nightUV.isNight)
+        XCTAssertEqual(nightUV.displayValue, "0")
+        XCTAssertEqual(nightUV.gaugeValue, 0)
+        XCTAssertNil(nightUV.compactLabel)
+        XCTAssertEqual(night.highLowWithUVText, "L:11°  H:29°")
+        XCTAssertEqual(night.inlineLockScreenText, "14° Wandi · Clear")
+        XCTAssertFalse(night.dashboardPills.contains(where: { $0.id == "uv" }))
     }
 }
 

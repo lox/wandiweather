@@ -53,22 +53,30 @@ struct WidgetsPreviewTab: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Color(hex: "#111827"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 .foregroundStyle(.white)
+                                .environment(\.colorScheme, .dark)
 
                             HStack(spacing: 10) {
                                 LockScreenCircularView(response: store.weather)
                                     .frame(width: 58, height: 58)
                                     .background(Color(hex: "#111827"), in: Circle())
                                     .foregroundStyle(.white)
+                                    .environment(\.colorScheme, .dark)
 
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("LOCK INLINE")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(palette.textMutedColor)
-                                    Text(store.weather.inlineLockScreenText)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(palette.textColor)
-                                        .lineLimit(2)
-                                }
+                                LockScreenUVCircularView(response: store.weather)
+                                    .frame(width: 58, height: 58)
+                                    .background(Color(hex: "#111827"), in: Circle())
+                                    .foregroundStyle(.white)
+                                    .environment(\.colorScheme, .dark)
+                            }
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("LOCK INLINE")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(palette.textMutedColor)
+                                Text(store.weather.inlineLockScreenText)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.textColor)
+                                    .lineLimit(2)
                             }
                         }
                     }

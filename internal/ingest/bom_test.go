@@ -52,6 +52,12 @@ func TestBOMDailyAPIClientFetchForecasts_UsesWangarattaDailyAPI(t *testing.T) {
 							"units": "mm"
 						},
 						"chance": 100
+					},
+					"uv": {
+						"category": "extreme",
+						"max_index": 12,
+						"start_time": "2026-03-01T21:40:00Z",
+						"end_time": "2026-03-02T06:20:00Z"
 					}
 				},
 				{
@@ -67,6 +73,12 @@ func TestBOMDailyAPIClientFetchForecasts_UsesWangarattaDailyAPI(t *testing.T) {
 							"units": "mm"
 						},
 						"chance": 20
+					},
+					"uv": {
+						"category": null,
+						"max_index": null,
+						"start_time": null,
+						"end_time": null
 					}
 				}
 			]
@@ -147,8 +159,23 @@ func TestBOMDailyAPIClientFetchForecasts_UsesWangarattaDailyAPI(t *testing.T) {
 	if !first.LocationID.Valid || first.LocationID.String != "r3811m" {
 		t.Fatalf("first.LocationID = %+v, want r3811m", first.LocationID)
 	}
+	if !first.UVMax.Valid || first.UVMax.Float64 != 12 {
+		t.Fatalf("first.UVMax = %+v, want 12", first.UVMax)
+	}
+	if !first.UVCategory.Valid || first.UVCategory.String != "extreme" {
+		t.Fatalf("first.UVCategory = %+v, want extreme", first.UVCategory)
+	}
+	if !first.UVStartTime.Valid || !first.UVStartTime.Time.Equal(time.Date(2026, 3, 1, 21, 40, 0, 0, time.UTC)) {
+		t.Fatalf("first.UVStartTime = %+v, want 2026-03-01T21:40:00Z", first.UVStartTime)
+	}
+	if !first.UVEndTime.Valid || !first.UVEndTime.Time.Equal(time.Date(2026, 3, 2, 6, 20, 0, 0, time.UTC)) {
+		t.Fatalf("first.UVEndTime = %+v, want 2026-03-02T06:20:00Z", first.UVEndTime)
+	}
 
 	second := forecasts[1]
+	if second.UVMax.Valid || second.UVCategory.Valid || second.UVStartTime.Valid || second.UVEndTime.Valid {
+		t.Fatalf("second UV fields should be invalid when null, got max=%+v cat=%+v start=%+v end=%+v", second.UVMax, second.UVCategory, second.UVStartTime, second.UVEndTime)
+	}
 	if second.DayOfForecast != 1 {
 		t.Fatalf("second.DayOfForecast = %d, want 1", second.DayOfForecast)
 	}
@@ -192,6 +219,7 @@ func TestParseBOMHourlyAPIForecasts(t *testing.T) {
 				"temp_feels_like": 7,
 				"dew_point": 6,
 				"relative_humidity": 81,
+				"uv": 3,
 				"is_night": true,
 				"icon_descriptor": "shower",
 				"rain": {
@@ -240,6 +268,10 @@ func TestParseBOMHourlyAPIForecasts(t *testing.T) {
 	temperature, ok := period.Component(models.ForecastMetricTemperature)
 	if !ok || !temperature.Value.Valid || temperature.Value.Float64 != 9 || !period.IsNight {
 		t.Fatalf("hourly weather fields = %+v", period)
+	}
+	uv, ok := period.Component(models.ForecastMetricUV)
+	if !ok || !uv.Value.Valid || uv.Value.Float64 != 3 || uv.Unit.String != models.ForecastUnitIndex {
+		t.Fatalf("uv component = %+v, %v; want 3 index", uv, ok)
 	}
 }
 

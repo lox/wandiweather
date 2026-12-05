@@ -68,6 +68,10 @@ type TodayForecast struct {
 	PrecipDisplay     string
 	Narrative         string
 	HasPrecip         bool
+	UVMax             *float64
+	UVCategory        string
+	UVStartTime       *time.Time
+	UVEndTime         *time.Time
 	Explanation       forecast.TempExplanation
 }
 
@@ -84,6 +88,9 @@ type TodayStats struct {
 	MaxWind      float64
 	MaxGust      float64
 	HasWind      bool
+	MaxUV        float64
+	MaxUVValid   bool
+	MaxUVTime    string
 }
 
 // StationReading pairs a station with its latest observation.
@@ -127,6 +134,7 @@ type HourlyForecastPoint struct {
 	FeelsLike         *float64   `json:"feels_like,omitempty"`
 	Dewpoint          *float64   `json:"dewpoint,omitempty"`
 	Humidity          *int       `json:"humidity,omitempty"`
+	UV                *float64   `json:"uv,omitempty"`
 	PrecipChance      *int       `json:"precip_chance,omitempty"`
 	PrecipMin         *float64   `json:"precip_min,omitempty"`
 	PrecipMax         *float64   `json:"precip_max,omitempty"`

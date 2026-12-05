@@ -89,12 +89,13 @@ public struct WidgetCurrent: Codable, Sendable, Equatable {
     public let windSpeed: Double?
     public let windGust: Double?
     public let windDir: String?
+    public let uv: Double?
     public let precipRate: Double?
     public let precipToday: Double?
     public let isRaining: Bool
 
     enum CodingKeys: String, CodingKey {
-        case temp, humidity, dewpoint, pressure
+        case temp, humidity, dewpoint, pressure, uv
         case valleyTemp = "valley_temp"
         case feelsLike = "feels_like"
         case tempChangeRate = "temp_change_rate"
@@ -116,6 +117,12 @@ public struct WidgetToday: Codable, Sendable, Equatable {
     public let observedMax: Double?
     public let observedMinTime: String?
     public let observedMaxTime: String?
+    public let observedMaxUV: Double?
+    public let observedMaxUVTime: String?
+    public let forecastUVMax: Double?
+    public let uvCategory: String?
+    public let uvStartTime: Date?
+    public let uvEndTime: Date?
     public let precipChance: Int
     public let precipDisplay: String?
     public let narrative: String?
@@ -131,6 +138,12 @@ public struct WidgetToday: Codable, Sendable, Equatable {
         case observedMax = "observed_max"
         case observedMinTime = "observed_min_time"
         case observedMaxTime = "observed_max_time"
+        case observedMaxUV = "observed_max_uv"
+        case observedMaxUVTime = "observed_max_uv_time"
+        case forecastUVMax = "forecast_uv_max"
+        case uvCategory = "uv_category"
+        case uvStartTime = "uv_start_time"
+        case uvEndTime = "uv_end_time"
         case precipChance = "precip_chance"
         case precipDisplay = "precip_display"
         case nowcastApplied = "nowcast_applied"
@@ -260,6 +273,7 @@ public struct HourlyForecastPoint: Codable, Sendable, Equatable, Identifiable {
     public let feelsLike: Double?
     public let dewpoint: Double?
     public let humidity: Int?
+    public let uv: Double?
     public let precipChance: Int?
     public let precipMin: Double?
     public let precipMax: Double?
@@ -272,7 +286,7 @@ public struct HourlyForecastPoint: Codable, Sendable, Equatable, Identifiable {
     public var id: Date { time }
 
     enum CodingKeys: String, CodingKey {
-        case time, temp, dewpoint, humidity
+        case time, temp, dewpoint, humidity, uv
         case isNight = "is_night"
         case feelsLike = "feels_like"
         case precipChance = "precip_chance"
@@ -296,6 +310,8 @@ public struct WidgetDailyDay: Codable, Sendable, Equatable, Identifiable {
     public let precipChance: Int?
     public let precipDisplay: String?
     public let narrative: String?
+    public let uvMax: Double?
+    public let uvCategory: String?
 
     public var id: String { date }
 
@@ -308,6 +324,8 @@ public struct WidgetDailyDay: Codable, Sendable, Equatable, Identifiable {
         case tempMax = "temp_max"
         case precipChance = "precip_chance"
         case precipDisplay = "precip_display"
+        case uvMax = "uv_max"
+        case uvCategory = "uv_category"
     }
 }
 
@@ -321,13 +339,87 @@ public struct WidgetMoon: Codable, Sendable, Equatable {
 
 public struct StatusPill: Identifiable, Sendable, Equatable {
     public enum Tone: Sendable, Equatable {
-        case emergency, warning, rain, inversion, info
+        case emergency, warning, rain, uvLow, uvModerate, uvHigh, uvVeryHigh, uvExtreme, inversion, info
     }
 
     public let id: String
     public let icon: String
     public let text: String
     public let tone: Tone
+}
+
+/// Australian UV Index risk categories (ARPANSA / Bureau of Meteorology standard).
+public enum UVCategory: String, Sendable, Equatable {
+    case low
+    case moderate
+    case high
+    case veryHigh
+    case extreme
+
+    public static func forIndex(_ uv: Double) -> UVCategory {
+        let rounded = max(0, Int(uv.rounded()))
+        switch rounded {
+        case 0...2:  return .low
+        case 3...5:  return .moderate
+        case 6...7:  return .high
+        case 8...10: return .veryHigh
+        default:     return .extreme
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .low:      return "Low"
+        case .moderate: return "Moderate"
+        case .high:     return "High"
+        case .veryHigh: return "Very High"
+        case .extreme:  return "Extreme"
+        }
+    }
+
+    public var pillTone: StatusPill.Tone {
+        switch self {
+        case .low:      return .uvLow
+        case .moderate: return .uvModerate
+        case .high:     return .uvHigh
+        case .veryHigh: return .uvVeryHigh
+        case .extreme:  return .uvExtreme
+        }
+    }
+}
+
+public struct UVSummary: Sendable, Equatable {
+    public static let scaleMax: Double = 11.0
+
+    public let liveUV: Double?
+    public let isNight: Bool
+
+    public var effectiveIndex: Double? {
+        if isNight { return 0 }
+        return liveUV.map { max(0, $0) }
+    }
+
+    public var roundedIndex: Int? {
+        effectiveIndex.map { max(0, Int($0.rounded())) }
+    }
+
+    public var displayValue: String {
+        roundedIndex.map(String.init) ?? "—"
+    }
+
+    public var gaugeValue: Double {
+        min(Self.scaleMax, max(0, effectiveIndex ?? 0))
+    }
+
+    public var category: UVCategory? {
+        effectiveIndex.map(UVCategory.forIndex)
+    }
+
+    /// Compact inline label (e.g. "UV: 8") shown during daytime when UV is available.
+    public var compactLabel: String? {
+        guard !isNight, let rounded = roundedIndex else { return nil }
+        return "UV: \(rounded)"
+    }
 }
 
 public struct RainWindowSummary: Identifiable, Sendable, Equatable {
@@ -441,6 +533,11 @@ public extension WidgetResponse {
         return "L:\(Int(lo.rounded()))°  H:\(Int(hi.rounded()))°"
     }
 
+    var highLowWithUVText: String? {
+        let parts = [highLowText, uvSummary.compactLabel].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "  ")
+    }
+
     var trendArrow: String? {
         guard let rate = current.tempChangeRate else { return nil }
         if rate >= 0.4 { return "↗" }
@@ -484,6 +581,31 @@ public extension WidgetResponse {
 
     var nextWetWindow: RainWindowSummary? {
         rainWindows.first { $0.chance >= 25 || $0.maxMM > 0 }
+    }
+
+    var uvSummary: UVSummary {
+        let liveUV = current.uv.map { max(0, $0) }
+        let isNight = condition.isNight && (liveUV ?? 0) < 0.5
+        return UVSummary(liveUV: liveUV, isNight: isNight)
+    }
+
+    var dashboardUVPill: StatusPill? {
+        let uv = uvSummary
+        guard !uv.isNight, let rounded = uv.roundedIndex, let cat = uv.category else { return nil }
+        return StatusPill(
+            id: "uv",
+            icon: "sun.max.fill",
+            text: "UV \(rounded) · \(cat.label)",
+            tone: cat.pillTone
+        )
+    }
+
+    var dashboardPills: [StatusPill] {
+        var pills = statusPills
+        if let uvPill = dashboardUVPill, !pills.contains(where: { $0.id == "uv" }) {
+            pills.append(uvPill)
+        }
+        return pills
     }
 
     var statusPills: [StatusPill] {
@@ -538,6 +660,8 @@ public extension WidgetResponse {
             parts.append(pill.text)
         } else if let wet = nextWetWindow {
             parts.append("\(wet.chance)% rain")
+        } else if let uvLabel = uvSummary.compactLabel {
+            parts.append(uvLabel)
         } else {
             parts.append(condition.label)
         }
@@ -546,9 +670,13 @@ public extension WidgetResponse {
 
     static var sample: WidgetResponse {
         let now = Date()
-        let cal = Calendar.current
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = WandiClock.melbourneTimeZone
         let baseHour = cal.date(bySettingHour: cal.component(.hour, from: now), minute: 0, second: 0, of: now) ?? now
+        let uvStart = cal.date(bySettingHour: 8, minute: 40, second: 0, of: now)
+        let uvEnd = cal.date(bySettingHour: 17, minute: 20, second: 0, of: now)
         let temps: [Double] = [8.4, 10.2, 12.6, 15.1, 17.4, 18.8, 19.2, 18.1, 16.0, 13.8, 11.9, 10.4]
+        let uvs: [Double] = [5, 7, 9, 11, 10, 8, 5, 3, 1, 0, 0, 0]
         let chances: [Int] = [10, 10, 10, 20, 20, 20, 65, 65, 65, 40, 40, 40]
         let hourly: [HourlyForecastPoint] = (0..<12).map { idx in
             let t = baseHour.addingTimeInterval(Double(idx) * 3600)
@@ -561,6 +689,7 @@ public extension WidgetResponse {
                 feelsLike: temps[idx] - 0.8,
                 dewpoint: 6.2,
                 humidity: 68,
+                uv: uvs[idx],
                 precipChance: chances[idx],
                 precipMin: wet ? 2.0 : 0,
                 precipMax: wet ? 6.0 : 0,
@@ -597,6 +726,7 @@ public extension WidgetResponse {
                 windSpeed: 7.2,
                 windGust: 14.8,
                 windDir: "NW",
+                uv: 5.2,
                 precipRate: nil,
                 precipToday: 0.8,
                 isRaining: false
@@ -608,6 +738,12 @@ public extension WidgetResponse {
                 observedMax: 10.2,
                 observedMinTime: "6:18 AM",
                 observedMaxTime: "10:12 AM",
+                observedMaxUV: 5.4,
+                observedMaxUVTime: "10:10 AM",
+                forecastUVMax: 11,
+                uvCategory: "extreme",
+                uvStartTime: uvStart,
+                uvEndTime: uvEnd,
                 precipChance: 65,
                 precipDisplay: "2–6 mm",
                 narrative: "Cool valley morning with an early inversion, afternoon showers developing after 3 pm.",
@@ -645,11 +781,11 @@ public extension WidgetResponse {
             alerts: [],
             hourly: hourly,
             daily: [
-                WidgetDailyDay(date: "2026-11-28", dayName: "Today", dateStr: "Nov 28", isToday: true, tempMin: 5, tempMax: 19, precipChance: 65, precipDisplay: "2–6 mm", narrative: "Afternoon showers"),
-                WidgetDailyDay(date: "2026-11-29", dayName: "Sun", dateStr: "Nov 29", isToday: false, tempMin: 7, tempMax: 23, precipChance: 15, precipDisplay: nil, narrative: "Mostly sunny"),
-                WidgetDailyDay(date: "2026-11-30", dayName: "Mon", dateStr: "Nov 30", isToday: false, tempMin: 9, tempMax: 26, precipChance: 10, precipDisplay: nil, narrative: "Warm & clear"),
-                WidgetDailyDay(date: "2026-12-01", dayName: "Tue", dateStr: "Dec 1", isToday: false, tempMin: 11, tempMax: 21, precipChance: 80, precipDisplay: "8–15 mm", narrative: "Rain & storms"),
-                WidgetDailyDay(date: "2026-12-02", dayName: "Wed", dateStr: "Dec 2", isToday: false, tempMin: 6, tempMax: 18, precipChance: 30, precipDisplay: "1–3 mm", narrative: "Clearing showers")
+                WidgetDailyDay(date: "2026-11-28", dayName: "Today", dateStr: "Nov 28", isToday: true, tempMin: 5, tempMax: 19, precipChance: 65, precipDisplay: "2–6 mm", narrative: "Afternoon showers", uvMax: 11, uvCategory: "extreme"),
+                WidgetDailyDay(date: "2026-11-29", dayName: "Sun", dateStr: "Nov 29", isToday: false, tempMin: 7, tempMax: 23, precipChance: 15, precipDisplay: nil, narrative: "Mostly sunny", uvMax: 12, uvCategory: "extreme"),
+                WidgetDailyDay(date: "2026-11-30", dayName: "Mon", dateStr: "Nov 30", isToday: false, tempMin: 9, tempMax: 26, precipChance: 10, precipDisplay: nil, narrative: "Warm & clear", uvMax: 12, uvCategory: "extreme"),
+                WidgetDailyDay(date: "2026-12-01", dayName: "Tue", dateStr: "Dec 1", isToday: false, tempMin: 11, tempMax: 21, precipChance: 80, precipDisplay: "8–15 mm", narrative: "Rain & storms", uvMax: 7, uvCategory: "high"),
+                WidgetDailyDay(date: "2026-12-02", dayName: "Wed", dateStr: "Dec 2", isToday: false, tempMin: 6, tempMax: 18, precipChance: 30, precipDisplay: "1–3 mm", narrative: "Clearing showers", uvMax: nil, uvCategory: nil)
             ],
             moon: WidgetMoon(phase: "Waxing Gibbous", illumination: 74, emoji: "🌔")
         )

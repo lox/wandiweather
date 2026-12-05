@@ -120,13 +120,21 @@ type bomDailyResponse struct {
 }
 
 type bomDailyForecast struct {
-	Date           string   `json:"date"`
-	TempMax        *float64 `json:"temp_max"`
-	TempMin        *float64 `json:"temp_min"`
-	IconDescriptor *string  `json:"icon_descriptor"`
-	ExtendedText   *string  `json:"extended_text"`
-	ShortText      *string  `json:"short_text"`
-	Rain           *bomRain `json:"rain"`
+	Date           string      `json:"date"`
+	TempMax        *float64    `json:"temp_max"`
+	TempMin        *float64    `json:"temp_min"`
+	IconDescriptor *string     `json:"icon_descriptor"`
+	ExtendedText   *string     `json:"extended_text"`
+	ShortText      *string     `json:"short_text"`
+	Rain           *bomRain    `json:"rain"`
+	UV             *bomDailyUV `json:"uv"`
+}
+
+type bomDailyUV struct {
+	Category  *string  `json:"category"`
+	MaxIndex  *float64 `json:"max_index"`
+	StartTime *string  `json:"start_time"`
+	EndTime   *string  `json:"end_time"`
 }
 
 type bomRain struct {
@@ -150,6 +158,7 @@ type bomHourlyForecast struct {
 	FeelsLike *float64       `json:"temp_feels_like"`
 	Dewpoint  *float64       `json:"dew_point"`
 	Humidity  *int64         `json:"relative_humidity"`
+	UV        *float64       `json:"uv"`
 	IsNight   bool           `json:"is_night"`
 	Rain      *bomRain       `json:"rain"`
 	Wind      *bomHourlyWind `json:"wind"`
@@ -294,6 +303,31 @@ func parseBOMDailyAPIForecasts(body []byte, locationID string, fetchedAt time.Ti
 			}
 		}
 
+		if day.UV != nil {
+			if day.UV.MaxIndex != nil && *day.UV.MaxIndex >= 0 {
+				fc.UVMax = sql.NullFloat64{Float64: *day.UV.MaxIndex, Valid: true}
+			}
+			fc.UVCategory = trimmedNullString(day.UV.Category)
+			if day.UV.StartTime != nil {
+				if raw := strings.TrimSpace(*day.UV.StartTime); raw != "" {
+					if t, err := time.Parse(time.RFC3339, raw); err == nil {
+						fc.UVStartTime = sql.NullTime{Time: t.UTC(), Valid: true}
+					} else {
+						parseErrors = append(parseErrors, fmt.Sprintf("data[%d].uv.start_time=%q: %v", i, raw, err))
+					}
+				}
+			}
+			if day.UV.EndTime != nil {
+				if raw := strings.TrimSpace(*day.UV.EndTime); raw != "" {
+					if t, err := time.Parse(time.RFC3339, raw); err == nil {
+						fc.UVEndTime = sql.NullTime{Time: t.UTC(), Valid: true}
+					} else {
+						parseErrors = append(parseErrors, fmt.Sprintf("data[%d].uv.end_time=%q: %v", i, raw, err))
+					}
+				}
+			}
+		}
+
 		forecasts = append(forecasts, fc)
 	}
 
@@ -352,6 +386,9 @@ func parseBOMHourlyAPIForecasts(body []byte, locationID string, fetchedAt time.T
 		appendNumericForecastComponent(&period, models.ForecastMetricDewpoint, nullFloat64(hour.Dewpoint), sql.NullFloat64{}, sql.NullFloat64{}, models.ForecastUnitCelsius)
 		if hour.Humidity != nil {
 			appendNumericForecastComponent(&period, models.ForecastMetricHumidity, sql.NullFloat64{Float64: float64(*hour.Humidity), Valid: true}, sql.NullFloat64{}, sql.NullFloat64{}, models.ForecastUnitPercent)
+		}
+		if hour.UV != nil && *hour.UV >= 0 {
+			appendNumericForecastComponent(&period, models.ForecastMetricUV, sql.NullFloat64{Float64: *hour.UV, Valid: true}, sql.NullFloat64{}, sql.NullFloat64{}, models.ForecastUnitIndex)
 		}
 		if hour.Rain != nil {
 			if hour.Rain.Chance != nil {

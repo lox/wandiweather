@@ -581,6 +581,11 @@ ALTER TABLE displayed_forecasts ADD COLUMN station_id TEXT;
 UPDATE displayed_forecasts SET station_id = 'IWANDI23' WHERE station_id IS NULL;
 `,
 	},
+	{
+		Version:     31,
+		Description: "Add BOM daily UV forecast columns to forecasts",
+		Apply:       ensureBOMDailyUVColumns,
+	},
 }
 
 func createForecastDataRegime(tx *sql.Tx) error {
@@ -751,7 +756,12 @@ ON forecast_component_verification(verification_kind, created_at);
 	return nil
 }
 
-func ensureBOMDailyAPIForecastColumns(tx *sql.Tx) error {
+type tableColumn struct {
+	name       string
+	definition string
+}
+
+func ensureForecastColumns(tx *sql.Tx, columns []tableColumn) error {
 	rows, err := tx.Query("PRAGMA table_info(forecasts)")
 	if err != nil {
 		return fmt.Errorf("forecast table info: %w", err)
@@ -775,17 +785,6 @@ func ensureBOMDailyAPIForecastColumns(tx *sql.Tx) error {
 		return fmt.Errorf("iterate forecast columns: %w", err)
 	}
 
-	columns := []struct {
-		name       string
-		definition string
-	}{
-		{name: "precip_min", definition: "REAL"},
-		{name: "precip_max", definition: "REAL"},
-		{name: "precip_units", definition: "TEXT"},
-		{name: "narrative_short", definition: "TEXT"},
-		{name: "narrative_extended", definition: "TEXT"},
-	}
-
 	for _, column := range columns {
 		if existing[column.name] {
 			continue
@@ -796,6 +795,25 @@ func ensureBOMDailyAPIForecastColumns(tx *sql.Tx) error {
 	}
 
 	return nil
+}
+
+func ensureBOMDailyAPIForecastColumns(tx *sql.Tx) error {
+	return ensureForecastColumns(tx, []tableColumn{
+		{name: "precip_min", definition: "REAL"},
+		{name: "precip_max", definition: "REAL"},
+		{name: "precip_units", definition: "TEXT"},
+		{name: "narrative_short", definition: "TEXT"},
+		{name: "narrative_extended", definition: "TEXT"},
+	})
+}
+
+func ensureBOMDailyUVColumns(tx *sql.Tx) error {
+	return ensureForecastColumns(tx, []tableColumn{
+		{name: "uv_max", definition: "REAL"},
+		{name: "uv_category", definition: "TEXT"},
+		{name: "uv_start_time", definition: "DATETIME"},
+		{name: "uv_end_time", definition: "DATETIME"},
+	})
 }
 
 func (s *Store) Migrate() error {

@@ -466,20 +466,23 @@ type TodayStatsResult struct {
 	RainTotal   sql.NullFloat64
 	MaxWind     sql.NullFloat64
 	MaxGust     sql.NullFloat64
+	MaxUV       sql.NullFloat64
+	MaxUVTime   sql.NullTime
 }
 
 func (s *Store) GetTodayStatsExtended(stationID string, localDate time.Time) (*TodayStatsResult, error) {
-	dayStart := time.Date(localDate.Year(), localDate.Month(), localDate.Day(), 0, 0, 0, 0, s.loc)
+	y, m, d := localDate.In(s.loc).Date()
+	dayStart := time.Date(y, m, d, 0, 0, 0, 0, s.loc)
 	startUTC := dayStart.UTC()
-	endUTC := time.Now().UTC()
+	endUTC := time.Date(y, m, d+1, 0, 0, 0, 0, s.loc).UTC()
 
 	result := &TodayStatsResult{}
 
 	err := s.db.QueryRow(`
-		SELECT MIN(temp), MAX(temp), MAX(precip_total), MAX(wind_speed), MAX(wind_gust)
+		SELECT MIN(temp), MAX(temp), MAX(precip_total), MAX(wind_speed), MAX(wind_gust), MAX(uv)
 		FROM observations
-		WHERE station_id = ? AND observed_at >= ? AND observed_at <= ?
-	`, stationID, startUTC, endUTC).Scan(&result.MinTemp, &result.MaxTemp, &result.RainTotal, &result.MaxWind, &result.MaxGust)
+		WHERE station_id = ? AND observed_at >= ? AND observed_at < ?
+	`, stationID, startUTC, endUTC).Scan(&result.MinTemp, &result.MaxTemp, &result.RainTotal, &result.MaxWind, &result.MaxGust, &result.MaxUV)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +490,7 @@ func (s *Store) GetTodayStatsExtended(stationID string, localDate time.Time) (*T
 	if result.MinTemp.Valid {
 		if err := s.db.QueryRow(`
 			SELECT observed_at FROM observations
-			WHERE station_id = ? AND observed_at >= ? AND observed_at <= ? AND temp IS NOT NULL
+			WHERE station_id = ? AND observed_at >= ? AND observed_at < ? AND temp IS NOT NULL
 			ORDER BY temp ASC, observed_at ASC LIMIT 1
 		`, stationID, startUTC, endUTC).Scan(&result.MinTempTime); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
@@ -497,9 +500,19 @@ func (s *Store) GetTodayStatsExtended(stationID string, localDate time.Time) (*T
 	if result.MaxTemp.Valid {
 		if err := s.db.QueryRow(`
 			SELECT observed_at FROM observations
-			WHERE station_id = ? AND observed_at >= ? AND observed_at <= ? AND temp IS NOT NULL
+			WHERE station_id = ? AND observed_at >= ? AND observed_at < ? AND temp IS NOT NULL
 			ORDER BY temp DESC, observed_at ASC LIMIT 1
 		`, stationID, startUTC, endUTC).Scan(&result.MaxTempTime); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+
+	if result.MaxUV.Valid && result.MaxUV.Float64 > 0 {
+		if err := s.db.QueryRow(`
+			SELECT observed_at FROM observations
+			WHERE station_id = ? AND observed_at >= ? AND observed_at < ? AND uv IS NOT NULL
+			ORDER BY uv DESC, observed_at ASC LIMIT 1
+		`, stationID, startUTC, endUTC).Scan(&result.MaxUVTime); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
 	}

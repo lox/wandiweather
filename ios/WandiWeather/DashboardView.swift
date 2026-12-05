@@ -362,10 +362,10 @@ struct ValleyDashboardView: View {
                     Spacer()
                 }
 
-                if !w.statusPills.isEmpty {
+                if !w.dashboardPills.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            ForEach(w.statusPills) { pill in
+                            ForEach(w.dashboardPills) { pill in
                                 Label(pill.text, systemImage: pill.icon)
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(.white)
@@ -550,7 +550,8 @@ struct ValleyDashboardView: View {
         let timeStr = WandiClock.hourLabel(pt.time)
         let tempStr = pt.temp.map { String(format: "%.1f°", $0) } ?? "--°"
         let rainStr = pt.precipChance.map { "\($0)% rain" } ?? ""
-        return [timeStr, tempStr, rainStr].filter { !$0.isEmpty }.joined(separator: " · ")
+        let uvStr = pt.uv.flatMap { $0 >= 1 ? "UV \(Int($0.rounded()))" : nil } ?? ""
+        return [timeStr, tempStr, uvStr, rainStr].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     // MARK: - Telemetry Grid
