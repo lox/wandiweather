@@ -59,7 +59,9 @@ fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --daily"
 - `internal/store/raw_payloads.go` - Raw API response storage
 - `internal/models/` - Data structures
 - `ios/` - SwiftUI app, WidgetKit widgets, Live Activities (XcodeGen `project.yml`)
-- `docs/plans/` - Implementation plans
+- `docs/FORECASTS.md` - Forecast sources, precedence, and corrections
+- `docs/plans/` - Active implementation plans
+- `docs/pws/` - Weather Underground API reference
 
 ## Key Tables
 
@@ -107,8 +109,6 @@ The system is designed for future ML-based forecast correction:
 4. **Parse Errors**: Tracked separately from fatal errors for data quality monitoring
 5. **Location IDs**: Forecasts tagged with geocode (WU) or geohash (BOM) for multi-location
 6. **Quality Flags**: Observations validated and flagged for out-of-range values
-
-See `docs/plans/ml-data-collection.md` for the full plan (Phases 1-6 complete).
 
 ## Environment
 

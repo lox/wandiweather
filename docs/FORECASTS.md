@@ -11,7 +11,7 @@
 | `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the hourly card and `/api/hourly` |
 | `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | Shadow hourly forecasts, stored for comparison only |
 
-The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical rows remain in SQLite. See [`plans/bom-daily-api-transition.md`](plans/bom-daily-api-transition.md).
+The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical rows remain in SQLite.
 
 ## Front Page Forecast
 
@@ -19,8 +19,8 @@ The main page (`/`) displays a **hybrid forecast** using the best source for eac
 
 | Variable | Source | Reason |
 |----------|--------|--------|
-| Max temp | BOM | Better accuracy (MAE 2.86 vs 4.93) |
-| Min temp | WU | Better accuracy (MAE 1.76 vs 2.93) |
+| Max temp | BOM | More accurate for highs (WU runs cold) |
+| Min temp | WU | More accurate for overnight lows |
 | Rain chance and amount | BOM, falling back to WU | BOM gives amount ranges; dry days omit `0 mm` |
 
 The same precedence applies to Today and Days 1-4.
@@ -33,30 +33,9 @@ Corrections applied:
 
 Code: [`internal/api/current_data.go`](../internal/api/current_data.go) and [`internal/api/forecast_data.go`](../internal/api/forecast_data.go).
 
-## Accuracy (as of Jan 2026, legacy Wangaratta BOM feed)
+## Accuracy
 
-Based on ~135 verified forecasts per source:
-
-| Source | Max Temp MAE | Min Temp MAE | Max Temp Bias |
-|--------|-------------|--------------|---------------|
-| BOM | 2.86°C | 2.93°C | +1.6°C (runs warm) |
-| WU | 4.93°C | 1.76°C | -4.9°C (runs cold) |
-
-**Summary**: BOM is more accurate for max temps, WU is better for min temps.
-
-Query to regenerate:
-```sql
-SELECT 
-  f.source,
-  COUNT(*) as samples,
-  ROUND(AVG(ABS(fv.bias_temp_max)), 2) as mae_max,
-  ROUND(AVG(ABS(fv.bias_temp_min)), 2) as mae_min,
-  ROUND(AVG(fv.bias_temp_max), 2) as avg_bias_max
-FROM forecast_verification fv
-JOIN forecasts f ON fv.forecast_id = f.id
-WHERE fv.actual_temp_max IS NOT NULL
-GROUP BY f.source;
-```
+Live accuracy is on `/accuracy`, which compares WU and BOM (`bom_daily_api`) at D+1 against the primary station.
 
 ## Database Tables
 

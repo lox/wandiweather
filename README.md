@@ -132,7 +132,7 @@ internal/
   store/              # SQLite storage + migrations
 ios/                  # SwiftUI app, widgets, Live Activities
 data/                 # SQLite database and image cache
-docs/                 # Forecast notes, research, implementation plans
+docs/                 # Forecast notes, active plans, WU API reference
 ```
 
 ## Deployment
