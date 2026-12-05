@@ -230,7 +230,8 @@ struct ValleyDashboardView: View {
 
     private func floatingHero(w: WidgetResponse) -> some View {
         let fade = Double(max(0.15, 1 - collapseProgress * 0.9))
-        let hasElevatedFirePill = w.statusPills.contains { $0.id == "fire" }
+        let pills = w.dashboardPills
+        let hasElevatedFirePill = pills.contains { $0.id == "fire" }
 
         return VStack(spacing: 5) {
             Text(w.location)
@@ -272,9 +273,8 @@ struct ValleyDashboardView: View {
             .shadow(color: .black.opacity(0.30), radius: 6, y: 1)
 
             // Floating translucent status capsules (Fire danger + active valley & UV conditions)
-            let pills = w.dashboardPills
             if w.fireDanger != nil || !pills.isEmpty {
-                let pillRow = HStack(spacing: 7) {
+                CenteredFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
                     if let fd = w.fireDanger, !hasElevatedFirePill {
                         Label("Fire: \(fd.displayRating)", systemImage: "flame.fill")
                             .font(.caption.weight(.semibold))
@@ -292,12 +292,6 @@ struct ValleyDashboardView: View {
                             .padding(.vertical, 5)
                             .background(pill.tone.backgroundColor.opacity(0.88), in: Capsule())
                             .overlay(Capsule().strokeBorder(Color.white.opacity(0.26), lineWidth: 0.75))
-                    }
-                }
-                ViewThatFits(in: .horizontal) {
-                    pillRow
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        pillRow.padding(.horizontal, 4)
                     }
                 }
                 .padding(.top, 6)
@@ -402,7 +396,7 @@ struct ValleyDashboardView: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    if !showPinAction {
+                    if !showPinAction, let raw = alert.url, URL(string: raw) != nil {
                         Image(systemName: "arrow.up.right")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.white.opacity(0.85))
@@ -469,8 +463,11 @@ struct ValleyDashboardView: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 11)
                 .padding(.vertical, 5)
-                .background(Color(hex: rec.accentHex).opacity(0.22), in: Capsule())
-                .foregroundStyle(Color(hex: rec.accentHex))
+                .background(
+                    theme.isDark ? Color(hex: rec.accentHex).opacity(0.24) : theme.palette.accentColor,
+                    in: Capsule()
+                )
+                .foregroundStyle(theme.isDark ? Color(hex: rec.accentHex) : .white)
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 14)
@@ -897,6 +894,7 @@ struct ValleyDashboardView: View {
                         id: st.id,
                         shortName: short,
                         elevationMeters: st.elevation,
+                        elevationLabel: "\(Int(st.elevation.rounded()))m",
                         temp: st.temp ?? 0,
                         isUpperHighlight: inv.active && st.tier == "upper"
                     )
@@ -904,12 +902,13 @@ struct ValleyDashboardView: View {
             }
         }
 
-        // Fallback to aggregated tiers ordered high → low.
+        // Fallback to aggregated tiers ordered high → low, preserving each tier's real elevation label.
         return inv.elevationTiers.reversed().enumerated().map { idx, tier in
             ElevationRidgeNode(
                 id: tier.id,
                 shortName: tier.shortTitle,
                 elevationMeters: Double(max(1, inv.elevationTiers.count - idx)) * 100,
+                elevationLabel: tier.elevationLabel,
                 temp: tier.temp,
                 isUpperHighlight: inv.active && tier.id == "upper"
             )
@@ -1070,303 +1069,6 @@ struct ValleyDashboardView: View {
         }
         .padding(.horizontal, 6)
         .padding(.top, 4)
-    }
-}
-
-// MARK: - Native Visual Instruments
-
-private struct AirQualitySpectrumBar: View {
-    let pm25: Double
-
-    var body: some View {
-        let pos = AirQualityScale.normalizedPosition(pm25: pm25)
-        let dotColor = AirQualityScale.indicatorColor(pm25: pm25)
-
-        GeometryReader { geo in
-            let w = geo.size.width
-            let x = min(max(6, w * pos), max(6, w - 6))
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(hex: "#22c55e"),
-                                Color(hex: "#eab308"),
-                                Color(hex: "#f97316"),
-                                Color(hex: "#ef4444")
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(height: 6)
-
-                Circle()
-                    .fill(.white)
-                    .frame(width: 11, height: 11)
-                    .overlay(Circle().stroke(dotColor, lineWidth: 2))
-                    .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
-                    .position(x: x, y: geo.size.height / 2)
-            }
-        }
-    }
-}
-
-private struct WindCompassDial: View {
-    let speedKMH: Double?
-    let direction: String?
-    let theme: AtmosphericTheme
-
-    var body: some View {
-        let deg = CompassDirection.degrees(for: direction)
-
-        ZStack {
-            Circle()
-                .strokeBorder(
-                    theme.secondaryText.opacity(0.32),
-                    style: StrokeStyle(lineWidth: 1.2, dash: [2, 3])
-                )
-
-            // Cardinal labels
-            VStack {
-                Text("N")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(theme.secondaryText)
-                Spacer()
-                Text("S")
-                    .font(.system(size: 7.5, weight: .medium))
-                    .foregroundStyle(theme.secondaryText.opacity(0.75))
-            }
-            .padding(.vertical, 3)
-
-            HStack {
-                Text("W")
-                    .font(.system(size: 7.5, weight: .medium))
-                    .foregroundStyle(theme.secondaryText.opacity(0.75))
-                Spacer()
-                Text("E")
-                    .font(.system(size: 7.5, weight: .medium))
-                    .foregroundStyle(theme.secondaryText.opacity(0.75))
-            }
-            .padding(.horizontal, 4)
-
-            if let deg {
-                VStack(spacing: 0) {
-                    Image(systemName: "arrowtriangle.up.fill")
-                        .font(.system(size: 7.5, weight: .bold))
-                        .foregroundStyle(theme.palette.accentColor)
-                    Rectangle()
-                        .fill(theme.palette.accentColor.opacity(0.45))
-                        .frame(width: 1.5, height: 42)
-                    Circle()
-                        .fill(theme.palette.accentColor.opacity(0.75))
-                        .frame(width: 3.5, height: 3.5)
-                }
-                .rotationEffect(.degrees(deg))
-            }
-
-            Circle()
-                .fill(theme.isDark ? Color.black.opacity(0.35) : Color.white.opacity(0.85))
-                .frame(width: 30, height: 30)
-
-            VStack(spacing: 0) {
-                Text(speedKMH.map { String(format: "%.0f", $0) } ?? "0")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.primaryText)
-                Text("km/h")
-                    .font(.system(size: 7, weight: .medium))
-                    .foregroundStyle(theme.secondaryText)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(windAccessibilityLabel)
-    }
-
-    private var windAccessibilityLabel: String {
-        let speed = speedKMH.map { String(format: "%.0f kilometres per hour", $0) } ?? "Calm"
-        if let direction, !direction.isEmpty {
-            return "Wind \(speed) from \(direction)"
-        }
-        return "Wind \(speed)"
-    }
-}
-
-private struct ElevationRidgeNode: Identifiable {
-    let id: String
-    let shortName: String
-    let elevationMeters: Double
-    let temp: Double
-    let isUpperHighlight: Bool
-}
-
-private struct ValleyElevationRidgeView: View {
-    let nodes: [ElevationRidgeNode]
-    let inversionActive: Bool
-    let theme: AtmosphericTheme
-
-    var body: some View {
-        let accent = inversionActive ? Color(hex: "#818cf8") : theme.palette.accentColor
-        let minElev = nodes.map(\.elevationMeters).min() ?? 300
-        let maxElev = max(minElev + 1, nodes.map(\.elevationMeters).max() ?? 500)
-
-        VStack(spacing: 4) {
-            GeometryReader { geo in
-                let w = geo.size.width
-                let topPad: CGFloat = 24
-                let bottomPad: CGFloat = 8
-                let plotH = max(16, geo.size.height - topPad - bottomPad)
-                let horizontalInset: CGFloat = 34
-                let spanW = max(1, w - horizontalInset * 2)
-
-                let points: [CGPoint] = nodes.enumerated().map { idx, node in
-                    let xFrac = nodes.count > 1 ? CGFloat(idx) / CGFloat(nodes.count - 1) : 0.5
-                    let yFrac = CGFloat((node.elevationMeters - minElev) / (maxElev - minElev))
-                    return CGPoint(
-                        x: horizontalInset + xFrac * spanW,
-                        y: topPad + (1 - yFrac) * plotH
-                    )
-                }
-
-                let contour = Self.contourPath(points: points, width: w)
-
-                ZStack {
-                    Path { path in
-                        guard let last = points.last else { return }
-                        let baseY = geo.size.height - 2
-                        path.addPath(contour)
-                        path.addLine(to: CGPoint(x: w, y: max(baseY, last.y + 6)))
-                        path.addLine(to: CGPoint(x: 0, y: max(baseY, last.y + 6)))
-                        path.closeSubpath()
-                    }
-                    .fill(
-                        LinearGradient(
-                            colors: [accent.opacity(0.32), accent.opacity(0.02)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-
-                    contour
-                        .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-
-                    ForEach(Array(zip(nodes, points)), id: \.0.id) { node, pt in
-                        let dotColor = node.isUpperHighlight ? theme.palette.accentAltColor : accent
-                        Circle()
-                            .fill(dotColor)
-                            .frame(width: 9, height: 9)
-                            .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                            .position(pt)
-
-                        Text(String(format: "%.1f°", node.temp))
-                            .font(.caption.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(node.isUpperHighlight ? theme.palette.accentAltColor : theme.primaryText)
-                            .position(x: pt.x, y: pt.y - 14)
-                    }
-                }
-            }
-
-            HStack(spacing: 4) {
-                ForEach(Array(nodes.enumerated()), id: \.element.id) { idx, node in
-                    let alignment: Alignment = idx == 0 ? .leading : (idx == nodes.count - 1 ? .trailing : .center)
-                    Text("\(node.shortName) · \(Int(node.elevationMeters.rounded()))m")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(theme.secondaryText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, alignment: alignment)
-                }
-            }
-        }
-    }
-
-    private static func contourPath(points: [CGPoint], width: CGFloat) -> Path {
-        Path { path in
-            guard let first = points.first, let last = points.last else { return }
-            path.move(to: CGPoint(x: 0, y: first.y + 8))
-            path.addLine(to: first)
-            for i in 1..<points.count {
-                let prev = points[i - 1]
-                let curr = points[i]
-                let midX = (prev.x + curr.x) / 2
-                path.addCurve(
-                    to: curr,
-                    control1: CGPoint(x: midX, y: prev.y),
-                    control2: CGPoint(x: midX, y: curr.y)
-                )
-            }
-            path.addLine(to: CGPoint(x: width, y: last.y + 6))
-        }
-    }
-}
-
-// MARK: - Native About & Data Sources Sheet
-
-private struct AboutSourcesSheet: View {
-    let updatedAt: Date
-    let onOpenURL: (URL) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("Diagnostics & Accuracy") {
-                    if let url = URL(string: "https://wandiweather.com/accuracy") {
-                        Button {
-                            onOpenURL(url)
-                        } label: {
-                            Label("Forecast Accuracy", systemImage: "chart.bar.xaxis")
-                                .foregroundStyle(.primary)
-                        }
-                    }
-                    if let url = URL(string: "https://wandiweather.com/data") {
-                        Button {
-                            onOpenURL(url)
-                        } label: {
-                            Label("Station Health", systemImage: "antenna.radiowaves.left.and.right")
-                                .foregroundStyle(.primary)
-                        }
-                    }
-                }
-
-                Section("About & Data Sources") {
-                    Text("Observations from local Wandiligong stations (Weather Underground & Ecowitt). Forecasts from Bureau of Meteorology (© Commonwealth of Australia) and Weather Underground. Emergency notices & fire danger from VicEmergency (State of Victoria).")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                    Text("Unofficial community app — not a replacement for official Bureau of Meteorology, VicEmergency, or CFA warnings.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                    if let url = URL(string: "https://wandiweather.com/privacy") {
-                        Button("Privacy Policy") { onOpenURL(url) }
-                    }
-                    if let url = URL(string: "https://wandiweather.com/support") {
-                        Button("Support") { onOpenURL(url) }
-                    }
-                }
-
-                Section {
-                    HStack {
-                        Text("Last updated")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(WandiClock.shortTime(updatedAt))
-                            .monospacedDigit()
-                    }
-                    .font(.footnote)
-                }
-            }
-            .navigationTitle("About WandiWeather")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
     }
 }
 
