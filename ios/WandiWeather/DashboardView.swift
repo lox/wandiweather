@@ -105,15 +105,11 @@ struct ValleyDashboardView: View {
                                 hourlyGlassCard(w: w, theme: theme)
                             }
 
-                            telemetryInstrumentsGrid(w: w, theme: theme)
-
-                            if let inv = w.inversion {
-                                elevationGlassCard(inv: inv, theme: theme)
-                            }
-
                             if !w.daily.isEmpty {
                                 dailyForecastGlassCard(days: w.daily, currentTemp: w.current.displayTemp, theme: theme)
                             }
+
+                            telemetryInstrumentsGrid(w: w, theme: theme)
 
                             atmosphericFooter(w: w, theme: theme)
                         }
@@ -484,6 +480,7 @@ struct ValleyDashboardView: View {
         let minT = (temps.min() ?? 5) - 2
         let maxT = (temps.max() ?? 20) + 2
         let palette = theme.palette
+        let nowOnCurve = Self.nowOnCurve(points, at: Date())
 
         return VStack(alignment: .leading, spacing: 11) {
             if let narrative = w.today?.narrative, !narrative.isEmpty {
@@ -531,7 +528,7 @@ struct ValleyDashboardView: View {
                     }
                     if let temp = pt.temp {
                         AreaMark(
-                            x: .value("Hour", pt.time, unit: .hour),
+                            x: .value("Hour", pt.time),
                             yStart: .value("Floor", minT),
                             yEnd: .value("Temp", temp)
                         )
@@ -544,13 +541,38 @@ struct ValleyDashboardView: View {
                             )
                         )
                         LineMark(
-                            x: .value("Hour", pt.time, unit: .hour),
+                            x: .value("Hour", pt.time),
                             y: .value("Temp", temp)
                         )
                         .interpolationMethod(.catmullRom)
                         .lineStyle(StrokeStyle(lineWidth: 2.6, lineCap: .round))
                         .foregroundStyle(palette.accentAltColor)
                     }
+                }
+                if let now = nowOnCurve {
+                    RuleMark(x: .value("Now", now.time))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+                        .foregroundStyle(theme.primaryText.opacity(0.45))
+                    PointMark(x: .value("Now", now.time), y: .value("Temp", now.temp))
+                        .symbol {
+                            Circle()
+                                .fill(palette.accentAltColor)
+                                .frame(width: 11, height: 11)
+                                .overlay(Circle().stroke(.white, lineWidth: 2))
+                        }
+                        .annotation(
+                            position: .top,
+                            spacing: 4,
+                            overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                        ) {
+                            Text("Now \(Int(now.temp.rounded()))°")
+                                .font(.caption2.weight(.bold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(palette.accentAltColor, in: Capsule())
+                        }
                 }
                 if let sel = selectedHour, let t = sel.temp {
                     RuleMark(x: .value("Selected", sel.time))
@@ -636,6 +658,16 @@ struct ValleyDashboardView: View {
         }
         .padding(16)
         .atmosphericGlassCard(theme: theme)
+    }
+
+    /// The current time and forecast temperature interpolated between the bracketing hours,
+    /// so the "Now" dot sits on the curve. Nil when now falls outside the forecast range.
+    nonisolated static func nowOnCurve(_ points: [HourlyForecastPoint], at now: Date) -> (time: Date, temp: Double)? {
+        guard let next = points.firstIndex(where: { $0.time > now }), next > 0,
+              let t0 = points[next - 1].temp, let t1 = points[next].temp else { return nil }
+        let start = points[next - 1].time
+        let fraction = now.timeIntervalSince(start) / points[next].time.timeIntervalSince(start)
+        return (now, t0 + (t1 - t0) * fraction)
     }
 
     private func hourReadout(_ pt: HourlyForecastPoint) -> String {
@@ -810,109 +842,6 @@ struct ValleyDashboardView: View {
         .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
         .padding(14)
         .atmosphericGlassCard(theme: theme)
-    }
-
-    // MARK: - Valley Elevation & Inversion Profile
-
-    private func elevationGlassCard(inv: WidgetInversion, theme: AtmosphericTheme) -> some View {
-        let ridgeNodes = elevationRidgeNodes(from: inv)
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Label(
-                    inv.active ? String(format: "Inversion active (+%.1f°C)", inv.strength) : "Valley Elevation Profile",
-                    systemImage: "mountain.2.fill"
-                )
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(inv.active ? Color(hex: "#818cf8") : theme.secondaryText)
-                Spacer(minLength: 6)
-                if let first = ridgeNodes.first, let last = ridgeNodes.last, ridgeNodes.count >= 2 {
-                    Text("\(first.shortName) → \(last.shortName)")
-                        .font(.caption2)
-                        .foregroundStyle(theme.secondaryText)
-                }
-            }
-
-            if ridgeNodes.count >= 2 {
-                ValleyElevationRidgeView(nodes: ridgeNodes, inversionActive: inv.active, theme: theme)
-                    .frame(height: 92)
-            }
-
-            if let stations = inv.stations, !stations.isEmpty {
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(height: 0.5)
-
-                VStack(spacing: 7) {
-                    ForEach(stations.sorted(by: { $0.elevation > $1.elevation })) { st in
-                        let isReference = st.tier == "reference"
-                        HStack(spacing: 6) {
-                            Text(st.name)
-                                .font(.caption.weight(isReference ? .regular : .medium))
-                                .foregroundStyle(isReference ? theme.secondaryText : theme.primaryText)
-                            Text("\(Int(st.elevation))m")
-                                .font(.caption2)
-                                .monospacedDigit()
-                                .foregroundStyle(theme.secondaryText)
-                            if isReference {
-                                Text("Ref")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(theme.secondaryText)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(theme.trackFill, in: Capsule())
-                            }
-                            Spacer()
-                            Text(st.temp.map { String(format: "%.1f°", $0) } ?? "—")
-                                .font(.caption.weight(isReference ? .medium : .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(isReference ? theme.secondaryText : theme.primaryText)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .atmosphericGlassCard(
-            theme: theme,
-            accentBorder: inv.active ? Color(hex: "#818cf8") : nil
-        )
-    }
-
-    private func elevationRidgeNodes(from inv: WidgetInversion) -> [ElevationRidgeNode] {
-        // Plot non-reference reporting stations from highest to lowest elevation (e.g. Smoko → Wandiligong → Bright).
-        if let stations = inv.stations {
-            let reporting = stations
-                .filter { $0.tier != "reference" && $0.temp != nil }
-                .sorted { $0.elevation > $1.elevation }
-            if reporting.count >= 2 {
-                return reporting.prefix(4).map { st in
-                    let short = st.name
-                        .replacingOccurrences(of: " (Primary)", with: "")
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    return ElevationRidgeNode(
-                        id: st.id,
-                        shortName: short,
-                        elevationMeters: st.elevation,
-                        elevationLabel: "\(Int(st.elevation.rounded()))m",
-                        temp: st.temp ?? 0,
-                        isUpperHighlight: inv.active && st.tier == "upper"
-                    )
-                }
-            }
-        }
-
-        // Fallback to aggregated tiers ordered high → low, preserving each tier's real elevation label.
-        return inv.elevationTiers.reversed().enumerated().map { idx, tier in
-            ElevationRidgeNode(
-                id: tier.id,
-                shortName: tier.shortTitle,
-                elevationMeters: Double(max(1, inv.elevationTiers.count - idx)) * 100,
-                elevationLabel: tier.elevationLabel,
-                temp: tier.temp,
-                isUpperHighlight: inv.active && tier.id == "upper"
-            )
-        }
     }
 
     // MARK: - Expandable 5-Day Forecast Glass Card

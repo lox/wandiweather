@@ -554,6 +554,19 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(AirQualityScale.normalizedPosition(pm25: 50), 0.75, accuracy: 0.0001)
         XCTAssertEqual(AirQualityScale.normalizedPosition(pm25: 180), 1.0, accuracy: 0.0001)
     }
+
+    func testHourlyNowMarkerInterpolatesBetweenBracketingHours() throws {
+        let hours = WidgetResponse.sample.hourly // 8.4°, 10.2°, 12.6° … on the hour
+        let start = hours[0].time
+
+        let quarterPast = try XCTUnwrap(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(15 * 60)))
+        XCTAssertEqual(quarterPast.temp, 8.85, accuracy: 0.001)
+        let secondHourMid = try XCTUnwrap(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(90 * 60)))
+        XCTAssertEqual(secondHourMid.temp, 11.4, accuracy: 0.001)
+
+        XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(-60)))
+        XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: hours.last!.time.addingTimeInterval(60)))
+    }
 }
 
 private final class StubURLProtocol: URLProtocol {
