@@ -9,7 +9,7 @@ Generate stylistically consistent header images for the WandiWeather UI using Op
 
 **Goal**: Add visual appeal to the minimal UI with AI-generated watercolor-style landscapes that reflect current/forecast weather conditions.
 
-**API**: OpenAI Image API with `gpt-image-1` model (using `github.com/openai/openai-go/v3`)
+**API**: OpenAI Image API (using `github.com/openai/openai-go/v3`). The plan below used `gpt-image-1`; the generator now uses `gpt-image-2.6-flare` (`defaultModel` in `internal/imagegen/generator.go`).
 
 ---
 

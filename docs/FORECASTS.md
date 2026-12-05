@@ -1,15 +1,17 @@
 # Forecast System
 
-> **Last updated**: February 1, 2026
+> **Last updated**: December 5, 2026
 
 ## Sources
 
-Two forecast sources are ingested and stored:
+| Source | Provider | Notes |
+|--------|----------|-------|
+| `wu` | Weather Underground | 5-day daily forecast (`Fetch5Day()`) |
+| `bom_daily_api` | Bureau of Meteorology API | 7-day daily forecast for Wandiligong (`r32wbd`); shown as `BOM` |
+| `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the hourly card and `/api/hourly` |
+| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | Shadow hourly forecasts, stored for comparison only |
 
-| Source | Provider | Endpoint | Notes |
-|--------|----------|----------|-------|
-| `wu` | Weather Underground | `Fetch5Day()` | 5-day forecast, used for front page |
-| `bom` | Bureau of Meteorology | `FetchForecasts()` via FTP | 7-day forecast from Wangaratta |
+The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical rows remain in SQLite. See [`plans/bom-daily-api-transition.md`](plans/bom-daily-api-transition.md).
 
 ## Front Page Forecast
 
@@ -19,17 +21,19 @@ The main page (`/`) displays a **hybrid forecast** using the best source for eac
 |----------|--------|--------|
 | Max temp | BOM | Better accuracy (MAE 2.86 vs 4.93) |
 | Min temp | WU | Better accuracy (MAE 1.76 vs 2.93) |
-| Precip | WU | More detail available |
+| Rain chance and amount | BOM, falling back to WU | BOM gives amount ranges; dry days omit `0 mm` |
+
+The same precedence applies to Today and Days 1-4.
 
 Corrections applied:
 1. **Bias correction**: Historical verification stats adjust raw forecasts
-2. **Nowcasting** (day-0 only): Morning observations from primary station (IWANDI23) adjust max temp prediction
+2. **Nowcasting** (day-0 only): Morning observations from primary station (IWANDI25) adjust max temp prediction
 
 **Hidden explanation**: Click "Today's Forecast" header to see calculation details.
 
-Code: [`internal/api/server.go`](../internal/api/server.go) in `getCurrentData()` around line 380.
+Code: [`internal/api/current_data.go`](../internal/api/current_data.go) and [`internal/api/forecast_data.go`](../internal/api/forecast_data.go).
 
-## Accuracy (as of Jan 2026)
+## Accuracy (as of Jan 2026, legacy Wangaratta BOM feed)
 
 Based on ~135 verified forecasts per source:
 
@@ -56,7 +60,8 @@ GROUP BY f.source;
 
 ## Database Tables
 
-- `forecasts` - Raw forecast data with `source` column (`wu` or `bom`)
+- `forecasts` - Raw daily forecast data with `source` column (`wu`, `bom_daily_api`, legacy `bom`)
+- `forecast_periods` - Provider-neutral hourly and day/night forecast periods (BOM hourly, Open-Meteo)
 - `forecast_verification` - Compares forecasts to actual observations
 - `forecast_correction_stats` - Bias correction coefficients by source/day
 - `ingest_runs` - Audit trail for all forecast fetches (HTTP status, parse errors)
@@ -65,10 +70,11 @@ GROUP BY f.source;
 ## Key Files
 
 - [`internal/ingest/forecast.go`](../internal/ingest/forecast.go) - WU forecast fetching (`Fetch5Day`)
-- [`internal/ingest/bom.go`](../internal/ingest/bom.go) - BOM forecast fetching via FTP
+- [`internal/ingest/bom.go`](../internal/ingest/bom.go) - BOM daily and hourly forecast fetching via API
+- [`internal/ingest/openmeteo.go`](../internal/ingest/openmeteo.go) - Open-Meteo shadow forecasts
 - [`internal/ingest/daily.go`](../internal/ingest/daily.go) - Daily verification job
 - [`internal/forecast/nowcast.go`](../internal/forecast/nowcast.go) - Nowcasting logic
-- [`internal/forecast/bias.go`](../internal/forecast/bias.go) - Bias correction
+- [`internal/forecast/correction.go`](../internal/forecast/correction.go) - Bias correction
 
 ## Data Collection for ML
 
