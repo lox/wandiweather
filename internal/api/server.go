@@ -129,6 +129,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/weather-image/", s.handleWeatherImage)
 	mux.HandleFunc("/og-image", s.handleOGImage)
 
+	// Static icon assets
+	mux.HandleFunc("/favicon.svg", serveEmbeddedAsset("static/favicon.svg", "image/svg+xml"))
+	mux.HandleFunc("/favicon.ico", serveEmbeddedAsset("static/favicon.ico", "image/x-icon"))
+	mux.HandleFunc("/favicon-32x32.png", serveEmbeddedAsset("static/favicon-32x32.png", "image/png"))
+	mux.HandleFunc("/apple-touch-icon.png", serveEmbeddedAsset("static/apple-touch-icon.png", "image/png"))
+
 	// Metrics and debugging
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("/debug/pprof/", pprof.Index)

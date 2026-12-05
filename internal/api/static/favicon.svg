@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <clipPath id="squircle">
+      <rect width="64" height="64" rx="14" ry="14"/>
+    </clipPath>
+    <linearGradient id="sky-day" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#358fe9"/>
+      <stop offset="52%" stop-color="#9ccdf4"/>
+      <stop offset="72%" stop-color="#f8ead4"/>
+    </linearGradient>
+    <linearGradient id="sky-night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0a0f1a"/>
+      <stop offset="56%" stop-color="#17243e"/>
+      <stop offset="76%" stop-color="#273a5e"/>
+    </linearGradient>
+    <linearGradient id="sun-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e85822"/>
+      <stop offset="100%" stop-color="#f7b13c"/>
+    </linearGradient>
+    <linearGradient id="moon-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff6d6"/>
+      <stop offset="100%" stop-color="#f5be67"/>
+    </linearGradient>
+    <linearGradient id="alps-day" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8b88d2"/>
+      <stop offset="100%" stop-color="#5d78b8"/>
+    </linearGradient>
+    <linearGradient id="alps-night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#605c9a"/>
+      <stop offset="100%" stop-color="#2c3a62"/>
+    </linearGradient>
+    <linearGradient id="mist-day" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f4f8fc" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#f4f8fc" stop-opacity="0.1"/>
+    </linearGradient>
+    <linearGradient id="mist-night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#a6bddf" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#a6bddf" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="hill-day" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6da056"/>
+      <stop offset="100%" stop-color="#96b252"/>
+    </linearGradient>
+    <linearGradient id="hill-night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#20352e"/>
+      <stop offset="100%" stop-color="#111d1a"/>
+    </linearGradient>
+    <linearGradient id="arch-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="52%" stop-color="#ffffff" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.86"/>
+    </linearGradient>
+    <radialGradient id="sun-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffd27d" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#ffd27d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="moon-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f8d284" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#f8d284" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <style>
+    .night { display: none; }
+    @media (prefers-color-scheme: dark) {
+      .day { display: none; }
+      .night { display: inline; }
+    }
+  </style>
+
+  <!-- Daytime Glass Arch -->
+  <g class="day" clip-path="url(#squircle)">
+    <rect width="64" height="64" fill="url(#sky-day)"/>
+    <circle cx="32" cy="21" r="14.5" fill="url(#sun-glow)"/>
+    <circle cx="32" cy="21" r="7.5" fill="url(#sun-grad)"/>
+    <path d="M0 36 L14 31 L32 29 L48 33 L64 31 L64 64 L0 64 Z" fill="url(#alps-day)"/>
+    <path d="M0 40 Q18 37 35 43 T64 38 L64 64 L0 64 Z" fill="#5e87a8" opacity="0.84"/>
+    <path d="M0 44 Q22 41 36 45 T64 42 L64 56 L0 56 Z" fill="url(#mist-day)"/>
+    <path d="M0 46 Q18 47 34 53 T64 45 L64 64 L0 64 Z" fill="url(#hill-day)"/>
+    <path d="M0 54 Q20 49 40 54 T64 51 L64 64 L0 64 Z" fill="#7c9f48" opacity="0.78"/>
+    <path d="M12 53 L12 26 A20 20 0 0 1 52 26 L52 53 Q52 56 49 56 L15 56 Q12 56 12 53 Z"
+          fill="#ffffff" fill-opacity="0.07" stroke="url(#arch-rim)" stroke-width="2.2"/>
+    <path d="M15 21 A19 19 0 0 1 26 9" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.8"/>
+  </g>
+
+  <!-- Nighttime Glass Arch -->
+  <g class="night" clip-path="url(#squircle)">
+    <rect width="64" height="64" fill="url(#sky-night)"/>
+    <circle cx="10" cy="11" r="1.0" fill="#dbeafe" opacity="0.85"/>
+    <circle cx="54" cy="11" r="1.0" fill="#dbeafe" opacity="0.9"/>
+    <circle cx="20" cy="7" r="0.8" fill="#ffffff" opacity="0.75"/>
+    <circle cx="46" cy="7" r="0.8" fill="#ffffff" opacity="0.75"/>
+    <circle cx="32" cy="21" r="14" fill="url(#moon-glow)"/>
+    <path d="M35.2 13.6 A7.8 7.8 0 1 1 25.0 24.8 A6.2 6.2 0 1 0 35.2 13.6 Z" fill="url(#moon-grad)"/>
+    <path d="M0 36 L14 31 L32 29 L48 33 L64 31 L64 64 L0 64 Z" fill="url(#alps-night)"/>
+    <path d="M0 41 Q18 38 35 44 T64 39 L64 64 L0 64 Z" fill="#1e2d4a" opacity="0.88"/>
+    <path d="M0 45 Q22 42 36 46 T64 43 L64 56 L0 56 Z" fill="url(#mist-night)"/>
+    <path d="M0 47 Q18 49 34 54 T64 47 L64 64 L0 64 Z" fill="url(#hill-night)"/>
+    <path d="M12 53 L12 26 A20 20 0 0 1 52 26 L52 53 Q52 56 49 56 L15 56 Q12 56 12 53 Z"
+          fill="#ffffff" fill-opacity="0.06" stroke="url(#arch-rim)" stroke-width="2.2"/>
+    <path d="M15 21 A19 19 0 0 1 26 9" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.85"/>
+  </g>
+</svg>
