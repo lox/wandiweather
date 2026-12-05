@@ -36,21 +36,21 @@ public extension WidgetPalette {
 public extension StatusPill.Tone {
     var backgroundColor: Color {
         switch self {
-        case .emergency: return Color(hex: "#b91c1c")
-        case .warning:   return Color(hex: "#c2410c")
+        case .emergency:  return Color(hex: "#b91c1c")
+        case .warning:    return Color(hex: "#c2410c")
         case .rain:       return Color(hex: "#1d63b8")
+        case .uvLow:      return Color(hex: "#16a34a")
+        case .uvModerate: return Color(hex: "#ca8a04")
         case .uvHigh:     return Color(hex: "#ea580c")
         case .uvVeryHigh: return Color(hex: "#dc2626")
         case .uvExtreme:  return Color(hex: "#9333ea")
         case .inversion:  return Color(hex: "#4338ca")
-        case .info:      return Color(hex: "#0f766e")
+        case .info:       return Color(hex: "#0f766e")
         }
     }
 }
 
 public extension UVCategory {
-    var color: Color { Color(hex: accentHex) }
-
     static var spectrumGradient: Gradient {
         Gradient(colors: [
             Color(hex: "#22c55e"), // Low (0-2)
@@ -59,13 +59,6 @@ public extension UVCategory {
             Color(hex: "#ef4444"), // Very High (8-10)
             Color(hex: "#a855f7")  // Extreme (11+)
         ])
-    }
-}
-
-public extension UVSummary {
-    var badgeColor: Color {
-        if isNight { return Color(hex: "#475569") }
-        return category?.color ?? Color(hex: "#64748b")
     }
 }
 

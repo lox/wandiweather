@@ -443,6 +443,8 @@ final class WandiWeatherTests: XCTestCase {
           "image_url": "/weather-image",
           "current": { "temp": 24.5, "uv": 7.6, "is_raining": false },
           "today": {
+            "forecast_min": 11.0,
+            "forecast_max": 29.0,
             "observed_max_uv": 8.1,
             "observed_max_uv_time": "10:15 AM",
             "forecast_uv_max": 12,
@@ -470,11 +472,11 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertFalse(uv.isNight)
         XCTAssertEqual(uv.displayValue, "8")
         XCTAssertEqual(uv.category, .veryHigh)
-        XCTAssertEqual(uv.headlineText, "UV 8 · Very High")
-        XCTAssertEqual(uv.inlineText, "UV 8 V.High · Peak 12")
-        XCTAssertEqual(uv.protectionWindowText, "8:40am–5:20pm")
-        XCTAssertEqual(uv.rectangularDetailText, "Peak 12 · 8:40am–5:20pm")
-        XCTAssertTrue(day.statusPills.contains(where: { $0.id == "uv" && $0.tone == .uvVeryHigh }))
+        XCTAssertEqual(uv.compactLabel, "UV: 8")
+        XCTAssertEqual(day.highLowWithUVText, "L:11°  H:29°  UV: 8")
+        XCTAssertEqual(day.inlineLockScreenText, "25° Wandi · UV: 8")
+        XCTAssertTrue(day.dashboardPills.contains(where: { $0.id == "uv" && $0.tone == .uvVeryHigh }))
+        XCTAssertFalse(day.statusPills.contains(where: { $0.id == "uv" }))
         XCTAssertEqual(day.hourly.first?.uv, 10)
 
         let nightJSON = """
@@ -492,6 +494,8 @@ final class WandiWeatherTests: XCTestCase {
           "image_url": "/weather-image",
           "current": { "temp": 14.0, "uv": 0, "is_raining": false },
           "today": {
+            "forecast_min": 11.0,
+            "forecast_max": 29.0,
             "observed_max_uv": 11.4,
             "observed_max_uv_time": "1:15 PM",
             "precip_chance": 0,
@@ -511,11 +515,10 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertTrue(nightUV.isNight)
         XCTAssertEqual(nightUV.displayValue, "0")
         XCTAssertEqual(nightUV.gaugeValue, 0)
-        XCTAssertEqual(nightUV.sfSymbol, "moon.stars.fill")
-        XCTAssertEqual(nightUV.headlineText, "UV 0 · Night")
-        XCTAssertEqual(nightUV.inlineText, "UV 0 · Night")
-        XCTAssertEqual(nightUV.rectangularDetailText, "Tomorrow: Peak 11 · Extreme")
-        XCTAssertFalse(night.statusPills.contains(where: { $0.id == "uv" }))
+        XCTAssertNil(nightUV.compactLabel)
+        XCTAssertEqual(night.highLowWithUVText, "L:11°  H:29°")
+        XCTAssertEqual(night.inlineLockScreenText, "14° Wandi · Clear")
+        XCTAssertFalse(night.dashboardPills.contains(where: { $0.id == "uv" }))
     }
 }
 

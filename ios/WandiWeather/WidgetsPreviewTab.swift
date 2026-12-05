@@ -53,57 +53,31 @@ struct WidgetsPreviewTab: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Color(hex: "#111827"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 .foregroundStyle(.white)
+                                .environment(\.colorScheme, .dark)
 
                             HStack(spacing: 10) {
                                 LockScreenCircularView(response: store.weather)
                                     .frame(width: 58, height: 58)
                                     .background(Color(hex: "#111827"), in: Circle())
                                     .foregroundStyle(.white)
+                                    .environment(\.colorScheme, .dark)
 
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("LOCK INLINE")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(palette.textMutedColor)
-                                    Text(store.weather.inlineLockScreenText)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(palette.textColor)
-                                        .lineLimit(2)
-                                }
+                                LockScreenUVCircularView(response: store.weather)
+                                    .frame(width: 58, height: 58)
+                                    .background(Color(hex: "#111827"), in: Circle())
+                                    .foregroundStyle(.white)
+                                    .environment(\.colorScheme, .dark)
                             }
-                        }
-                    }
 
-                    // Lock Screen UV Index Widgets
-                    sectionLabel("LOCK SCREEN · UV INDEX", palette: palette)
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            LockScreenUVCircularView(response: store.weather)
-                                .frame(width: 58, height: 58)
-                                .padding(4)
-                                .background(Color(hex: "#111827"), in: Circle())
-                                .foregroundStyle(.white)
-                                .environment(\.colorScheme, .dark)
-
-                            LockScreenUVRectangularView(response: store.weather)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color(hex: "#111827"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .foregroundStyle(.white)
-                                .environment(\.colorScheme, .dark)
-                        }
-
-                        HStack(spacing: 8) {
-                            Text("LOCK INLINE")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(palette.textMutedColor)
-                            LockScreenUVInlineView(response: store.weather)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color(hex: "#111827"), in: Capsule())
-                                .environment(\.colorScheme, .dark)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("LOCK INLINE")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(palette.textMutedColor)
+                                Text(store.weather.inlineLockScreenText)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.textColor)
+                                    .lineLimit(2)
+                            }
                         }
                     }
 

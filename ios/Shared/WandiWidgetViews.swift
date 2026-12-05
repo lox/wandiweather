@@ -107,11 +107,13 @@ public struct SmallWidgetContentView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(pill.tone.backgroundColor.opacity(0.92), in: Capsule())
-            } else if let hl = w.highLowText {
+            } else if let hl = w.highLowWithUVText {
                 Text(hl)
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
         }
         .padding(14)
@@ -256,11 +258,13 @@ public struct LargeWidgetContentView: View {
                             Text(w.condition.label)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white)
-                            if let hl = w.highLowText {
+                            if let hl = w.highLowWithUVText {
                                 Text(hl)
                                     .font(.system(size: 11, weight: .medium, design: .rounded))
                                     .monospacedDigit()
                                     .foregroundStyle(.white.opacity(0.84))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                             }
                         }
                         Spacer()
@@ -397,17 +401,19 @@ public struct LockScreenRectangularView: View {
                     .font(.caption)
                     .lineLimit(1)
             }
-            if let hl = response.highLowText {
+            if let hl = response.highLowWithUVText {
                 Text(hl)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
         }
     }
 }
 
-// MARK: - Lock Screen UV Accessories
+// MARK: - Lock Screen UV Circular Badge
 
 public struct LockScreenUVCircularView: View {
     public let response: WidgetResponse
@@ -425,94 +431,6 @@ public struct LockScreenUVCircularView: View {
         }
         .gaugeStyle(.accessoryCircular)
         .tint(uv.isNight ? Gradient(colors: [.secondary]) : UVCategory.spectrumGradient)
-    }
-}
-
-public struct LockScreenUVRectangularView: View {
-    public let response: WidgetResponse
-    public init(response: WidgetResponse) { self.response = response }
-
-    public var body: some View {
-        let uv = response.uvSummary
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Image(systemName: uv.sfSymbol)
-                    .font(.caption.weight(.bold))
-                Text(uv.headlineText)
-                    .font(.headline.weight(.bold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
-            }
-
-            Gauge(value: uv.gaugeValue, in: 0...UVSummary.scaleMax) {
-                EmptyView()
-            }
-            .gaugeStyle(.accessoryLinear)
-            .tint(uv.isNight ? Gradient(colors: [.secondary]) : UVCategory.spectrumGradient)
-
-            Text(uv.rectangularDetailText)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-    }
-}
-
-public struct LockScreenUVInlineView: View {
-    public let response: WidgetResponse
-    public init(response: WidgetResponse) { self.response = response }
-
-    public var body: some View {
-        let uv = response.uvSummary
-        Label(uv.inlineText, systemImage: uv.sfSymbol)
-    }
-}
-
-public struct UVSpectrumBar: View {
-    public let fraction: Double
-    public let isDimmed: Bool
-    public let markerBorderColor: Color
-
-    public init(fraction: Double, isDimmed: Bool = false, markerBorderColor: Color = .white) {
-        self.fraction = min(1.0, max(0.0, fraction))
-        self.isDimmed = isDimmed
-        self.markerBorderColor = markerBorderColor
-    }
-
-    public var body: some View {
-        GeometryReader { geo in
-            let height: CGFloat = 7
-            let dotSize: CGFloat = 13
-            let travel = max(0, geo.size.width - dotSize)
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            gradient: UVCategory.spectrumGradient,
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .opacity(isDimmed ? 0.35 : 0.92)
-                    .frame(height: height)
-
-                Circle()
-                    .fill(isDimmed ? Color.secondary : Color.white)
-                    .frame(width: dotSize, height: dotSize)
-                    .overlay(
-                        Circle()
-                            .stroke(markerBorderColor.opacity(0.65), lineWidth: 1.5)
-                    )
-                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-                    .offset(x: travel * fraction)
-            }
-            .frame(maxHeight: .infinity)
-        }
-        .frame(height: 14)
     }
 }
 

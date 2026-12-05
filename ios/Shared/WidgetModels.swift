@@ -264,20 +264,6 @@ public enum WandiClock {
     public static func shortTime(_ date: Date) -> String {
         date.formatted(timeStyle)
     }
-
-    public static func compactTime(_ date: Date) -> String {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = melbourneTimeZone
-        let comps = cal.dateComponents([.hour, .minute], from: date)
-        let hour24 = comps.hour ?? 0
-        let minute = comps.minute ?? 0
-        let period = hour24 >= 12 ? "pm" : "am"
-        let hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12
-        if minute == 0 {
-            return "\(hour12)\(period)"
-        }
-        return String(format: "%d:%02d%@", hour12, minute, period)
-    }
 }
 
 public struct HourlyForecastPoint: Codable, Sendable, Equatable, Identifiable {
@@ -353,7 +339,7 @@ public struct WidgetMoon: Codable, Sendable, Equatable {
 
 public struct StatusPill: Identifiable, Sendable, Equatable {
     public enum Tone: Sendable, Equatable {
-        case emergency, warning, rain, uvHigh, uvVeryHigh, uvExtreme, inversion, info
+        case emergency, warning, rain, uvLow, uvModerate, uvHigh, uvVeryHigh, uvExtreme, inversion, info
     }
 
     public let id: String
@@ -391,33 +377,13 @@ public enum UVCategory: String, Sendable, Equatable {
         }
     }
 
-    public var shortLabel: String {
+    public var pillTone: StatusPill.Tone {
         switch self {
-        case .low:      return "Low"
-        case .moderate: return "Mod"
-        case .high:     return "High"
-        case .veryHigh: return "V.High"
-        case .extreme:  return "Extreme"
-        }
-    }
-
-    public var advice: String {
-        switch self {
-        case .low:      return "No protection needed"
-        case .moderate: return "Sun protection 3+"
-        case .high:     return "Hat, sunscreen & shade"
-        case .veryHigh: return "Extra protection needed"
-        case .extreme:  return "Avoid midday sun"
-        }
-    }
-
-    public var accentHex: String {
-        switch self {
-        case .low:      return "#16a34a"
-        case .moderate: return "#ca8a04"
-        case .high:     return "#ea580c"
-        case .veryHigh: return "#dc2626"
-        case .extreme:  return "#9333ea"
+        case .low:      return .uvLow
+        case .moderate: return .uvModerate
+        case .high:     return .uvHigh
+        case .veryHigh: return .uvVeryHigh
+        case .extreme:  return .uvExtreme
         }
     }
 }
@@ -427,12 +393,6 @@ public struct UVSummary: Sendable, Equatable {
 
     public let liveUV: Double?
     public let isNight: Bool
-    public let todayPeakUV: Double?
-    public let observedPeakUV: Double?
-    public let observedPeakTime: String?
-    public let tomorrowPeakUV: Double?
-    public let protectionStart: Date?
-    public let protectionEnd: Date?
 
     public var effectiveIndex: Double? {
         if isNight { return 0 }
@@ -451,89 +411,14 @@ public struct UVSummary: Sendable, Equatable {
         min(Self.scaleMax, max(0, effectiveIndex ?? 0))
     }
 
-    public var gaugeFraction: Double {
-        gaugeValue / Self.scaleMax
-    }
-
     public var category: UVCategory? {
         effectiveIndex.map(UVCategory.forIndex)
     }
 
-    public var sfSymbol: String {
-        isNight ? "moon.stars.fill" : "sun.max.fill"
-    }
-
-    public var badgeLabel: String {
-        if isNight { return "Night" }
-        return category?.label ?? "Offline"
-    }
-
-    public var adviceText: String {
-        if isNight { return "Nighttime · UV is 0" }
-        return category?.advice ?? "Sensor offline"
-    }
-
-    public var protectionWindowText: String? {
-        guard let start = protectionStart, let end = protectionEnd else { return nil }
-        return "\(WandiClock.compactTime(start))–\(WandiClock.compactTime(end))"
-    }
-
-    public var headlineText: String {
-        if isNight { return "UV 0 · Night" }
-        if let cat = category {
-            return "UV \(displayValue) · \(cat.label)"
-        }
-        return "UV —"
-    }
-
-    public var inlineText: String {
-        if isNight { return "UV 0 · Night" }
-        if let cat = category, let currentRounded = roundedIndex {
-            if let peak = todayPeakUV {
-                let peakRounded = max(0, Int(peak.rounded()))
-                if peakRounded > currentRounded + 1 {
-                    return "UV \(currentRounded) \(cat.shortLabel) · Peak \(peakRounded)"
-                }
-            }
-            return "UV \(currentRounded) \(cat.label)"
-        }
-        if let peak = todayPeakUV {
-            let peakRounded = max(0, Int(peak.rounded()))
-            return "UV Peak \(peakRounded) \(UVCategory.forIndex(peak).shortLabel)"
-        }
-        return "UV —"
-    }
-
-    public var rectangularDetailText: String {
-        if isNight {
-            if let tom = tomorrowPeakUV, tom >= 1 {
-                let r = Int(tom.rounded())
-                return "Tomorrow: Peak \(r) · \(UVCategory.forIndex(tom).label)"
-            }
-            if let obs = observedPeakUV, obs >= 1 {
-                let r = Int(obs.rounded())
-                return "Today peak \(r) · \(UVCategory.forIndex(obs).label)"
-            }
-            return "No protection needed"
-        }
-
-        if let peak = todayPeakUV, let win = protectionWindowText {
-            return "Peak \(Int(peak.rounded())) · \(win)"
-        }
-        if let peak = todayPeakUV {
-            return "Peak \(Int(peak.rounded())) · \(UVCategory.forIndex(peak).label)"
-        }
-        if let win = protectionWindowText {
-            return "Protect \(win)"
-        }
-        if let cat = category {
-            return cat.advice
-        }
-        return "Wandiligong"
-    }
-
-    public var hasDisplayData: Bool {
-        liveUV != nil || todayPeakUV != nil || tomorrowPeakUV != nil || isNight
+    /// Compact inline label (e.g. "UV: 8") shown during daytime when UV is available.
+    public var compactLabel: String? {
+        guard !isNight, let rounded = roundedIndex else { return nil }
+        return "UV: \(rounded)"
     }
 }
 
@@ -648,6 +533,11 @@ public extension WidgetResponse {
         return "L:\(Int(lo.rounded()))°  H:\(Int(hi.rounded()))°"
     }
 
+    var highLowWithUVText: String? {
+        let parts = [highLowText, uvSummary.compactLabel].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "  ")
+    }
+
     var trendArrow: String? {
         guard let rate = current.tempChangeRate else { return nil }
         if rate >= 0.4 { return "↗" }
@@ -696,28 +586,26 @@ public extension WidgetResponse {
     var uvSummary: UVSummary {
         let liveUV = current.uv.map { max(0, $0) }
         let isNight = condition.isNight && (liveUV ?? 0) < 0.5
+        return UVSummary(liveUV: liveUV, isNight: isNight)
+    }
 
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = WandiClock.melbourneTimeZone
-        let todayHourlyMaxUV = hourly
-            .filter { cal.isDate($0.time, inSameDayAs: updatedAt) }
-            .compactMap(\.uv)
-            .max()
-
-        let peakCandidates = [today?.forecastUVMax, today?.observedMaxUV, todayHourlyMaxUV, liveUV].compactMap { $0 }
-        let todayPeakUV = peakCandidates.max().flatMap { $0 > 0 ? $0 : nil }
-        let tomorrowPeakUV = daily.first(where: { !$0.isToday })?.uvMax
-
-        return UVSummary(
-            liveUV: liveUV,
-            isNight: isNight,
-            todayPeakUV: todayPeakUV,
-            observedPeakUV: today?.observedMaxUV.flatMap { $0 > 0 ? $0 : nil },
-            observedPeakTime: today?.observedMaxUVTime,
-            tomorrowPeakUV: tomorrowPeakUV,
-            protectionStart: today?.uvStartTime,
-            protectionEnd: today?.uvEndTime
+    var dashboardUVPill: StatusPill? {
+        let uv = uvSummary
+        guard !uv.isNight, let rounded = uv.roundedIndex, let cat = uv.category else { return nil }
+        return StatusPill(
+            id: "uv",
+            icon: "sun.max.fill",
+            text: "UV \(rounded) · \(cat.label)",
+            tone: cat.pillTone
         )
+    }
+
+    var dashboardPills: [StatusPill] {
+        var pills = statusPills
+        if let uvPill = dashboardUVPill, !pills.contains(where: { $0.id == "uv" }) {
+            pills.append(uvPill)
+        }
+        return pills
     }
 
     var statusPills: [StatusPill] {
@@ -755,20 +643,6 @@ public extension WidgetResponse {
                 tone: aq.hasWarning ? .warning : .info
             ))
         }
-        let uv = uvSummary
-        if !uv.isNight, let rounded = uv.roundedIndex, rounded >= 6, let cat = uv.category {
-            let tone: StatusPill.Tone = switch cat {
-            case .extreme:  .uvExtreme
-            case .veryHigh: .uvVeryHigh
-            default:        .uvHigh
-            }
-            pills.append(StatusPill(
-                id: "uv",
-                icon: "sun.max.fill",
-                text: "UV \(rounded) · \(cat.label)",
-                tone: tone
-            ))
-        }
         if let inv = inversion, inv.active {
             pills.append(StatusPill(
                 id: "inv",
@@ -786,6 +660,8 @@ public extension WidgetResponse {
             parts.append(pill.text)
         } else if let wet = nextWetWindow {
             parts.append("\(wet.chance)% rain")
+        } else if let uvLabel = uvSummary.compactLabel {
+            parts.append(uvLabel)
         } else {
             parts.append(condition.label)
         }
