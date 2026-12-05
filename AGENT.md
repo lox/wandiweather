@@ -39,20 +39,29 @@ fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --daily"
 ## Project Structure
 
 - `cmd/wandiweather/main.go` - Entry point, station config, CLI flags
-- `internal/api/server.go` - HTTP handlers
+- `internal/api/server.go` - Routes; handlers live in `internal/api/handlers_*.go`
 - `internal/api/templates/` - HTML templates (HTMX)
-- `internal/ingest/` - Weather data ingestion (PWS, forecasts, BOM)
+- `internal/api/static/` - Favicons and touch icon
+- `internal/ingest/` - Weather data ingestion (PWS, forecasts, BOM, Open-Meteo)
 - `internal/ingest/pws.go` - PWS current observations and history
 - `internal/ingest/forecast.go` - WU forecast fetching (`Fetch5Day`)
 - `internal/ingest/bom.go` - BOM daily and hourly forecast fetching via API
+- `internal/ingest/openmeteo.go` - Open-Meteo shadow hourly forecasts
 - `internal/ingest/daily.go` - Daily jobs (summaries, verification, cleanup)
 - `internal/ingest/scheduler.go` - Scheduler with cron-based forecast timing
 - `internal/forecast/` - Forecast correction (bias, regimes, nowcast)
+- `internal/emergency/` - VicEmergency alerts, fire danger, Total Fire Ban
+- `internal/imagegen/` - Watercolor banners (OpenAI `gpt-image-2.6-flare`) and OG images
+- `internal/apns/` - APNs Live Activity pushes
+- `internal/ecowitt/` - Ecowitt air quality client
 - `internal/store/` - SQLite storage and migrations
 - `internal/store/ingest.go` - Ingest audit trail (`ingest_runs` table)
 - `internal/store/raw_payloads.go` - Raw API response storage
 - `internal/models/` - Data structures
-- `docs/plans/` - Implementation plans
+- `ios/` - SwiftUI app, WidgetKit widgets, Live Activities (XcodeGen `project.yml`)
+- `docs/FORECASTS.md` - Forecast sources, precedence, and corrections
+- `docs/plans/` - Active implementation plans
+- `docs/pws/` - Weather Underground API reference
 
 ## Key Tables
 
@@ -69,8 +78,8 @@ fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --daily"
 
 - Use stdlib where possible (net/http, html/template, database/sql)
 - Templates use HTMX for interactivity
-- Migrations are numbered in `internal/store/migrations.go` (currently v28)
-- Stations defined in `cmd/wandiweather/main.go`
+- Migrations are numbered in `internal/store/migrations.go` (currently v31)
+- Stations defined in `cmd/wandiweather/main.go`; `IWANDI25` is the primary (ground-truth) station and `IWANDI23` a reference station excluded from valley averaging
 - All ingest operations log to `ingest_runs` for auditing
 - Raw API payloads stored compressed for ML training/debugging
 
@@ -88,7 +97,7 @@ Forecast fetching uses `robfig/cron` for fixed-time collection (Melbourne timezo
 | :05 hourly | BOM hourly forecast (`bom_hourly_api`, Wandiligong `r32wbd`) |
 | :20 hourly | Open-Meteo shadow forecasts (`open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless`), stored only when a new model run is available |
 
-Observations poll every 5 minutes. Alerts and fire danger poll every 5 minutes (VicEmergency GeoJSON).
+Observations poll every 5 minutes. Alerts and fire danger poll every 5 minutes (VicEmergency events feed, North East district).
 
 ## Data Collection (ML-Ready)
 
@@ -101,11 +110,12 @@ The system is designed for future ML-based forecast correction:
 5. **Location IDs**: Forecasts tagged with geocode (WU) or geohash (BOM) for multi-location
 6. **Quality Flags**: Observations validated and flagged for out-of-range values
 
-See `docs/plans/ml-data-collection.md` for the full plan (Phases 1-6 complete).
-
 ## Environment
 
-- `PWS_API_KEY` - Weather Underground API key (required)
+- `PWS_API_KEY` - Weather Underground API key (required when polling)
+- `OPENAI_API_KEY` - Enables watercolor banner generation (optional)
+- `ECOWITT_API_KEY`, `ECOWITT_APP_KEY`, `ECOWITT_MAC` - Enable air quality (optional)
+- `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_B64` or `APNS_KEY_PATH`, `APNS_BUNDLE_ID` - Enable Live Activity pushes (optional)
 
 ## Database
 

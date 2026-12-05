@@ -1,17 +1,26 @@
 # WandiWeather
 
-Hyperlocal weather service for Wandiligong/Bright, Victoria. Aggregates data from local Personal Weather Stations (PWS) via Weather Underground API.
+Hyperlocal weather service for Wandiligong/Bright, Victoria. It combines local Personal Weather Stations (PWS) from the Weather Underground API with Bureau of Meteorology (BOM) and Weather Underground forecasts, corrects those forecasts for the valley microclimate, and serves the results to a web dashboard and a native iOS app.
 
 > 🤖  **Note:** This project was ["vibe engineered"](https://simonwillison.net/2025/Oct/7/vibe-engineering/) with [Amp](https://ampcode.com) and Claude Opus 4.5 and others as part of my ongoing effort to demonstrate that AI-assisted development can produce high-quality software when paired with rigorous design documentation, comprehensive tests, and careful human review.
 
 ## Features
 
-- Real-time conditions from 4 local stations
-- 5-day forecast from Weather Underground + BOM
-- Forecast accuracy tracking and verification
-- Bias correction with regime-aware adjustments
-- ML-ready data collection (audit trail, raw payload storage)
-- Simple HTMX-powered dashboard
+- **Live conditions** from local stations, polled every 5 minutes:
+  - `IWANDI25`: Wandiligong primary station (WH90 + WH40), the ground truth
+  - `IWANDI23`: Wandiligong reference station (WH26 + WH40), excluded from valley averaging
+  - `IBRIGH180`: Bright (valley floor)
+  - `ISMOKO2`: Smoko (upper station, used for inversion detection)
+- **Daily forecast** that takes the best source for each value: BOM daily max and rain (from the BOM API for Wandiligong, `r32wbd`) and the Weather Underground daily min, with bias correction, regime-aware adjustments, and nowcasting
+- **Hourly forecast card** from the BOM Wandiligong (`r32wbd`) hourly forecast
+- **Shadow forecasts** from Open-Meteo (`ecmwf_ifs` and `ukmo_seamless`), stored for accuracy comparison and not shown on the site
+- **Fire danger rating and Total Fire Ban** for the North East district, plus nearby emergency warnings, from VicEmergency's structured feed
+- **Air quality** from an Ecowitt sensor (optional)
+- **Forecast accuracy tracking** on `/accuracy`, which compares WU and BOM at D+1
+- **Watercolor banner images** for the current conditions, generated with OpenAI `gpt-image-2.6-flare` and cached on disk
+- **Postcard-style HTMX dashboard** with Glass Arch favicons
+- **Native iOS app** with Home Screen and Lock Screen widgets (including UV), and Live Activities over APNs (see [iOS App](#ios-app))
+- **ML-ready data collection**: an audit trail of every fetch (`ingest_runs`) and compressed raw payloads (`raw_payloads`)
 
 ## Quick Start
 
@@ -29,7 +38,17 @@ export PWS_API_KEY=your_key_here
 mise run dev
 ```
 
-Visit http://localhost:8080
+Visit http://localhost:8080. Settings can also go in a `.env` file (see `.env.example`).
+
+## Configuration
+
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| `PWS_API_KEY` | Yes, when polling | Weather Underground API key |
+| `PORT` | No | HTTP port (default `8080`) |
+| `OPENAI_API_KEY` | No | Enables watercolor banner generation |
+| `ECOWITT_API_KEY`, `ECOWITT_APP_KEY` (or `ECOWITT_APPLICATION_KEY`), `ECOWITT_MAC` | No | Enables Ecowitt air quality; all three are needed |
+| `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_B64` or `APNS_KEY_PATH`, `APNS_BUNDLE_ID` | No | Enables Live Activity push delivery |
 
 ## Tasks
 
@@ -41,35 +60,79 @@ Tasks are defined in `mise.toml`:
 | `mise run run` | Run server with polling enabled |
 | `mise run build` | Build the binary |
 | `mise run test` | Run all tests |
-| `mise run lint` | Run linter |
+| `mise run lint` | Run linter (`go vet` + staticcheck) |
 | `mise run check` | Run build, test, and lint |
 | `mise run once` | Run single ingestion and exit |
 | `mise run daily` | Run daily jobs manually |
 | `mise run pull-db` | Pull production database from Fly.io |
+| `mise run deploy` | Deploy to Fly.io manually |
 
 ## CLI Flags
 
 | Flag | Description |
 |------|-------------|
 | `--db` | Path to SQLite database (default: `data/wandiweather.db`) |
-| `--port` | HTTP server port (default: `8080`) |
+| `--port` | HTTP server port (default: `8080`, or `$PORT`) |
 | `--no-poll` | Disable API polling (server only) |
 | `--once` | Ingest once and exit |
+| `--backfill` | Backfill 7-day observation history |
+| `--air-quality-backfill-days` | Backfill Ecowitt air quality history for the last N days (max 90) and exit |
 | `--daily` | Run daily jobs and exit |
-| `--backfill-daily` | Backfill all daily summaries |
+| `--backfill-daily` | Backfill all daily summaries and verification |
+
+## Schedule
+
+All times are Melbourne time.
+
+| When | Job |
+|------|-----|
+| Every 5 minutes | PWS observations, VicEmergency alerts and fire danger, air quality |
+| 5am, 11am, 5pm, 11pm | Daily forecasts (WU and BOM `r32wbd`); 5am captures the day-0 minimum before sunrise |
+| :05 hourly | BOM hourly forecast (`bom_hourly_api`) |
+| :20 hourly | Open-Meteo shadow forecasts, stored only when a new model run is available |
+| 6am | Daily jobs (summaries, forecast verification) |
+
+## Web Routes
+
+| Route | Description |
+|-------|-------------|
+| `/` | Dashboard (HTMX partials under `/partials/*`) |
+| `/accuracy` | Forecast accuracy |
+| `/data` | Data collection and ingest health |
+| `/privacy`, `/support` | Privacy policy and support pages for the iOS app |
+| `/health`, `/metrics` | Health check and Prometheus metrics |
+| `/api/current`, `/api/forecast`, `/api/hourly`, `/api/history`, `/api/stations`, `/api/air-quality` | JSON APIs |
+| `/api/widget` | Compact payload for the iOS app and widgets |
+| `/api/push/*` | Device and Live Activity token registration for APNs |
+| `/weather-image`, `/og-image` | Generated banner and Open Graph images |
+
+## iOS App
+
+`ios/` holds a native SwiftUI app for iOS 18, distributed through TestFlight. It reads `/api/widget` and includes:
+
+- the app itself (`ios/WandiWeather`), with a Valley tab for conditions and forecasts and a Watches tab for valley alerts
+- WidgetKit widgets (`ios/WandiWeatherWidgets`) for the Home Screen and Lock Screen, including a UV Lock Screen widget and a refresh control
+- Live Activities, which the server updates with APNs pushes when APNs is configured
+
+The Xcode project is generated from `ios/project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ## Architecture
 
 ```
-cmd/wandiweather/     # Entry point
+cmd/wandiweather/     # Entry point, station config, CLI flags
 internal/
-  api/                # HTTP handlers + templates
-  ingest/             # PWS and forecast ingestion + scheduling
+  api/                # HTTP handlers, templates, static assets
+  apns/               # Live Activity push client and trigger evaluator
+  ecowitt/            # Ecowitt air quality client
+  emergency/          # VicEmergency alerts, fire danger, Total Fire Ban
   forecast/           # Bias correction, regimes, nowcast
+  imagegen/           # Watercolor banner and OG image generation
+  ingest/             # PWS, WU, BOM, Open-Meteo ingestion + scheduling
   models/             # Data structures
   store/              # SQLite storage + migrations
-data/                 # SQLite database
-docs/plans/           # Implementation plans
+ios/                  # SwiftUI app, widgets, Live Activities
+data/                 # SQLite database and image cache
+docs/                 # Forecast notes, active plans, WU API reference
 ```
 
 ## Deployment
@@ -77,7 +140,7 @@ docs/plans/           # Implementation plans
 Merges to `main` are built and deployed automatically to Fly.io (`wandiweather`) via Buildkite (`.buildkite/pipeline.yml`).
 
 - Pull requests run tests/lint (`mise run check`) and verify the Docker image builds (`linux/amd64`).
-- Non-PR builds on `main` push `registry.fly.io/wandiweather:<commit>` and deploy it with `flyctl deploy --ha=false --yes` (single machine for SQLite volume safety), then check `https://wandiweather.fly.dev/api/stations`.
+- Non-PR builds on `main` push `registry.fly.io/wandiweather:<commit>` and deploy it with `flyctl deploy --ha=false --yes` (single machine for SQLite volume safety), then check `https://wandiweather.fly.dev/api/stations`. A build skips the deploy when a newer commit is already on `main`.
 - The Dockerfile is a multi-stage Go build (`golang:1.25.5-bookworm` -> `debian:bookworm-slim`).
 
 For manual deployment:
