@@ -484,7 +484,7 @@ func TestCurrentConditionLabel_MatchesIconNotForecastText(t *testing.T) {
 		t.Fatalf("InsertObservation: %v", err)
 	}
 	for _, fc := range []models.Forecast{
-		{Source: "wu", Narrative: sql.NullString{String: "Sunny. Highs 29 to 31C and lows 12 to 14C.", Valid: true}},
+		{Source: "wu", Narrative: sql.NullString{String: "Partly cloudy. Highs 29 to 31C and lows 12 to 14C.", Valid: true}},
 		{Source: "bom_daily_api", Narrative: sql.NullString{String: "Partly cloudy.", Valid: true}, LocationID: sql.NullString{String: "r32wbd", Valid: true}},
 	} {
 		fc.FetchedAt = now.Add(-1 * time.Hour).UTC()
@@ -496,29 +496,33 @@ func TestCurrentConditionLabel_MatchesIconNotForecastText(t *testing.T) {
 		}
 	}
 
+	// BOM's hourly forecast for this hour is the sky now.
+	insertBOMHours(t, st, now, []bomHour{{"sunny", 0, 30}, {"sunny", 0, 31}})
+
 	srv := NewServer(st, "8080", loc, nil, t.TempDir())
 	srv.now = func() time.Time { return now }
 
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/widget", nil))
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET /api/widget status = %d, body=%s", w.Code, w.Body.String())
-	}
-	var got WidgetResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode /api/widget: %v", err)
-	}
+	got := getWidget(t, srv)
 	if got.Condition.Base != string(forecast.ConditionClearWarm) || got.Condition.SFSymbol != "sun.max.fill" {
 		t.Fatalf("condition = %+v, want clear_warm with sun.max.fill", got.Condition)
 	}
 	if got.Condition.Label != "Clear & Warm" {
 		t.Fatalf("condition.label = %q, want %q", got.Condition.Label, "Clear & Warm")
 	}
-	if got.Today == nil || !strings.Contains(got.Today.Narrative, "Partly cloudy") {
-		t.Fatalf("today narrative should keep forecast wording, got %+v", got.Today)
+	// The afternoon card describes the rest of today: forecast wording, the
+	// high, and no low (it was this morning).
+	if got.Today == nil || got.Today.Narrative != "Partly cloudy. High 30°C." || got.Today.Period != "rest_of_today" || got.Today.PeriodLabel != "Rest of today" {
+		t.Fatalf("today = %+v, want rest of today with forecast wording", got.Today)
 	}
 
-	w = httptest.NewRecorder()
+	// Control: when BOM's hour turns partly cloudy, so does the condition.
+	insertBOMHours(t, st, now.Add(time.Minute), []bomHour{{"partly_cloudy", 0, 30}})
+	if got := getWidget(t, srv); got.Condition.Base != string(forecast.ConditionPartlyCloudy) || got.Condition.Label != "Partly Cloudy" {
+		t.Fatalf("condition = %+v, want partly_cloudy from the current BOM hour", got.Condition)
+	}
+	insertBOMHours(t, st, now.Add(2*time.Minute), []bomHour{{"sunny", 0, 30}})
+
+	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/partials/current", nil))
 	body := w.Body.String()
 	if !strings.Contains(body, `<div class="hero-cond-main">Clear &amp; Warm</div>`) {
@@ -598,6 +602,11 @@ func TestCurrentCondition_ForecastShowersDryStation(t *testing.T) {
 	if strings.Contains(got.Condition.SFSymbol, "rain") || strings.Contains(got.Condition.SFSymbol, "drizzle") {
 		t.Fatalf("sf_symbol = %q, want no rain symbol", got.Condition.SFSymbol)
 	}
+	// From 3 PM WU's day-0 narrative is its night text, which doesn't
+	// describe the rest of today.
+	if got.Today == nil || got.Today.Period != "rest_of_today" || strings.Contains(got.Today.Narrative, "Showers") {
+		t.Fatalf("today = %+v, want rest of today without WU's night text", got.Today)
+	}
 
 	// The banner handler resolves the condition on its own; with the widget's
 	// key seeded, a matching request is served as cacheable.
@@ -622,17 +631,203 @@ func TestCurrentConditionLabel_StationRainRate(t *testing.T) {
 
 	for _, tt := range []struct {
 		rate float64
+		tod  forecast.TimeOfDay
 		want string
 	}{
-		{0, "Clear & Warm"},
-		{0.4, "Light Rain"},
-		{2.5, "Raining"},
-		{7.5, "Raining"},
-		{7.6, "Heavy Rain"},
+		{0, forecast.TimeDay, "Clear & Warm"},
+		{0, forecast.TimeDusk, "Clear"},
+		{0, forecast.TimeNight, "Clear"},
+		{0.4, forecast.TimeDay, "Light Rain"},
+		{0.4, forecast.TimeNight, "Light Rain"},
+		{2.5, forecast.TimeDay, "Raining"},
+		{7.5, forecast.TimeDay, "Raining"},
+		{7.6, forecast.TimeDay, "Heavy Rain"},
 	} {
-		cond := forecast.CurrentCondition("Generally clear.", 30, 14, tt.rate)
-		if got := currentConditionLabel(cond, forecast.SmokeClear, tt.rate); got != tt.want {
-			t.Errorf("rate %.1f: label = %q, want %q", tt.rate, got, tt.want)
+		cond := forecast.CurrentCondition(forecast.NowInput{RainRateMMH: tt.rate, Temp: 30, HasTemp: true})
+		if got := currentConditionLabel(cond, tt.tod, forecast.SmokeClear, tt.rate); got != tt.want {
+			t.Errorf("rate %.1f %s: label = %q, want %q", tt.rate, tt.tod, got, tt.want)
 		}
 	}
+}
+
+// Regression: at 9:33 PM on 2026-12-06 the label read "Hot" (hot_night) at
+// 19° because the day's 36° max picked the warmth all evening, and the Today
+// card still said "High 33°". Now warmth comes from the current temperature,
+// a clear night reads "Clear", and the card describes tonight.
+func TestCurrentCondition_EveningAfterHotDay(t *testing.T) {
+	t.Parallel()
+
+	st, loc := newMelbourneStore(t)
+	y, m, d := time.Now().In(loc).Date()
+	now := time.Date(y, m, d, 21, 30, 0, 0, loc)
+	todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	tomorrowDate := todayDate.AddDate(0, 0, 1)
+
+	if err := st.UpsertStation(models.Station{
+		StationID: "IWANDI25", Name: "Wandiligong", Elevation: 386,
+		ElevationTier: "valley_floor", IsPrimary: true, Active: true,
+	}); err != nil {
+		t.Fatalf("UpsertStation: %v", err)
+	}
+	for _, obs := range []struct {
+		at   time.Time
+		temp float64
+	}{
+		{time.Date(y, m, d, 16, 30, 0, 0, loc), 36},
+		{now.Add(-3 * time.Minute), 19},
+	} {
+		if err := st.InsertObservation(models.Observation{
+			StationID:  "IWANDI25",
+			ObservedAt: obs.at.UTC(),
+			Temp:       sql.NullFloat64{Float64: obs.temp, Valid: true},
+			PrecipRate: sql.NullFloat64{Float64: 0, Valid: true},
+		}); err != nil {
+			t.Fatalf("InsertObservation: %v", err)
+		}
+	}
+	for _, fc := range []models.Forecast{
+		{Source: "wu", ValidDate: todayDate, DayOfForecast: 0, TempMax: sql.NullFloat64{Float64: 33, Valid: true}, TempMin: sql.NullFloat64{Float64: 10, Valid: true},
+			Narrative: sql.NullString{String: "Showers late at night. Low 16°C.", Valid: true}},
+		{Source: "bom_daily_api", ValidDate: todayDate, DayOfForecast: 0, TempMax: sql.NullFloat64{Float64: 33, Valid: true},
+			Narrative: sql.NullString{String: "Partly cloudy.", Valid: true}, LocationID: sql.NullString{String: "r32wbd", Valid: true}},
+		{Source: "wu", ValidDate: tomorrowDate, DayOfForecast: 1, TempMax: sql.NullFloat64{Float64: 24, Valid: true}, TempMin: sql.NullFloat64{Float64: 8, Valid: true},
+			Narrative: sql.NullString{String: "Showers early. Highs 19 to 21C.", Valid: true}},
+		{Source: "bom_daily_api", ValidDate: tomorrowDate, DayOfForecast: 1, TempMax: sql.NullFloat64{Float64: 22, Valid: true}, TempMin: sql.NullFloat64{Float64: 12, Valid: true},
+			Narrative: sql.NullString{String: "Medium chance of showers in the early morning.", Valid: true}, LocationID: sql.NullString{String: "r32wbd", Valid: true}},
+	} {
+		fc.FetchedAt = now.Add(-30 * time.Minute).UTC()
+		if err := st.InsertForecast(fc); err != nil {
+			t.Fatalf("InsertForecast %s: %v", fc.Source, err)
+		}
+	}
+	// BOM's hourly forecast at 9:45 PM on Dec 6, from 9 PM to 5 AM.
+	insertBOMHours(t, st, now, []bomHour{
+		{"mostly_sunny", 5, 27}, {"mostly_sunny", 5, 26},
+		{"cloudy", 10, 25}, {"cloudy", 10, 25}, {"cloudy", 10, 25},
+		{"shower", 60, 24}, {"shower", 60, 23}, {"shower", 60, 21}, {"shower", 50, 21},
+		{"shower", 50, 17},
+	})
+
+	srv := NewServer(st, "8080", loc, nil, t.TempDir())
+	srv.now = func() time.Time { return now }
+
+	got := getWidget(t, srv)
+	if got.Condition.Key != "clear_cool_night_clear" || got.Condition.Label != "Clear" || got.Condition.SFSymbol != "moon.stars.fill" {
+		t.Fatalf("condition = %+v, want clear_cool_night_clear / Clear / moon.stars.fill", got.Condition)
+	}
+
+	today := got.Today
+	if today == nil || today.Period != "tonight" || today.PeriodLabel != "Tonight" {
+		t.Fatalf("today = %+v, want the tonight period", today)
+	}
+	if today.Narrative != "Cloudy. Showers likely after midnight. Low 8°C." {
+		t.Fatalf("today.narrative = %q", today.Narrative)
+	}
+	// Tonight's low and tomorrow's high match tomorrow in the 5-day outlook.
+	if len(got.Daily) < 2 || got.Daily[1].TempMin == nil || got.Daily[1].TempMax == nil {
+		t.Fatalf("daily = %+v, want tomorrow", got.Daily)
+	}
+	if today.TonightLow == nil || *today.TonightLow != *got.Daily[1].TempMin || today.TomorrowHigh == nil || *today.TomorrowHigh != *got.Daily[1].TempMax || *today.TomorrowHigh != 22 {
+		t.Fatalf("tonight_low/tomorrow_high = %v/%v, want tomorrow's %v/%v", today.TonightLow, today.TomorrowHigh, *got.Daily[1].TempMin, *got.Daily[1].TempMax)
+	}
+	if today.PeriodPrecipChance == nil || *today.PeriodPrecipChance != 60 {
+		t.Fatalf("period_precip_chance = %v, want 60", today.PeriodPrecipChance)
+	}
+	// Today's own high and low stay in forecast_max/forecast_min for old apps.
+	if today.ForecastMax == nil || *today.ForecastMax != 36 {
+		t.Fatalf("forecast_max = %v, want today's 36", today.ForecastMax)
+	}
+
+	// The banner resolves the same key on its own.
+	if err := srv.imageCache.Set(forecast.WeatherCondition(got.Condition.Key), []byte("png")); err != nil {
+		t.Fatalf("seed cache: %v", err)
+	}
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/weather-image?k="+got.Condition.Key, nil))
+	if cc := w.Header().Get("Cache-Control"); w.Code != http.StatusOK || cc != "public, max-age=3600" {
+		t.Fatalf("weather-image status=%d Cache-Control=%q, want the widget key to match the banner condition", w.Code, cc)
+	}
+
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/partials/current", nil))
+	body := w.Body.String()
+	for _, want := range []string{
+		`<div class="hero-cond-main">Clear</div>`,
+		`<span class="card-title">Tonight</span>`,
+		`Cloudy. Showers likely after midnight. Low 8°C.`,
+		`<span class="range-value low">8°</span>`,
+		`<span class="range-label">Low tonight</span>`,
+		`<span class="range-value high">22°</span>`,
+		`<span class="range-label">High tomorrow</span>`,
+		`<span class="range-label">Rain tonight</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("current partial missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func newMelbourneStore(t *testing.T) (*store.Store, *time.Location) {
+	t.Helper()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load tz: %v", err)
+	}
+	st := store.New(db, loc)
+	if err := st.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return st, loc
+}
+
+type bomHour struct {
+	icon   string
+	chance int
+	temp   float64
+}
+
+// insertBOMHours stores a BOM hourly fetch made at fetchedAt, one hour per
+// entry starting at fetchedAt's hour.
+func insertBOMHours(t *testing.T, st *store.Store, fetchedAt time.Time, hours []bomHour) {
+	t.Helper()
+	start := fetchedAt.UTC().Truncate(time.Hour)
+	for i, h := range hours {
+		periodStart := start.Add(time.Duration(i) * time.Hour)
+		if err := st.InsertForecastPeriod(models.ForecastPeriod{
+			Source:       "bom_hourly_api",
+			FetchedAt:    fetchedAt.UTC(),
+			ValidDate:    time.Date(periodStart.Year(), periodStart.Month(), periodStart.Day(), 0, 0, 0, 0, time.UTC),
+			Period:       "hourly",
+			PeriodStart:  periodStart,
+			PeriodEnd:    periodStart.Add(time.Hour),
+			LocationID:   sql.NullString{String: "r32wbd", Valid: true},
+			RawPeriodKey: periodStart.Format(time.RFC3339),
+			Components: []models.ForecastComponent{
+				{Metric: models.ForecastMetricIcon, TextValue: sql.NullString{String: h.icon, Valid: true}},
+				{Metric: models.ForecastMetricPrecipChance, Value: sql.NullFloat64{Float64: float64(h.chance), Valid: true}, Unit: sql.NullString{String: models.ForecastUnitPercent, Valid: true}},
+				{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: h.temp, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
+			},
+		}); err != nil {
+			t.Fatalf("InsertForecastPeriod: %v", err)
+		}
+	}
+}
+
+func getWidget(t *testing.T, srv *Server) WidgetResponse {
+	t.Helper()
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/widget", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/widget status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var got WidgetResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode /api/widget: %v", err)
+	}
+	return got
 }

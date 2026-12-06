@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"log"
 	"net/http"
 	"strconv"
@@ -389,62 +388,66 @@ func (s *Server) CurrentCondition() forecast.WeatherCondition {
 // getCurrentCondition resolves the current condition from the same inputs as
 // getCurrentData, so banner and palette requests match the widget's key.
 func (s *Server) getCurrentCondition() forecast.WeatherCondition {
-	forecasts, err := s.store.GetLatestForecasts()
-	if err != nil {
-		return forecast.ConditionClearCool // Default fallback
-	}
 	now := s.nowTime()
-	var observedMax sql.NullFloat64
-	var rainRate float64
+	return forecast.CurrentCondition(nowInput(s.freshPrimaryObservation(now), s.currentBOMHour(now)))
+}
+
+// freshPrimaryObservation returns the primary station's latest observation,
+// or nil when it is missing or stale.
+func (s *Server) freshPrimaryObservation(now time.Time) *models.Observation {
 	stations, err := s.store.GetActiveStations()
 	if err != nil {
 		log.Printf("current condition: get stations: %v", err)
+		return nil
 	}
 	for _, st := range stations {
 		if !st.IsPrimary {
 			continue
 		}
-		if obs, err := s.store.GetLatestObservation(st.StationID); err != nil {
+		obs, err := s.store.GetLatestObservation(st.StationID)
+		if err != nil {
 			log.Printf("current condition: get latest %s: %v", st.StationID, err)
-		} else if !observationIsStale(obs, now) && obs.PrecipRate.Valid {
-			rainRate = obs.PrecipRate.Float64
+			return nil
 		}
-		if stats, err := s.store.GetTodayStatsExtended(st.StationID, now); err == nil {
-			observedMax = stats.MaxTemp
+		if observationIsStale(obs, now) {
+			return nil
 		}
-		break
+		return obs
 	}
-	return currentCondition(forecasts, observedMax, rainRate, now, s.loc)
+	return nil
 }
 
-// currentCondition derives the condition now: rain from the primary station's
-// rain rate, sky from today's WU narrative, and warmth from the higher of the
-// forecast and observed maximum (WU drops today's max after mid-afternoon).
-func currentCondition(forecasts map[string][]models.Forecast, observedMax sql.NullFloat64, rainRate float64, now time.Time, loc *time.Location) forecast.WeatherCondition {
-	todayStr := now.In(loc).Format("2006-01-02")
+// currentBOMHour returns the latest BOM hourly forecast for the current hour,
+// or nil when there is none or the fetch is stale.
+func (s *Server) currentBOMHour(now time.Time) *models.ForecastPeriod {
+	hours := s.latestBOMHours(now, now.UTC().Truncate(time.Hour).Add(time.Hour))
+	if len(hours) == 0 {
+		return nil
+	}
+	return &hours[0]
+}
 
-	narrative := ""
-	tempMax := 20.0
-	tempMin := 10.0
-	haveMax := false
-	for _, fc := range forecasts["wu"] {
-		if fc.ValidDate.Format("2006-01-02") == todayStr {
-			if fc.Narrative.Valid {
-				narrative = fc.Narrative.String
-			}
-			if fc.TempMax.Valid {
-				tempMax = fc.TempMax.Float64
-				haveMax = true
-			}
-			if fc.TempMin.Valid {
-				tempMin = fc.TempMin.Float64
-			}
-			break
+// nowInput builds the current-condition inputs from current data only: the
+// primary station's rain rate and temperature, and the current BOM hour's sky
+// (and its temperature when the station has none). Forecast narratives and
+// the day's extremes are deliberately not inputs.
+func nowInput(primary *models.Observation, hour *models.ForecastPeriod) forecast.NowInput {
+	var in forecast.NowInput
+	if primary != nil {
+		if primary.PrecipRate.Valid && primary.PrecipRate.Float64 > 0 {
+			in.RainRateMMH = primary.PrecipRate.Float64
+		}
+		if primary.Temp.Valid {
+			in.Temp, in.HasTemp = primary.Temp.Float64, true
 		}
 	}
-	if observedMax.Valid && (!haveMax || observedMax.Float64 > tempMax) {
-		tempMax = observedMax.Float64
+	if hour != nil {
+		if c, ok := hour.Component(models.ForecastMetricTemperature); ok && c.Value.Valid && !in.HasTemp {
+			in.Temp, in.HasTemp = c.Value.Float64, true
+		}
+		if c, ok := hour.Component(models.ForecastMetricIcon); ok {
+			in.Sky, _ = forecast.SkyFromBOMIcon(c.TextValue.String)
+		}
 	}
-
-	return forecast.CurrentCondition(narrative, tempMax, tempMin, rainRate)
+	return in
 }

@@ -6,138 +6,6 @@ import (
 	"time"
 )
 
-func TestExtractCondition(t *testing.T) {
-	tests := []struct {
-		name      string
-		narrative string
-		tempMax   float64
-		tempMin   float64
-		want      WeatherCondition
-	}{
-		{
-			name:      "hot day overrides narrative",
-			narrative: "Partly cloudy",
-			tempMax:   38,
-			tempMin:   22,
-			want:      ConditionHot,
-		},
-		{
-			name:      "frost overrides narrative",
-			narrative: "Clear skies",
-			tempMax:   8,
-			tempMin:   -2,
-			want:      ConditionFrost,
-		},
-		{
-			name:      "thunderstorm detection",
-			narrative: "Thunderstorms developing in the afternoon",
-			tempMax:   28,
-			tempMin:   18,
-			want:      ConditionStorm,
-		},
-		{
-			name:      "storm detection",
-			narrative: "Severe storms possible",
-			tempMax:   30,
-			tempMin:   20,
-			want:      ConditionStorm,
-		},
-		{
-			name:      "heavy rain",
-			narrative: "Heavy rain expected",
-			tempMax:   20,
-			tempMin:   15,
-			want:      ConditionHeavyRain,
-		},
-		{
-			name:      "light rain - showers",
-			narrative: "Scattered showers",
-			tempMax:   22,
-			tempMin:   14,
-			want:      ConditionLightRain,
-		},
-		{
-			name:      "light rain - drizzle",
-			narrative: "Light drizzle in the morning",
-			tempMax:   18,
-			tempMin:   12,
-			want:      ConditionLightRain,
-		},
-		{
-			name:      "fog",
-			narrative: "Morning fog clearing",
-			tempMax:   20,
-			tempMin:   10,
-			want:      ConditionFog,
-		},
-		{
-			name:      "mist",
-			narrative: "Mist and low cloud",
-			tempMax:   18,
-			tempMin:   12,
-			want:      ConditionFog,
-		},
-		{
-			name:      "mostly cloudy",
-			narrative: "Mostly cloudy with little sun",
-			tempMax:   22,
-			tempMin:   14,
-			want:      ConditionMostlyCloudy,
-		},
-		{
-			name:      "overcast",
-			narrative: "Overcast skies",
-			tempMax:   20,
-			tempMin:   12,
-			want:      ConditionMostlyCloudy,
-		},
-		{
-			name:      "partly cloudy",
-			narrative: "Partly cloudy",
-			tempMax:   26,
-			tempMin:   16,
-			want:      ConditionPartlyCloudy,
-		},
-		{
-			name:      "mix of sun and clouds",
-			narrative: "A mix of sun and clouds",
-			tempMax:   24,
-			tempMin:   14,
-			want:      ConditionPartlyCloudy,
-		},
-		{
-			name:      "clear warm - sunny warm day",
-			narrative: "Sunny and pleasant",
-			tempMax:   28,
-			tempMin:   18,
-			want:      ConditionClearWarm,
-		},
-		{
-			name:      "clear cool - sunny cool day",
-			narrative: "Sunny",
-			tempMax:   18,
-			tempMin:   8,
-			want:      ConditionClearCool,
-		},
-		{
-			name:      "WU style narrative",
-			narrative: "Partly cloudy. Highs 28 to 30°C and lows 12 to 14°C.",
-			tempMax:   29,
-			tempMin:   13,
-			want:      ConditionPartlyCloudy,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := ExtractCondition(tt.narrative, tt.tempMax, tt.tempMin)
-			if got != tt.want {
-				t.Errorf("ExtractCondition() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestBuildPrompt(t *testing.T) {
 	prompt := BuildPrompt(ConditionStorm)
 
@@ -397,33 +265,60 @@ func TestBuildPrompt_UnknownCondition(t *testing.T) {
 	}
 }
 
-func TestCurrentCondition_RainOnlyFromStation(t *testing.T) {
+func TestCurrentCondition(t *testing.T) {
 	tests := []struct {
-		name      string
-		narrative string
-		tempMax   float64
-		tempMin   float64
-		rainRate  float64
-		want      WeatherCondition
+		name string
+		in   NowInput
+		want WeatherCondition
 	}{
-		// 2026-12-06 16:30: WU's night part said showers while IWANDI25 read
-		// 36° with no rain; ExtractCondition alone gave light_rain.
-		{"forecast showers, dry station, hot observed", "Showers late at night. Low 16°C.", 36, 16, 0, ConditionHot},
-		{"forecast showers, dry station", "Showers late at night. Low 16°C.", 20, 16, 0, ConditionPartlyCloudy},
-		{"forecast storms keep their cloud wording", "Mostly cloudy with thunderstorms.", 24, 14, 0, ConditionMostlyCloudy},
-		{"forecast heavy rain with fog", "Fog then heavy rain.", 15, 8, 0, ConditionFog},
-		{"forecast clear, station light rain", "Generally clear. High 30C.", 30, 14, 0.4, ConditionLightRain},
-		{"station rain just below heavy", "Sunny.", 30, 14, 7.5, ConditionLightRain},
-		{"station heavy rain", "Sunny.", 30, 14, 7.6, ConditionHeavyRain},
-		{"station rain beats hot", "Sunny.", 38, 20, 1, ConditionLightRain},
-		{"dry forecast unchanged", "Partly cloudy.", 22, 10, 0, ConditionPartlyCloudy},
-		{"clear warm unchanged", "Generally clear.", 30, 14, 0, ConditionClearWarm},
+		// Dec 6 4:30 PM: 36° and dry; the forecast's showers don't matter.
+		{"hot now", NowInput{Temp: 36, HasTemp: true, Sky: ConditionMostlyCloudy}, ConditionHot},
+		{"just below hot", NowInput{Temp: 34.9, HasTemp: true}, ConditionClearWarm},
+		// Dec 6 9:30 PM: 19° after a 36° max is not hot.
+		{"cool evening after a hot day", NowInput{Temp: 19, HasTemp: true}, ConditionClearCool},
+		{"warm boundary", NowInput{Temp: 25, HasTemp: true}, ConditionClearWarm},
+		{"frost now", NowInput{Temp: 2, HasTemp: true, Sky: ConditionPartlyCloudy}, ConditionFrost},
+		{"no frost above 2°", NowInput{Temp: 2.1, HasTemp: true}, ConditionClearCool},
+		{"sky from current hour", NowInput{Temp: 30, HasTemp: true, Sky: ConditionPartlyCloudy}, ConditionPartlyCloudy},
+		{"fog", NowInput{Temp: 8, HasTemp: true, Sky: ConditionFog}, ConditionFog},
+		{"station light rain", NowInput{RainRateMMH: 0.4, Temp: 30, HasTemp: true}, ConditionLightRain},
+		{"station rain just below heavy", NowInput{RainRateMMH: 7.5}, ConditionLightRain},
+		{"station heavy rain", NowInput{RainRateMMH: 7.6}, ConditionHeavyRain},
+		{"station rain beats hot", NowInput{RainRateMMH: 1, Temp: 38, HasTemp: true}, ConditionLightRain},
+		{"no data", NowInput{}, ConditionClearCool},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := CurrentCondition(tt.narrative, tt.tempMax, tt.tempMin, tt.rainRate); got != tt.want {
-				t.Errorf("CurrentCondition() = %v, want %v", got, tt.want)
+			if got := CurrentCondition(tt.in); got != tt.want {
+				t.Errorf("CurrentCondition(%+v) = %v, want %v", tt.in, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestSkyFromBOMIcon(t *testing.T) {
+	tests := []struct {
+		icon   string
+		want   WeatherCondition
+		wantOK bool
+	}{
+		{"sunny", "", true},
+		{"mostly_sunny", "", true},
+		{"clear", "", true},
+		{"hazy", "", true},
+		{"partly_cloudy", ConditionPartlyCloudy, true},
+		{"cloudy", ConditionMostlyCloudy, true},
+		// A forecast shower or storm only implies cloud; rain comes from the station.
+		{"shower", ConditionMostlyCloudy, true},
+		{"storm", ConditionMostlyCloudy, true},
+		{"fog", ConditionFog, true},
+		{"", "", false},
+		{"unknown_icon", "", false},
+	}
+	for _, tt := range tests {
+		got, ok := SkyFromBOMIcon(tt.icon)
+		if got != tt.want || ok != tt.wantOK {
+			t.Errorf("SkyFromBOMIcon(%q) = %q, %v; want %q, %v", tt.icon, got, ok, tt.want, tt.wantOK)
+		}
 	}
 }
