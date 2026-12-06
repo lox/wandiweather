@@ -254,18 +254,8 @@ func ExtractCondition(narrative string, tempMax, tempMin float64) WeatherConditi
 		return ConditionLightRain
 	}
 
-	// Fog/mist
-	if strings.Contains(lower, "fog") || strings.Contains(lower, "mist") ||
-		strings.Contains(lower, "haze") {
-		return ConditionFog
-	}
-
-	// Cloud conditions
-	if strings.Contains(lower, "mostly cloudy") || strings.Contains(lower, "overcast") {
-		return ConditionMostlyCloudy
-	}
-	if strings.Contains(lower, "partly cloudy") || strings.Contains(lower, "mix of") {
-		return ConditionPartlyCloudy
+	if sky := skyFromText(lower); sky != "" {
+		return sky
 	}
 
 	// Default to clear based on temperature
@@ -273,6 +263,49 @@ func ExtractCondition(narrative string, tempMax, tempMin float64) WeatherConditi
 		return ConditionClearWarm
 	}
 	return ConditionClearCool
+}
+
+// skyFromText returns the fog or cloud condition named in lowercased forecast
+// text, or "" when it names neither.
+func skyFromText(lower string) WeatherCondition {
+	if strings.Contains(lower, "fog") || strings.Contains(lower, "mist") ||
+		strings.Contains(lower, "haze") {
+		return ConditionFog
+	}
+	if strings.Contains(lower, "mostly cloudy") || strings.Contains(lower, "overcast") {
+		return ConditionMostlyCloudy
+	}
+	if strings.Contains(lower, "partly cloudy") || strings.Contains(lower, "mix of") {
+		return ConditionPartlyCloudy
+	}
+	return ""
+}
+
+// HeavyRainRateMMH is the station rain rate at which current rain counts as
+// heavy (the Bureau of Meteorology's heavy-rain intensity).
+const HeavyRainRateMMH = 7.6
+
+// CurrentCondition describes the weather now. Rain comes only from the
+// station's observed rain rate (mm/h): forecast text often describes later in
+// the day ("Showers late at night"), so its rain and storm wording falls back
+// to the sky it implies instead of reporting rain that isn't falling.
+func CurrentCondition(narrative string, tempMax, tempMin, rainRateMMH float64) WeatherCondition {
+	switch {
+	case rainRateMMH >= HeavyRainRateMMH:
+		return ConditionHeavyRain
+	case rainRateMMH > 0:
+		return ConditionLightRain
+	}
+
+	cond := ExtractCondition(narrative, tempMax, tempMin)
+	switch cond {
+	case ConditionStorm, ConditionHeavyRain, ConditionLightRain:
+		if sky := skyFromText(strings.ToLower(narrative)); sky != "" {
+			return sky
+		}
+		return ConditionPartlyCloudy
+	}
+	return cond
 }
 
 // ConditionWithTime combines a weather condition with time of day for cache keys.

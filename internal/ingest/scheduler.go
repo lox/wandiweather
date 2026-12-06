@@ -31,6 +31,7 @@ type Scheduler struct {
 	imageGen         *imagegen.Generator
 	imageCache       *imagegen.Cache
 	imageGenMu       *sync.Mutex // Shared with server to prevent duplicate API calls
+	currentCondition func() forecast.WeatherCondition
 	airQualityClient     *ecowitt.Client
 	emergencyClient      *emergency.Client
 	lastLoggedFireDanger string
@@ -63,11 +64,13 @@ func (s *Scheduler) SetEmergencyClient(client *emergency.Client) {
 }
 
 // SetImageGenerator configures the scheduler to pre-generate weather images after forecast ingestion.
-// The mutex should be shared with the HTTP server to coordinate generation and prevent duplicate API calls.
-func (s *Scheduler) SetImageGenerator(gen *imagegen.Generator, cache *imagegen.Cache, mu *sync.Mutex) {
+// The mutex should be shared with the HTTP server to coordinate generation and prevent duplicate API calls,
+// and currentCondition should be the server's, so the pre-generated image matches what pages request.
+func (s *Scheduler) SetImageGenerator(gen *imagegen.Generator, cache *imagegen.Cache, mu *sync.Mutex, currentCondition func() forecast.WeatherCondition) {
 	s.imageGen = gen
 	s.imageCache = cache
 	s.imageGenMu = mu
+	s.currentCondition = currentCondition
 }
 
 // SetAirQualityClient configures the scheduler to persist Ecowitt WH41 readings.
@@ -272,7 +275,7 @@ func (s *Scheduler) ingestForecasts() {
 
 	s.ingestBOMDailyForecasts()
 
-	s.ensureWeatherImage(forecasts)
+	s.checkWeatherImage()
 }
 
 func (s *Scheduler) ingestBOMHourlyForecasts() {
@@ -368,67 +371,18 @@ func (s *Scheduler) ingestBOMDailyForecasts() {
 	s.recordForecastIngest(run, s.bomDailyAPI.Source(), s.bomDailyAPI.Source(), s.bomDailyAPI.Endpoint(), locationID, forecasts, rawBody, fetchResult, err)
 }
 
-// checkWeatherImage checks if the current time-of-day image is cached and generates if needed.
-// Called hourly to handle dawn/day/dusk/night transitions.
+// checkWeatherImage pre-generates the banner for the current condition and
+// time of day if it isn't cached. Called after forecast ingestion and hourly to
+// handle dawn/day/dusk/night transitions.
 func (s *Scheduler) checkWeatherImage() {
-	if s.imageGen == nil || s.imageCache == nil {
-		return
-	}
-
-	// Fetch latest WU forecasts from database
-	allForecasts, err := s.store.GetLatestForecasts()
-	if err != nil {
-		log.Printf("scheduler: failed to get forecasts for image check: %v", err)
-		return
-	}
-
-	wuForecasts, ok := allForecasts["wu"]
-	if !ok || len(wuForecasts) == 0 {
-		return
-	}
-
-	s.ensureWeatherImage(wuForecasts)
-}
-
-// ensureWeatherImage pre-generates weather images for the current time of day.
-func (s *Scheduler) ensureWeatherImage(forecasts []models.Forecast) {
-	if s.imageGen == nil || s.imageCache == nil {
+	if s.imageGen == nil || s.imageCache == nil || s.currentCondition == nil {
 		return
 	}
 
 	now := time.Now().In(s.loc)
-	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	tod := forecast.GetTimeOfDay(now)
 	smoke := s.currentSmokeLevel(now)
-
-	// Find today's forecast
-	var todayForecast *models.Forecast
-	for i := range forecasts {
-		if forecasts[i].ValidDate.Format("2006-01-02") == todayDate.Format("2006-01-02") {
-			todayForecast = &forecasts[i]
-			break
-		}
-	}
-
-	if todayForecast == nil {
-		return
-	}
-
-	// Extract condition
-	narrative := ""
-	if todayForecast.Narrative.Valid {
-		narrative = todayForecast.Narrative.String
-	}
-	tempMax := 20.0
-	tempMin := 10.0
-	if todayForecast.TempMax.Valid {
-		tempMax = todayForecast.TempMax.Float64
-	}
-	if todayForecast.TempMin.Valid {
-		tempMin = todayForecast.TempMin.Float64
-	}
-
-	baseCondition := forecast.ExtractCondition(narrative, tempMax, tempMin)
+	baseCondition := s.currentCondition()
 	condition := forecast.ConditionWithTimeAndSmoke(baseCondition, tod, smoke)
 
 	// Check cache (quick check before spawning goroutine)

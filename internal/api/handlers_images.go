@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"net/http"
 	"strconv"
@@ -379,36 +380,71 @@ func (s *Server) getCurrentSmokeLevel(now time.Time) forecast.SmokeLevel {
 	return smokeLevelFromReading(s.currentAirQuality(now))
 }
 
-// getCurrentCondition extracts the weather condition from today's forecast.
+// CurrentCondition returns the condition the hero, widget and banner image
+// show now. The scheduler uses it to pre-generate the matching banner.
+func (s *Server) CurrentCondition() forecast.WeatherCondition {
+	return s.getCurrentCondition()
+}
+
+// getCurrentCondition resolves the current condition from the same inputs as
+// getCurrentData, so banner and palette requests match the widget's key.
 func (s *Server) getCurrentCondition() forecast.WeatherCondition {
 	forecasts, err := s.store.GetLatestForecasts()
 	if err != nil {
 		return forecast.ConditionClearCool // Default fallback
 	}
-	return conditionFromForecasts(forecasts, s.nowTime(), s.loc)
+	now := s.nowTime()
+	var observedMax sql.NullFloat64
+	var rainRate float64
+	stations, err := s.store.GetActiveStations()
+	if err != nil {
+		log.Printf("current condition: get stations: %v", err)
+	}
+	for _, st := range stations {
+		if !st.IsPrimary {
+			continue
+		}
+		if obs, err := s.store.GetLatestObservation(st.StationID); err != nil {
+			log.Printf("current condition: get latest %s: %v", st.StationID, err)
+		} else if !observationIsStale(obs, now) && obs.PrecipRate.Valid {
+			rainRate = obs.PrecipRate.Float64
+		}
+		if stats, err := s.store.GetTodayStatsExtended(st.StationID, now); err == nil {
+			observedMax = stats.MaxTemp
+		}
+		break
+	}
+	return currentCondition(forecasts, observedMax, rainRate, now, s.loc)
 }
 
-func conditionFromForecasts(forecasts map[string][]models.Forecast, now time.Time, loc *time.Location) forecast.WeatherCondition {
+// currentCondition derives the condition now: rain from the primary station's
+// rain rate, sky from today's WU narrative, and warmth from the higher of the
+// forecast and observed maximum (WU drops today's max after mid-afternoon).
+func currentCondition(forecasts map[string][]models.Forecast, observedMax sql.NullFloat64, rainRate float64, now time.Time, loc *time.Location) forecast.WeatherCondition {
 	todayStr := now.In(loc).Format("2006-01-02")
 
-	// Check WU forecasts first
+	narrative := ""
+	tempMax := 20.0
+	tempMin := 10.0
+	haveMax := false
 	for _, fc := range forecasts["wu"] {
 		if fc.ValidDate.Format("2006-01-02") == todayStr {
-			narrative := ""
 			if fc.Narrative.Valid {
 				narrative = fc.Narrative.String
 			}
-			tempMax := 20.0
-			tempMin := 10.0
 			if fc.TempMax.Valid {
 				tempMax = fc.TempMax.Float64
+				haveMax = true
 			}
 			if fc.TempMin.Valid {
 				tempMin = fc.TempMin.Float64
 			}
-			return forecast.ExtractCondition(narrative, tempMax, tempMin)
+			break
 		}
 	}
+	if observedMax.Valid && (!haveMax || observedMax.Float64 > tempMax) {
+		tempMax = observedMax.Float64
+	}
 
-	return forecast.ConditionClearCool
+	return forecast.CurrentCondition(narrative, tempMax, tempMin, rainRate)
 }
