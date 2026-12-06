@@ -1,23 +1,34 @@
 agents:
   queue: default
 
-# Attach the hosted volume used automatically by setup-go and mise.
+env:
+  # Hosted agent images preset MISE_DATA_DIR=/mise off the cache volume; point
+  # it at /cache/bkcache/mise so uniform toolchains persist across builds.
+  MISE_DATA_DIR: /cache/bkcache/mise
+
+# Attach the hosted volume for uniform mise toolchains; Go and staticcheck
+# caches use Buildkite Cache (.buildkite/cache.yml) so parallel jobs don't clobber them.
 cache: ".buildkite/cache-volume"
 
 steps:
   - label: ":go: Test and lint"
     key: check
+    cancel_on_build_failing: true
     plugins:
-      - setup-go#v0.1.0: ~
-    command: |
-      export PATH="$${MISE_DATA_DIR}/bin:$${PATH}"
-      .buildkite/check
+      - setup-go#v0.1.1:
+          mise-version: "2026.12.3"
+      - mise#v1.1.6:
+          version: "2026.12.3"
+          install_args: staticcheck
+    command: .buildkite/check
     timeout_in_minutes: 15
 
   - label: ":docker: Build deployment image"
     key: build-image
+    cancel_on_build_failing: true
     plugins:
-      - mise#v1.1.5:
+      - mise#v1.1.6:
+          version: "2026.12.3"
           install_args: flyctl
     command: .buildkite/build-image
     timeout_in_minutes: 15
@@ -27,7 +38,8 @@ steps:
     depends_on: [check, build-image]
     if: build.branch == "main" && build.pull_request.id == null
     plugins:
-      - mise#v1.1.5:
+      - mise#v1.1.6:
+          version: "2026.12.3"
           install_args: flyctl
     command: .buildkite/deploy
     concurrency: 1

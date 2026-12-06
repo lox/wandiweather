@@ -59,8 +59,8 @@ Tasks are defined in `mise.toml`:
 | `mise run dev` | Run local dev server with hot reload (no API polling) |
 | `mise run run` | Run server with polling enabled |
 | `mise run build` | Build the binary |
-| `mise run test` | Run all tests |
-| `mise run lint` | Run linter (`go vet` + staticcheck) |
+| `mise run test` | Run all tests and `go vet` |
+| `mise run lint` | Run `staticcheck` |
 | `mise run check` | Run build, test, and lint |
 | `mise run once` | Run single ingestion and exit |
 | `mise run daily` | Run daily jobs manually |

@@ -1,6 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# setup-go installs Go; do not auto-install unrelated tools from mise.toml.
+
+# setup-go installs Go and mise installs staticcheck; do not auto-install unrelated tools from mise.toml.
 export MISE_AUTO_INSTALL=false
 export MISE_TASK_RUN_AUTO_INSTALL=false
+export GOCACHE=~/.cache/go-build
+export GOMODCACHE=~/.cache/go-mod
+export STATICCHECK_CACHE=~/.cache/staticcheck
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-modcacherw -trimpath"
+mkdir -p "$GOCACHE" "$GOMODCACHE" "$STATICCHECK_CACHE"
+
+echo "--- :buildkite: Restore Go caches"
+buildkite-agent cache restore --name go_mod --name go_build
+
+echo "+++ :go: Run checks"
 mise run check
+
+# Cluster cache policy allows only default-branch builds to save; skip archiving on branches/PRs.
+if [[ "${BUILDKITE_BRANCH:-}" == "${BUILDKITE_PIPELINE_DEFAULT_BRANCH:-main}" && "${BUILDKITE_PULL_REQUEST:-false}" == false ]]; then
+  echo "--- :buildkite: Save Go caches"
+  buildkite-agent cache save --name go_mod --name go_build
+fi
