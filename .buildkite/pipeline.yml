@@ -1,23 +1,28 @@
 agents:
   queue: default
 
-# Attach the hosted volume used automatically by setup-go and mise.
-cache: ".buildkite/cache-volume"
-
+# Toolchains install into job-local /mise so branch jobs never write executables shared
+# with credentialed main image-publish and deploy jobs. Go and staticcheck caches use
+# Buildkite Cache (.buildkite/cache.yml) with main-only writes enforced by cluster policy.
 steps:
   - label: ":go: Test and lint"
     key: check
+    cancel_on_build_failing: true
     plugins:
-      - setup-go#v0.1.0: ~
-    command: |
-      export PATH="$${MISE_DATA_DIR}/bin:$${PATH}"
-      .buildkite/check
+      - setup-go#v0.1.1:
+          mise-version: "2026.12.3"
+      - mise#v1.1.6:
+          version: "2026.12.3"
+          install_args: staticcheck
+    command: .buildkite/check
     timeout_in_minutes: 15
 
   - label: ":docker: Build deployment image"
     key: build-image
+    cancel_on_build_failing: true
     plugins:
-      - mise#v1.1.5:
+      - mise#v1.1.6:
+          version: "2026.12.3"
           install_args: flyctl
     command: .buildkite/build-image
     timeout_in_minutes: 15
@@ -27,7 +32,8 @@ steps:
     depends_on: [check, build-image]
     if: build.branch == "main" && build.pull_request.id == null
     plugins:
-      - mise#v1.1.5:
+      - mise#v1.1.6:
+          version: "2026.12.3"
           install_args: flyctl
     command: .buildkite/deploy
     concurrency: 1

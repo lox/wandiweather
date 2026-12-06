@@ -1,6 +1,7 @@
 [tools]
 go = "1.25.5"
 golangci-lint = "2.7.2"
+staticcheck = "2026.1" # v0.7.0 prebuilt binary
 flyctl = "0.4.104"
 
 [tasks.dev]
@@ -13,18 +14,15 @@ run = "go run ./cmd/wandiweather --db data/wandiweather.db"
 
 [tasks.build]
 description = "Build the binary"
-run = "go build -o wandiweather ./cmd/wandiweather"
+run = "go build -trimpath -o wandiweather ./cmd/wandiweather"
 
 [tasks.test]
-description = "Run all tests"
-run = "go test ./..."
+description = "Run all tests and go vet"
+run = "go test -trimpath -vet=all ./..."
 
 [tasks.lint]
-description = "Run linter"
-run = [
-  "go vet ./...",
-  "go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...",
-]
+description = "Run staticcheck"
+run = "staticcheck ./..."
 
 [tasks.check]
 description = "Run build, test, and lint"
