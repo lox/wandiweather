@@ -1,15 +1,9 @@
 agents:
   queue: default
 
-env:
-  # Hosted agent images preset MISE_DATA_DIR=/mise off the cache volume; point
-  # it at /cache/bkcache/mise so uniform toolchains persist across builds.
-  MISE_DATA_DIR: /cache/bkcache/mise
-
-# Attach the hosted volume for uniform mise toolchains; Go and staticcheck
-# caches use Buildkite Cache (.buildkite/cache.yml) so parallel jobs don't clobber them.
-cache: ".buildkite/cache-volume"
-
+# Toolchains install into job-local /mise so branch jobs never write executables shared
+# with credentialed main image-publish and deploy jobs. Go and staticcheck caches use
+# Buildkite Cache (.buildkite/cache.yml) with main-only writes enforced by cluster policy.
 steps:
   - label: ":go: Test and lint"
     key: check

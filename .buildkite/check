@@ -11,7 +11,11 @@ export GOFLAGS="${GOFLAGS:+$GOFLAGS }-modcacherw -trimpath"
 mkdir -p "$GOCACHE" "$GOMODCACHE" "$STATICCHECK_CACHE"
 
 echo "--- :buildkite: Restore Go caches"
-buildkite-agent cache restore --name go_mod --name go_build
+if ! buildkite-agent cache restore --name go_mod --name go_build; then
+  echo "Warning: cache restore failed; resetting local cache directories" >&2
+  rm -rf "$GOCACHE" "$GOMODCACHE" "$STATICCHECK_CACHE"
+  mkdir -p "$GOCACHE" "$GOMODCACHE" "$STATICCHECK_CACHE"
+fi
 
 echo "+++ :go: Run checks"
 mise run check
@@ -19,5 +23,6 @@ mise run check
 # Cluster cache policy allows only default-branch builds to save; skip archiving on branches/PRs.
 if [[ "${BUILDKITE_BRANCH:-}" == "${BUILDKITE_PIPELINE_DEFAULT_BRANCH:-main}" && "${BUILDKITE_PULL_REQUEST:-false}" == false ]]; then
   echo "--- :buildkite: Save Go caches"
-  buildkite-agent cache save --name go_mod --name go_build
+  buildkite-agent cache save --name go_mod
+  buildkite-agent cache save --force --name go_build
 fi

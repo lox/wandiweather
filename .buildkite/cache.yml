@@ -1,12 +1,13 @@
 # Buildkite Cache entries for the Go check job. Org cache policy scopes entries
-# by pipeline and allows only main builds to save; branch builds restore via
-# fallback_limit when source or dependency checksums change.
+# by pipeline and allows only main builds to save; branch builds get exact hits
+# on Go-only edits and restore via fallback_limit when go.sum changes.
 caches:
   - name: go_mod
     cache_key:
       - v1
       - { agent: os }
-      - { agent: arch, fallback_limit: true }
+      - { agent: arch }
+      - { checksum: mise.toml, fallback_limit: true }
       - { checksum: go.sum }
     target_paths:
       - ~/.cache/go-mod
@@ -16,8 +17,9 @@ caches:
       - v1
       - { agent: os }
       - { agent: arch }
-      - { agent: step, fallback_limit: true }
-      - { checksum: ["go.sum", "go.mod", "**/*.go"] }
+      - { agent: step }
+      - { checksum: mise.toml, fallback_limit: true }
+      - { checksum: go.sum }
     target_paths:
       - ~/.cache/go-build
       - ~/.cache/staticcheck
