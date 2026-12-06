@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"log"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/lox/wandiweather/internal/ecowitt"
@@ -337,7 +336,6 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 				day.DisplayMin = &tf.TempMin
 			}
 			tf.Narrative = buildGeneratedNarrative(day)
-			data.ConditionLabel = shortConditionLabel(chooseCondition(day))
 
 			data.TodayForecast = tf
 
@@ -396,25 +394,26 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		data.FireDanger = fdr
 	}
 
-	if data.ConditionLabel == "" {
-		data.ConditionLabel = conditionToReadable(data.BaseCondition)
-	}
+	data.ConditionLabel = currentConditionLabel(data.BaseCondition, smokeLevelFromReading(data.AirQuality), data.HasPrecipRate)
 
 	return data, nil
 }
 
-func shortConditionLabel(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
+// currentConditionLabel describes the sky now from the same inputs, in the
+// same precedence, as the condition key and conditionSFSymbol, so the label
+// never contradicts the icon. Forecast wording belongs on the Today card.
+func currentConditionLabel(cond forecast.WeatherCondition, smoke forecast.SmokeLevel, isRaining bool) string {
+	if isRaining {
+		switch cond {
+		case forecast.ConditionStorm, forecast.ConditionHeavyRain, forecast.ConditionLightRain:
+			return conditionToReadable(cond)
+		}
+		return "Raining"
 	}
-	if idx := strings.IndexByte(s, '.'); idx > 0 {
-		s = strings.TrimSpace(s[:idx])
+	if smoke == forecast.SmokeVisible || smoke == forecast.SmokeDense {
+		return "Smoky"
 	}
-	if len(s) > 32 {
-		return ""
-	}
-	return s
+	return conditionToReadable(cond)
 }
 
 func windDirCompass(deg int64) string {

@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -440,5 +441,87 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 	}
 	if len(got.Daily) < 2 || got.Daily[0].UVMax == nil || *got.Daily[0].UVMax != 12 || got.Daily[1].UVMax == nil || *got.Daily[1].UVMax != 11 {
 		t.Fatalf("daily UV = %+v, want today=12 tomorrow=11", got.Daily)
+	}
+}
+
+// Regression: on 2026-12-06 the hero and widget label showed BOM's "Partly
+// cloudy" all day while the condition key and icon said clear. The label must
+// describe the current condition, and forecast wording stays on the Today card.
+func TestCurrentConditionLabel_MatchesIconNotForecastText(t *testing.T) {
+	t.Parallel()
+
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load tz: %v", err)
+	}
+	st := store.New(db, loc)
+	if err := st.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	y, m, d := time.Now().In(loc).Date()
+	now := time.Date(y, m, d, 13, 0, 0, 0, loc)
+	todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+
+	if err := st.UpsertStation(models.Station{
+		StationID: "IWANDI25", Name: "Wandiligong", Elevation: 386,
+		ElevationTier: "valley_floor", IsPrimary: true, Active: true,
+	}); err != nil {
+		t.Fatalf("UpsertStation: %v", err)
+	}
+	if err := st.InsertObservation(models.Observation{
+		StationID:  "IWANDI25",
+		ObservedAt: now.Add(-5 * time.Minute).UTC(),
+		Temp:       sql.NullFloat64{Float64: 27.4, Valid: true},
+		Humidity:   sql.NullInt64{Int64: 30, Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertObservation: %v", err)
+	}
+	for _, fc := range []models.Forecast{
+		{Source: "wu", Narrative: sql.NullString{String: "Sunny. Highs 29 to 31C and lows 12 to 14C.", Valid: true}},
+		{Source: "bom_daily_api", Narrative: sql.NullString{String: "Partly cloudy.", Valid: true}, LocationID: sql.NullString{String: "r32wbd", Valid: true}},
+	} {
+		fc.FetchedAt = now.Add(-1 * time.Hour).UTC()
+		fc.ValidDate = todayDate
+		fc.TempMax = sql.NullFloat64{Float64: 30, Valid: true}
+		fc.TempMin = sql.NullFloat64{Float64: 13, Valid: true}
+		if err := st.InsertForecast(fc); err != nil {
+			t.Fatalf("InsertForecast %s: %v", fc.Source, err)
+		}
+	}
+
+	srv := NewServer(st, "8080", loc, nil, t.TempDir())
+	srv.now = func() time.Time { return now }
+
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/widget", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/widget status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var got WidgetResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode /api/widget: %v", err)
+	}
+	if got.Condition.Base != string(forecast.ConditionClearWarm) || got.Condition.SFSymbol != "sun.max.fill" {
+		t.Fatalf("condition = %+v, want clear_warm with sun.max.fill", got.Condition)
+	}
+	if got.Condition.Label != "Clear & Warm" {
+		t.Fatalf("condition.label = %q, want %q", got.Condition.Label, "Clear & Warm")
+	}
+	if got.Today == nil || !strings.Contains(got.Today.Narrative, "Partly cloudy") {
+		t.Fatalf("today narrative should keep forecast wording, got %+v", got.Today)
+	}
+
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/partials/current", nil))
+	body := w.Body.String()
+	if !strings.Contains(body, `<div class="hero-cond-main">Clear &amp; Warm</div>`) {
+		t.Fatalf("hero label missing Clear & Warm:\n%s", body)
 	}
 }

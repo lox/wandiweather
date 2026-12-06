@@ -237,23 +237,7 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 		ogData.Temperature = currentData.Primary.Temp.Float64
 	}
 
-	// Get condition description from today's forecast narrative or derive from condition
-	if currentData.TodayForecast != nil && currentData.TodayForecast.Narrative != "" {
-		// Extract first sentence or use a simplified version
-		narrative := currentData.TodayForecast.Narrative
-		if len(narrative) > 30 {
-			// Find first period or truncate
-			for i, c := range narrative {
-				if c == '.' && i > 10 {
-					narrative = narrative[:i]
-					break
-				}
-			}
-		}
-		ogData.Condition = narrative
-	} else {
-		ogData.Condition = conditionToReadable(currentData.BaseCondition)
-	}
+	ogData.Condition = currentData.ConditionLabel
 
 	// Get current weather image
 	now := s.nowTime().In(s.loc)
