@@ -16,7 +16,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) {
 }
 
 func (s *Server) resolvePalette(r *http.Request) forecast.Palette {
-	return s.resolvePaletteFor(r, s.getCurrentCondition())
+	return s.resolvePaletteFor(r, s.CurrentCondition())
 }
 
 func (s *Server) resolvePaletteFor(r *http.Request, condition forecast.WeatherCondition) forecast.Palette {
