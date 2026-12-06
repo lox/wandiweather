@@ -160,7 +160,7 @@ func TestChooseTemps(t *testing.T) {
 			wantHave: true,
 		},
 		{
-			name: "corrected BOM beats raw WU",
+			name: "corrected BOM beats raw WU for max while raw WU beats corrected BOM for min",
 			day: &ForecastDay{
 				BOMCorrectedMax: ptr(33),
 				BOMCorrectedMin: ptr(12),
@@ -170,24 +170,27 @@ func TestChooseTemps(t *testing.T) {
 				},
 			},
 			wantHi:   33,
-			wantLo:   12,
+			wantLo:   10,
 			wantHave: true,
 		},
 		{
-			name: "corrected WU beats raw BOM during BOM warmup",
+			// Dec 6 2026, after BOM daily moved to r32wbd and had no
+			// correction stats yet: WU 23 + 4.07 correction showed 27 while
+			// BOM forecast 22.
+			name: "raw BOM beats corrected WU for max when BOM has no correction stats",
 			day: &ForecastDay{
-				WUCorrectedMax: ptr(35),
+				WUCorrectedMax: ptr(27.07),
 				WUCorrectedMin: ptr(11),
 				BOM: &models.Forecast{
-					TempMax: sql.NullFloat64{Float64: 30, Valid: true},
+					TempMax: sql.NullFloat64{Float64: 22, Valid: true},
 					TempMin: sql.NullFloat64{Float64: 8, Valid: true},
 				},
 				WU: &models.Forecast{
-					TempMax: sql.NullFloat64{Float64: 29, Valid: true},
+					TempMax: sql.NullFloat64{Float64: 23, Valid: true},
 					TempMin: sql.NullFloat64{Float64: 10, Valid: true},
 				},
 			},
-			wantHi:   35,
+			wantHi:   22,
 			wantLo:   11,
 			wantHave: true,
 		},
