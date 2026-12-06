@@ -24,7 +24,7 @@ const (
 	// the hour, so the last period needs one extra hour of data.
 	openMeteoForecastHours = 169
 	openMeteoHourlyFields  = "temperature_2m,apparent_temperature,dew_point_2m,relative_humidity_2m," +
-		"precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,wind_direction_10m,is_day"
+		"precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cloud_cover,is_day"
 )
 
 // OpenMeteoClient fetches one pinned Open-Meteo model as shadow hourly
@@ -147,6 +147,7 @@ type openMeteoResponse struct {
 		WindSpeed   []*float64 `json:"wind_speed_10m"`
 		WindGust    []*float64 `json:"wind_gusts_10m"`
 		WindDir     []*float64 `json:"wind_direction_10m"`
+		CloudCover  []*float64 `json:"cloud_cover"`
 		IsDay       []*float64 `json:"is_day"`
 	} `json:"hourly"`
 }
@@ -212,6 +213,7 @@ func parseOpenMeteoForecast(body []byte, source string, fetchedAt time.Time) ([]
 		appendNumericForecastComponent(&period, models.ForecastMetricPrecipAmount, at(h.Precip, i+1), none, none, models.ForecastUnitMillimetres)
 		appendNumericForecastComponent(&period, models.ForecastMetricWindSpeed, at(h.WindSpeed, i), none, none, models.ForecastUnitKilometresPerHour)
 		appendNumericForecastComponent(&period, models.ForecastMetricWindGust, at(h.WindGust, i+1), none, none, models.ForecastUnitKilometresPerHour)
+		appendNumericForecastComponent(&period, models.ForecastMetricCloudCover, at(h.CloudCover, i), none, none, models.ForecastUnitPercent)
 		if dir := at(h.WindDir, i); dir.Valid {
 			period.Components = append(period.Components, models.ForecastComponent{
 				Metric:    models.ForecastMetricWindDir,

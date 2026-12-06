@@ -9,7 +9,7 @@
 | `wu` | Weather Underground | 5-day daily forecast (`Fetch5Day()`) |
 | `bom_daily_api` | Bureau of Meteorology API | 7-day daily forecast for Wandiligong (`r32wbd`); shown as `BOM` |
 | `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the hourly card and `/api/hourly` |
-| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | Shadow hourly forecasts, stored for comparison only |
+| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | Shadow hourly forecasts, stored for comparison only. Includes hourly `cloud_cover` (%), collected to evaluate an hourly sky condition against IWANDI25 solar radiation |
 
 The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical rows remain in SQLite.
 

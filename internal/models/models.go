@@ -115,6 +115,7 @@ const (
 	ForecastMetricWindGust     = "wind_gust"
 	ForecastMetricWindDir      = "wind_direction"
 	ForecastMetricUV           = "uv"
+	ForecastMetricCloudCover   = "cloud_cover"
 )
 
 const (

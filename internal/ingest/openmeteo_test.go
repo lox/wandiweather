@@ -26,6 +26,7 @@ func TestParseOpenMeteoForecastAlignsPrecedingHourFields(t *testing.T) {
 		"wind_speed_10m": [6.0, 7.0, 8.0, 9.0],
 		"wind_gusts_10m": [11.0, 22.0, 33.0, 44.0],
 		"wind_direction_10m": [350, 200, 90, 0],
+		"cloud_cover": [12, 55, 100, 3],
 		"is_day": [0, 0, 0, 1]
 	}}`, start.Unix(), start.Add(time.Hour).Unix(), start.Add(2*time.Hour).Unix(), start.Add(3*time.Hour).Unix())
 
@@ -50,12 +51,12 @@ func TestParseOpenMeteoForecastAlignsPrecedingHourFields(t *testing.T) {
 	}
 
 	want := []struct {
-		temp, chance, rain, gust float64
-		dir                      string
+		temp, chance, rain, gust, cloud float64
+		dir                             string
 	}{
-		{15.1, 40, 0.4, 22, "N"},
-		{14.2, 90, 2.6, 33, "SSW"},
-		{13.3, 10, 0.1, 44, "E"},
+		{15.1, 40, 0.4, 22, 12, "N"},
+		{14.2, 90, 2.6, 33, 55, "SSW"},
+		{13.3, 10, 0.1, 44, 100, "E"},
 	}
 	for i, w := range want {
 		got := componentsByMetric(periods[i])
@@ -70,6 +71,9 @@ func TestParseOpenMeteoForecastAlignsPrecedingHourFields(t *testing.T) {
 		}
 		if got[models.ForecastMetricWindGust].Value.Float64 != w.gust {
 			t.Errorf("period %d gust = %v, want %v", i, got[models.ForecastMetricWindGust].Value, w.gust)
+		}
+		if c := got[models.ForecastMetricCloudCover]; c.Value.Float64 != w.cloud || c.Unit.String != models.ForecastUnitPercent {
+			t.Errorf("period %d cloud cover = %+v, want %v%% (instant at period start)", i, c, w.cloud)
 		}
 		if got[models.ForecastMetricWindDir].TextValue.String != w.dir {
 			t.Errorf("period %d wind direction = %q, want %q", i, got[models.ForecastMetricWindDir].TextValue.String, w.dir)
@@ -110,7 +114,7 @@ func TestIngestOpenMeteoForecastStoresEachModelRunOnce(t *testing.T) {
 				t.Errorf("models = %q", got)
 			}
 			fetches := forecastFetches.Add(1)
-			_, _ = fmt.Fprintf(w, `{"hourly": {"time": [%d, %d], "temperature_2m": [%d, 0], "precipitation": [0, 1.5]}}`,
+			_, _ = fmt.Fprintf(w, `{"hourly": {"time": [%d, %d], "temperature_2m": [%d, 0], "precipitation": [0, 1.5], "cloud_cover": [87, 40]}}`,
 				periodStart.Unix(), periodStart.Add(time.Hour).Unix(), 10+fetches)
 		default:
 			http.NotFound(w, r)
@@ -144,7 +148,7 @@ func TestIngestOpenMeteoForecastStoresEachModelRunOnce(t *testing.T) {
 		t.Fatalf("latest periods = %d, want 1", len(periods))
 	}
 	got := componentsByMetric(periods[0])
-	if got[models.ForecastMetricTemperature].Value.Float64 != 12 || got[models.ForecastMetricPrecipAmount].Value.Float64 != 1.5 {
+	if got[models.ForecastMetricTemperature].Value.Float64 != 12 || got[models.ForecastMetricPrecipAmount].Value.Float64 != 1.5 || got[models.ForecastMetricCloudCover].Value.Float64 != 87 {
 		t.Fatalf("latest period components = %+v, want the second run's values", got)
 	}
 	if runs, err := forecastStore.GetRecentIngestErrors(10); err != nil || len(runs) != 0 {
