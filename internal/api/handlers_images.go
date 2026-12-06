@@ -71,7 +71,7 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 	loc := s.loc
 	now := s.nowTime().In(loc)
 	tod := forecast.GetTimeOfDay(now)
-	baseCondition := s.getCurrentCondition()
+	baseCondition := s.CurrentCondition()
 	smoke := s.getCurrentSmokeLevel(now)
 	hasOverride := false
 
@@ -383,17 +383,17 @@ func (s *Server) getCurrentSmokeLevel(now time.Time) forecast.SmokeLevel {
 // CurrentCondition returns the condition the hero, widget and banner image
 // show now. The scheduler uses it to pre-generate the matching banner.
 func (s *Server) CurrentCondition() forecast.WeatherCondition {
-	return s.getCurrentCondition()
-}
-
-// getCurrentCondition resolves the current condition from the same inputs as
-// getCurrentData, so banner and palette requests match the widget's key.
-func (s *Server) getCurrentCondition() forecast.WeatherCondition {
 	forecasts, err := s.store.GetLatestForecasts()
 	if err != nil {
 		return forecast.ConditionClearCool // Default fallback
 	}
-	now := s.nowTime()
+	return s.currentConditionFrom(forecasts, s.nowTime())
+}
+
+// currentConditionFrom looks up the primary station's current rain rate and
+// today's observed max and derives the condition. getCurrentData and
+// CurrentCondition both use it, so the widget's key and banner requests match.
+func (s *Server) currentConditionFrom(forecasts map[string][]models.Forecast, now time.Time) forecast.WeatherCondition {
 	var observedMax sql.NullFloat64
 	var rainRate float64
 	stations, err := s.store.GetActiveStations()
@@ -418,8 +418,10 @@ func (s *Server) getCurrentCondition() forecast.WeatherCondition {
 }
 
 // currentCondition derives the condition now: rain from the primary station's
-// rain rate, sky from today's WU narrative, and warmth from the higher of the
-// forecast and observed maximum (WU drops today's max after mid-afternoon).
+// rain rate, sky from today's WU narrative, and warmth from the forecast max.
+// In daylight the observed max fills in when it is higher or WU has dropped
+// today's max (it does after mid-afternoon); after sunset it doesn't, so a hot
+// day doesn't stay "Hot" all evening.
 func currentCondition(forecasts map[string][]models.Forecast, observedMax sql.NullFloat64, rainRate float64, now time.Time, loc *time.Location) forecast.WeatherCondition {
 	todayStr := now.In(loc).Format("2006-01-02")
 
@@ -442,7 +444,7 @@ func currentCondition(forecasts map[string][]models.Forecast, observedMax sql.Nu
 			break
 		}
 	}
-	if observedMax.Valid && (!haveMax || observedMax.Float64 > tempMax) {
+	if observedMax.Valid && forecast.GetTimeOfDay(now) == forecast.TimeDay && (!haveMax || observedMax.Float64 > tempMax) {
 		tempMax = observedMax.Float64
 	}
 
