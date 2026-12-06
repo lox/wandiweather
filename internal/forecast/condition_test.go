@@ -396,3 +396,34 @@ func TestBuildPrompt_UnknownCondition(t *testing.T) {
 		t.Error("BuildPrompt with unknown condition should still return a prompt")
 	}
 }
+
+func TestCurrentCondition_RainOnlyFromStation(t *testing.T) {
+	tests := []struct {
+		name      string
+		narrative string
+		tempMax   float64
+		tempMin   float64
+		rainRate  float64
+		want      WeatherCondition
+	}{
+		// 2026-12-06 16:30: WU's night part said showers while IWANDI25 read
+		// 36° with no rain; ExtractCondition alone gave light_rain.
+		{"forecast showers, dry station, hot observed", "Showers late at night. Low 16°C.", 36, 16, 0, ConditionHot},
+		{"forecast showers, dry station", "Showers late at night. Low 16°C.", 20, 16, 0, ConditionPartlyCloudy},
+		{"forecast storms keep their cloud wording", "Mostly cloudy with thunderstorms.", 24, 14, 0, ConditionMostlyCloudy},
+		{"forecast heavy rain with fog", "Fog then heavy rain.", 15, 8, 0, ConditionFog},
+		{"forecast clear, station light rain", "Generally clear. High 30C.", 30, 14, 0.4, ConditionLightRain},
+		{"station rain just below heavy", "Sunny.", 30, 14, 7.5, ConditionLightRain},
+		{"station heavy rain", "Sunny.", 30, 14, 7.6, ConditionHeavyRain},
+		{"station rain beats hot", "Sunny.", 38, 20, 1, ConditionLightRain},
+		{"dry forecast unchanged", "Partly cloudy.", 22, 10, 0, ConditionPartlyCloudy},
+		{"clear warm unchanged", "Generally clear.", 30, 14, 0, ConditionClearWarm},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := CurrentCondition(tt.narrative, tt.tempMax, tt.tempMin, tt.rainRate); got != tt.want {
+				t.Errorf("CurrentCondition() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

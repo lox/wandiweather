@@ -226,7 +226,11 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 	data.BaseCondition = forecast.ConditionClearCool
 	forecasts, err := s.store.GetLatestForecasts()
 	if err == nil {
-		data.BaseCondition = conditionFromForecasts(forecasts, now, loc)
+		var observedMax sql.NullFloat64
+		if data.TodayStats != nil {
+			observedMax = sql.NullFloat64{Float64: data.TodayStats.MaxTemp, Valid: data.TodayStats.MaxTempValid}
+		}
+		data.BaseCondition = currentCondition(forecasts, observedMax, data.PrecipRate, now, loc)
 		correctionStats, _ := s.store.GetAllCorrectionStats()
 		nowcaster := forecast.NewNowcaster(s.store, s.loc)
 		biasCorrector := forecast.NewBiasCorrector(s.store)
@@ -394,19 +398,25 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		data.FireDanger = fdr
 	}
 
-	data.ConditionLabel = currentConditionLabel(data.BaseCondition, smokeLevelFromReading(data.AirQuality), data.HasPrecipRate)
+	data.ConditionLabel = currentConditionLabel(data.BaseCondition, smokeLevelFromReading(data.AirQuality), data.PrecipRate)
 
 	return data, nil
 }
 
+// lightRainRateMMH is the upper bound of light rain (Bureau of Meteorology).
+const lightRainRateMMH = 2.5
+
 // currentConditionLabel describes the sky now from the same inputs, in the
 // same precedence, as the condition key and conditionSFSymbol, so the label
-// never contradicts the icon. Forecast wording belongs on the Today card.
-func currentConditionLabel(cond forecast.WeatherCondition, smoke forecast.SmokeLevel, isRaining bool) string {
-	if isRaining {
-		switch cond {
-		case forecast.ConditionStorm, forecast.ConditionHeavyRain, forecast.ConditionLightRain:
-			return conditionToReadable(cond)
+// never contradicts the icon. Rain is described from the station's rain rate
+// (mm/h). Forecast wording belongs on the Today card.
+func currentConditionLabel(cond forecast.WeatherCondition, smoke forecast.SmokeLevel, rainRate float64) string {
+	if rainRate > 0 {
+		switch {
+		case rainRate >= forecast.HeavyRainRateMMH:
+			return "Heavy Rain"
+		case rainRate < lightRainRateMMH:
+			return "Light Rain"
 		}
 		return "Raining"
 	}

@@ -164,7 +164,7 @@ func main() {
 
 	// Configure image generation for weather banners, sharing mutex with server
 	if gen := server.ImageGenerator(); gen != nil {
-		scheduler.SetImageGenerator(gen, server.ImageCache(), server.ImageGenMutex())
+		scheduler.SetImageGenerator(gen, server.ImageCache(), server.ImageGenMutex(), server.CurrentCondition)
 	}
 
 	// Poll VicEmergency for local alerts (up to MaxWatchRadiusKM; web/widget UI filters to
