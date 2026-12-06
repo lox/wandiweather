@@ -87,9 +87,16 @@ type WidgetToday struct {
 	PrecipChance      int64      `json:"precip_chance"`
 	PrecipDisplay     string     `json:"precip_display,omitempty"`
 	Narrative         string     `json:"narrative,omitempty"`
-	NowcastApplied    bool       `json:"nowcast_applied"`
-	Rain7d            *float64   `json:"rain_7d,omitempty"`
-	Rain30d           *float64   `json:"rain_30d,omitempty"`
+	// Period is which part of the day Narrative describes: "today",
+	// "rest_of_today" or "tonight". ForecastMin and ForecastMax stay today's.
+	Period             string   `json:"period,omitempty"`
+	PeriodLabel        string   `json:"period_label,omitempty"`
+	TonightLow         *float64 `json:"tonight_low,omitempty"`
+	TomorrowHigh       *float64 `json:"tomorrow_high,omitempty"`
+	PeriodPrecipChance *int     `json:"period_precip_chance,omitempty"`
+	NowcastApplied     bool     `json:"nowcast_applied"`
+	Rain7d             *float64 `json:"rain_7d,omitempty"`
+	Rain30d            *float64 `json:"rain_30d,omitempty"`
 }
 
 type WidgetInversion struct {
@@ -301,6 +308,11 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 			wt.PrecipChance = current.TodayForecast.PrecipChance
 			wt.PrecipDisplay = current.TodayForecast.PrecipDisplay
 			wt.Narrative = current.TodayForecast.Narrative
+			wt.Period = current.TodayForecast.Period
+			wt.PeriodLabel = current.TodayForecast.PeriodLabel
+			wt.TonightLow = current.TodayForecast.TonightLow
+			wt.TomorrowHigh = current.TodayForecast.TomorrowHigh
+			wt.PeriodPrecipChance = current.TodayForecast.PeriodPrecipChance
 			wt.NowcastApplied = current.TodayForecast.NowcastApplied
 		}
 		if current.TodayStats != nil {

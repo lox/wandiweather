@@ -160,6 +160,7 @@ type bomHourlyForecast struct {
 	Humidity  *int64         `json:"relative_humidity"`
 	UV        *float64       `json:"uv"`
 	IsNight   bool           `json:"is_night"`
+	Icon      *string        `json:"icon_descriptor"`
 	Rain      *bomRain       `json:"rain"`
 	Wind      *bomHourlyWind `json:"wind"`
 }
@@ -401,6 +402,12 @@ func parseBOMHourlyAPIForecasts(body []byte, locationID string, fetchedAt time.T
 				}
 				appendNumericForecastComponent(&period, models.ForecastMetricPrecipAmount, sql.NullFloat64{}, nullFloat64(hour.Rain.Amount.Min), nullFloat64(hour.Rain.Amount.Max), unit)
 			}
+		}
+		if icon := trimmedNullString(hour.Icon); icon.Valid {
+			period.Components = append(period.Components, models.ForecastComponent{
+				Metric:    models.ForecastMetricIcon,
+				TextValue: icon,
+			})
 		}
 		if hour.Wind != nil {
 			appendNumericForecastComponent(&period, models.ForecastMetricWindSpeed, nullFloat64(hour.Wind.SpeedKMH), sql.NullFloat64{}, sql.NullFloat64{}, models.ForecastUnitKilometresPerHour)

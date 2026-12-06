@@ -151,6 +151,7 @@ var forecastMetricRules = map[string]forecastMetricRule{
 	models.ForecastMetricWindDir:      {text: true},
 	models.ForecastMetricUV:           {unit: models.ForecastUnitIndex, min: 0, hasMin: true},
 	models.ForecastMetricCloudCover:   {unit: models.ForecastUnitPercent, min: 0, max: 100, hasMin: true, hasMax: true},
+	models.ForecastMetricIcon:         {text: true},
 }
 
 func validateForecastPeriod(period models.ForecastPeriod) error {
