@@ -23,7 +23,7 @@ The main page (`/`) displays a **hybrid forecast** using the best source for eac
 | Min temp | WU | More accurate for overnight lows |
 | Rain chance and amount | BOM, falling back to WU | BOM gives amount ranges; dry days omit `0 mm` |
 
-The same precedence applies to Today and Days 1-4.
+The same precedence applies to Today and Days 1-4. The preferred source is bias-corrected when it has correction stats and raw otherwise; it still wins over the other source's corrected value, so a source without stats yet (such as `bom_daily_api` after the r32wbd switch) does not hand the high to WU.
 
 Corrections applied:
 1. **Bias correction**: Historical verification stats adjust raw forecasts

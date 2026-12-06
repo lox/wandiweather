@@ -308,18 +308,19 @@ func chooseCondition(day *ForecastDay) string {
 }
 
 // chooseTemps returns the best available temps, matching ComputeTodayTemps:
-// display temps first, then bias-corrected values (BOM then WU for max; WU then BOM for min),
-// then raw values (BOM then WU for max; WU then BOM for min).
+// display temps first, then the preferred source (BOM for max, WU for min),
+// bias-corrected when stats exist and raw otherwise, then the other source
+// the same way.
 func chooseTemps(day *ForecastDay) (hi, lo float64, haveHi, haveLo bool) {
 	switch {
 	case day.DisplayMax != nil:
 		hi, haveHi = *day.DisplayMax, true
 	case day.BOMCorrectedMax != nil:
 		hi, haveHi = *day.BOMCorrectedMax, true
-	case day.WUCorrectedMax != nil:
-		hi, haveHi = *day.WUCorrectedMax, true
 	case day.BOM != nil && day.BOM.TempMax.Valid:
 		hi, haveHi = day.BOM.TempMax.Float64, true
+	case day.WUCorrectedMax != nil:
+		hi, haveHi = *day.WUCorrectedMax, true
 	case day.WU != nil && day.WU.TempMax.Valid:
 		hi, haveHi = day.WU.TempMax.Float64, true
 	}
@@ -329,10 +330,10 @@ func chooseTemps(day *ForecastDay) (hi, lo float64, haveHi, haveLo bool) {
 		lo, haveLo = *day.DisplayMin, true
 	case day.WUCorrectedMin != nil:
 		lo, haveLo = *day.WUCorrectedMin, true
-	case day.BOMCorrectedMin != nil:
-		lo, haveLo = *day.BOMCorrectedMin, true
 	case day.WU != nil && day.WU.TempMin.Valid:
 		lo, haveLo = day.WU.TempMin.Float64, true
+	case day.BOMCorrectedMin != nil:
+		lo, haveLo = *day.BOMCorrectedMin, true
 	case day.BOM != nil && day.BOM.TempMin.Valid:
 		lo, haveLo = day.BOM.TempMin.Float64, true
 	}
