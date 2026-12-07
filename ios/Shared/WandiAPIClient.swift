@@ -189,14 +189,11 @@ public actor WandiAPIClient {
         public let ok: Bool
         public let apnsConfigured: Bool
         public let hasStartToken: Bool
-        /// Watches the server still treats as running; nil from older servers.
-        public let liveKinds: [String]?
 
         enum CodingKeys: String, CodingKey {
             case ok
             case apnsConfigured = "apns_configured"
             case hasStartToken = "has_start_token"
-            case liveKinds = "live_kinds"
         }
     }
 
@@ -262,6 +259,21 @@ public actor WandiAPIClient {
             ),
             responseType: Ack.self
         )?.ok == true
+    }
+
+    /// The server's state ("starting", "active", "ended") for each of this
+    /// device's watch kinds, or nil when it can't be read (including older servers).
+    public func liveActivityStatus(
+        deviceID: String = WidgetSharedStore.deviceID,
+        baseURL: URL = WidgetSharedStore.baseURL
+    ) async -> [String: String]? {
+        struct Status: Decodable { let activities: [String: String] }
+        var components = URLComponents(url: baseURL.appendingPathComponent("api/push/status"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "device_id", value: deviceID)]
+        guard let url = components.url,
+              let (data, resp) = try? await session.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(Status.self, from: data).activities
     }
 
     public func dismissLiveActivity(

@@ -393,6 +393,9 @@ func TestRainContentStateDescribesNowFromGaugeHistory(t *testing.T) {
 		{"dry day manual pin", func(s *WeatherSnapshot) {
 			s.NextWetChance, s.PrecipToday = 0, f(0)
 		}, "Dry now", "No rain recorded today", "Dry", "cloud.fill", false},
+		{"no station data is not dry", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.PrecipToday, s.PrecipRate, s.RecentRainMM = 0, nil, nil, nil
+		}, "Rain Watch", "Waiting for station data", "–", "cloud.fill", false},
 		{"later heavy window supplies its own timing and odds", func(s *WeatherSnapshot) {
 			s.NextWetChance, s.NextWetRange, s.NextWetStartLabel = 40, "0–1mm", ""
 			s.NextHeavyRainChance, s.NextHeavyRainMinMM, s.NextHeavyRainRange, s.NextHeavyRainStartLabel = 80, 5, "5–10mm", "3pm"

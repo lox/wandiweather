@@ -108,15 +108,22 @@ final class ActivityTokenSync {
 
     private func drainUploads(id: String, kind: WandiWeatherActivityAttributes.EventKind) async {
         var failures = 0
-        while failures < 3, !endingIDs.contains(id),
-              let hex = latestTokens[id], uploadedTokens[id] != hex {
+        var attempting: String?
+        while !endingIDs.contains(id), let hex = latestTokens[id], uploadedTokens[id] != hex {
+            // A replacement token gets its own retry budget.
+            if hex != attempting {
+                attempting = hex
+                failures = 0
+            }
+            guard failures < 3 else { break }
             let origin = WidgetSharedStore.manualActivityIDs.contains(id) ? "manual" : "auto"
             if await WandiAPIClient.shared.registerActivityToken(eventKind: kind, activityToken: hex, origin: origin) {
                 uploadedTokens[id] = hex
-                failures = 0
             } else {
                 failures += 1
-                try? await Task.sleep(for: .seconds(2 << failures))
+                if failures < 3 {
+                    try? await Task.sleep(for: .seconds(2 << failures))
+                }
             }
         }
     }

@@ -183,6 +183,12 @@ public extension WidgetResponse {
                 primary = ("Chance", "\(wet.chance)%")
                 scaleLabel = "Rain chance \(wet.chance)%"
                 scaleFraction = min(1.0, max(0.05, Double(wet.chance) / 100.0))
+            } else if current.precipToday == nil {
+                // No current observation, such as when the station is offline.
+                headline = "Rain Watch"
+                subtitle = "Waiting for station data"
+                symbol = "cloud.fill"
+                primary = ("Now", "–")
             } else if total > 0 {
                 headline = "Rain has stopped"
                 subtitle = String(format: "%.1f mm today", total)

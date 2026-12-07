@@ -469,6 +469,14 @@ func rainContentState(snap WeatherSnapshot, now time.Time, tempText string, ts t
 		cs.ScaleLabel = &lbl
 		cs.ScaleFraction = &frac
 
+	case snap.PrecipToday == nil && snap.LastRainAt == nil:
+		// No current observation, such as when the station is offline.
+		cs.SFSymbol = "cloud.fill"
+		cs.Headline = "Rain Watch"
+		cs.Subtitle = "Waiting for station data"
+		cs.PrimaryMetricLabel = "Now"
+		cs.PrimaryMetricValue = "–"
+
 	case total == 0 && snap.LastRainAt == nil:
 		// A manual pin on a dry day. Forecast coverage may be partial, so make
 		// no claim about the hours ahead.

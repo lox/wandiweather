@@ -183,23 +183,11 @@ func (s *Server) handleAPIPushRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// live_kinds lets the app end an auto-started activity only once the server
-	// has ended it, rather than inferring that from widget data.
-	liveKinds := []string{}
-	if acts, err := s.store.ListLiveActivitiesForDevice(saved.DeviceID); err == nil {
-		for _, a := range acts {
-			if a.State != "ended" {
-				liveKinds = append(liveKinds, a.EventKind)
-			}
-		}
-	}
-
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":              true,
 		"apns_configured": s.pushEnabled,
 		"has_start_token": saved.PushToStartToken != "",
-		"live_kinds":      liveKinds,
 	})
 }
 
@@ -254,6 +242,36 @@ func (s *Server) handleAPIPushActivityToken(w http.ResponseWriter, r *http.Reque
 		"ok":              true,
 		"apns_configured": s.pushEnabled,
 	})
+}
+
+// handleAPIPushStatus reports the server's state for each of a device's Live
+// Activities ("starting", "active" or "ended"), so the app ends an
+// auto-started activity only once the server has ended it. It changes nothing.
+func (s *Server) handleAPIPushStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.pushLimiter.allow(clientIP(r), s.nowTime()) {
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
+	deviceID := strings.TrimSpace(r.URL.Query().Get("device_id"))
+	if deviceID == "" || len(deviceID) > maxDeviceIDLen {
+		http.Error(w, "invalid device_id", http.StatusBadRequest)
+		return
+	}
+	acts, err := s.store.ListLiveActivitiesForDevice(deviceID)
+	if err != nil {
+		http.Error(w, "failed to load live activities", http.StatusInternalServerError)
+		return
+	}
+	states := make(map[string]string, len(acts))
+	for _, a := range acts {
+		states[a.EventKind] = a.State
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "activities": states})
 }
 
 func (s *Server) handleAPIPushDismiss(w http.ResponseWriter, r *http.Request) {
@@ -312,7 +330,9 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 		id := stations[0].StationID
 		if mm, _, ok, err := s.store.RainSince(id, now.Add(-apns.RecentRainWindow), now); err != nil {
 			log.Printf("apns: recent rain: %v", err)
-		} else if ok {
+		} else if ok || mm > 0 {
+			// Without a baseline a positive amount is still a lower bound on
+			// the window's rain; an incomplete zero stays unknown.
 			snap.RecentRainMM = &mm
 		}
 		if _, last, _, err := s.store.RainSince(id, now.Add(-3*time.Hour), now); err == nil && !last.IsZero() {

@@ -1313,8 +1313,13 @@ func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
 	insert(since.Add(-20*time.Minute), 1.0)
 	insert(since.Add(10*time.Minute), 1.4)
 	insert(since.Add(15*time.Minute), 1.4)
-	if _, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok {
-		t.Fatalf("RainSince without baseline: ok=%v err=%v, want ok=false", ok, err)
+	// The increase between in-window readings is still reported as a lower bound.
+	if mm, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok || mm != 0 {
+		t.Fatalf("RainSince without baseline: mm=%v ok=%v err=%v, want 0, false", mm, ok, err)
+	}
+	insert(since.Add(18*time.Minute), 1.5)
+	if mm, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok || mm < 0.099 || mm > 0.101 {
+		t.Fatalf("RainSince without baseline: mm=%v ok=%v err=%v, want 0.1, false", mm, ok, err)
 	}
 
 	// Baseline 3 minutes before the window, tips at +10 and +20, then the
