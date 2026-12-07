@@ -502,7 +502,7 @@ func registerRainDevice(t *testing.T, st *store.Store, now time.Time) {
 func lightRainSnap(now time.Time, recentMM float64) WeatherSnapshot {
 	temp := 17.0
 	zero := 0.0 // tipping bucket between tips
-	return WeatherSnapshot{Location: "Wandiligong", UpdatedAt: now, Temp: &temp, PrecipRate: &zero, RecentRainMM: &recentMM}
+	return WeatherSnapshot{Location: "Wandiligong", UpdatedAt: now, Temp: &temp, PrecipRate: &zero, RecentRainMM: &recentMM, RecentRainComplete: true}
 }
 
 // Dec 7: light rain tipped every 10-15 minutes, so the instantaneous rate read 0
@@ -737,6 +737,14 @@ func TestRainStartsOnInstantRateWithPartialGaugeHistory(t *testing.T) {
 	snap := lightRainSnap(now, 0.2)
 	rate := 2.0
 	snap.PrecipRate = &rate
+	// With a complete window the smoothed 0.4 mm/h decides: a spike doesn't start it.
+	if err := eval.Evaluate(context.Background(), snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 0 {
+		t.Fatalf("spike over complete history started a watch: %+v", sender.pushes)
+	}
+	snap.RecentRainComplete = false
 	if err := eval.Evaluate(context.Background(), snap); err != nil {
 		t.Fatal(err)
 	}
@@ -770,5 +778,39 @@ func TestAutoTokenDoesNotReopenEndedActivity(t *testing.T) {
 	acts, _ = st.ListLiveActivitiesForDevice("lox-iphone")
 	if acts[0].State != "active" {
 		t.Fatalf("origin-less token should reactivate, got %+v", acts)
+	}
+}
+
+// APNs rejecting a token doesn't end the activity: the rotated token the phone
+// reports next must still reach it.
+func TestRejectedTokenWaitsForReplacement(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	sender.err = ErrInvalidToken
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	acts, _ := st.ListLiveActivitiesForDevice("lox-iphone")
+	if acts[0].State != "starting" || acts[0].ActivityToken != "" {
+		t.Fatalf("expected row awaiting a new token, got %+v", acts)
+	}
+	sender.err = nil
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "1122334455667788", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	if last := sender.pushes[len(sender.pushes)-1]; last.event != "update" || last.token != "1122334455667788" {
+		t.Fatalf("expected update on rotated token, got %+v", sender.pushes)
 	}
 }

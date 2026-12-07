@@ -334,6 +334,7 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 			// Without a baseline a positive amount is still a lower bound on
 			// the window's rain; an incomplete zero stays unknown.
 			snap.RecentRainMM = &mm
+			snap.RecentRainComplete = ok
 		}
 		if _, last, _, err := s.store.RainSince(id, now.Add(-3*time.Hour), now); err == nil && !last.IsZero() {
 			snap.LastRainAt = &last

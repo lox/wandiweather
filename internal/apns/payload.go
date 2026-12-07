@@ -50,7 +50,10 @@ type WeatherSnapshot struct {
 	// RecentRainMM is the rain the primary gauge recorded over the last
 	// RecentRainWindow, or nil when gauge history is unavailable. Watches use
 	// it instead of PrecipRate, which reads 0 between tips in light rain.
-	RecentRainMM        *float64
+	RecentRainMM *float64
+	// RecentRainComplete is true when RecentRainMM covers the whole window;
+	// otherwise it is a lower bound measured after a gauge gap.
+	RecentRainComplete  bool
 	PrecipToday         *float64
 	IsRaining           bool
 	TodayPrecipChance   int64

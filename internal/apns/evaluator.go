@@ -217,7 +217,7 @@ func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec st
 		e.recordFailure(dev.DeviceID, "update", rec.EventKind, err, now)
 		if errors.Is(err, ErrInvalidToken) {
 			log.Printf("apns: clearing invalid activity token (%s/%s)", dev.DeviceID, rec.EventKind)
-			_ = e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
+			_ = e.store.AwaitReplacementActivityToken(dev.DeviceID, rec.EventKind, rec.ActivityToken)
 		} else {
 			log.Printf("apns: send update (%s/%s): %v", dev.DeviceID, rec.EventKind, err)
 		}
@@ -287,14 +287,16 @@ func snapshotForDevice(dev store.PushDevice, snap WeatherSnapshot) WeatherSnapsh
 	return out
 }
 
-// rainRateMMH is the higher of the rain rate averaged over RecentRainWindow and
-// the instantaneous rate. A tipping-bucket gauge's instantaneous rate reads 0
-// between tips in light rain, and the average can be a partial lower bound
-// after a gauge gap, so neither alone decides.
+// rainRateMMH is the rain rate averaged over RecentRainWindow. A tipping-bucket
+// gauge's instantaneous rate reads 0 between tips in light rain, so it only
+// counts when the window is incomplete, such as after a gauge gap.
 func rainRateMMH(snap WeatherSnapshot) float64 {
 	rate := 0.0
 	if snap.RecentRainMM != nil {
 		rate = *snap.RecentRainMM / RecentRainWindow.Hours()
+		if snap.RecentRainComplete {
+			return rate
+		}
 	}
 	if snap.PrecipRate != nil && *snap.PrecipRate > rate {
 		rate = *snap.PrecipRate
