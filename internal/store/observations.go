@@ -520,6 +520,16 @@ func (s *Store) GetTodayStatsExtended(stationID string, localDate time.Time) (*T
 	return result, nil
 }
 
+// GetMaxTemp returns a station's highest temperature observed in [start, end).
+func (s *Store) GetMaxTemp(stationID string, start, end time.Time) (sql.NullFloat64, error) {
+	var max sql.NullFloat64
+	err := s.db.QueryRow(`
+		SELECT MAX(temp) FROM observations
+		WHERE station_id = ? AND observed_at >= ? AND observed_at < ?
+	`, stationID, start.UTC(), end.UTC()).Scan(&max)
+	return max, err
+}
+
 func (s *Store) GetTempChangeRate(stationID string) (sql.NullFloat64, error) {
 	var result sql.NullFloat64
 	oneHourAgo := time.Now().UTC().Add(-1 * time.Hour)

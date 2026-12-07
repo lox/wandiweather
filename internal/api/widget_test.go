@@ -675,7 +675,8 @@ func TestCurrentConditionLabel_StationRainRate(t *testing.T) {
 // Regression: at 9:33 PM on 2026-12-06 the label read "Hot" (hot_night) at
 // 19° because the day's 36° max picked the warmth all evening, and the Today
 // card still said "High 33°". Now warmth comes from the current temperature,
-// a clear night reads "Clear", and the card describes tonight.
+// a clear night reads "Clear", and the card describes tonight. Tonight is
+// showery, so its low is BOM's 12°, not WU's 8° (the actual low was 16°).
 func TestCurrentCondition_EveningAfterHotDay(t *testing.T) {
 	t.Parallel()
 
@@ -742,7 +743,7 @@ func TestCurrentCondition_EveningAfterHotDay(t *testing.T) {
 	if today == nil || today.Period != "tonight" || today.PeriodLabel != "Tonight" {
 		t.Fatalf("today = %+v, want the tonight period", today)
 	}
-	if today.Narrative != "Tonight: cloudy. Showers likely after midnight. Low 8°C." {
+	if today.Narrative != "Tonight: cloudy. Showers likely after midnight. Low 12°C." {
 		t.Fatalf("today.narrative = %q", today.Narrative)
 	}
 	// Tonight's low and tomorrow's high match tomorrow in the 5-day outlook.
@@ -776,8 +777,8 @@ func TestCurrentCondition_EveningAfterHotDay(t *testing.T) {
 	for _, want := range []string{
 		`<div class="hero-cond-main">Clear</div>`,
 		`<span class="card-title">Tonight</span>`,
-		`Tonight: cloudy. Showers likely after midnight. Low 8°C.`,
-		`<span class="range-value low">8°</span>`,
+		`Tonight: cloudy. Showers likely after midnight. Low 12°C.`,
+		`<span class="range-value low">12°</span>`,
 		`<span class="range-label">Low tonight</span>`,
 		`<span class="range-value high">22°</span>`,
 		`<span class="range-label">High tomorrow</span>`,
@@ -1117,5 +1118,90 @@ func TestTonight_BOMOutageUsesOpenMeteo(t *testing.T) {
 	}
 	if today.PeriodPrecipChance == nil || *today.PeriodPrecipChance != 80 {
 		t.Fatalf("period_precip_chance = %v, want 80", today.PeriodPrecipChance)
+	}
+}
+
+// Regression for 2026-12-07: IWANDI25 read 24° at 12:52 AM ahead of a change
+// and 16° at 6:57 AM under rain, while WU's corrected low said 5°. Through the
+// day the app said "High 24°" and "Low 5°". Today's high now counts readings
+// from 9 AM and today's low is the observed one once the morning has passed.
+func TestTodayTemps_FrontalNight(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name          string
+		hour, minute  int
+		wantMax       float64
+		wantMin       float64
+		wantPeriod    string
+		wantNarrative string
+	}{
+		{"morning", 9, 30, 22, 16, "today", "Sunny afternoon. High 22°C, low 16°C."},
+		{"afternoon", 14, 0, 23, 16, "rest_of_today", "Sunny afternoon. High 23°C."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, loc := newMelbourneStore(t)
+			y, m, d := time.Now().In(loc).Date()
+			now := time.Date(y, m, d, tt.hour, tt.minute, 0, 0, loc)
+			todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+
+			if err := st.UpsertStation(models.Station{
+				StationID: "IWANDI25", Name: "Wandiligong", Elevation: 386,
+				ElevationTier: "valley_floor", IsPrimary: true, Active: true,
+			}); err != nil {
+				t.Fatalf("UpsertStation: %v", err)
+			}
+			for _, obs := range []struct {
+				hour, minute int
+				temp         float64
+			}{
+				{0, 52, 24}, {3, 0, 17}, {6, 57, 16}, {9, 20, 18}, {13, 53, 23},
+			} {
+				at := time.Date(y, m, d, obs.hour, obs.minute, 0, 0, loc)
+				if at.After(now) {
+					continue
+				}
+				if err := st.InsertObservation(models.Observation{
+					StationID: "IWANDI25", ObservedAt: at.UTC(),
+					Temp: sql.NullFloat64{Float64: obs.temp, Valid: true},
+				}); err != nil {
+					t.Fatalf("InsertObservation: %v", err)
+				}
+			}
+			if err := st.UpsertCorrectionStats(store.CorrectionStats{
+				Source: "wu", Target: "tmin", DayOfForecast: 0, Regime: "all", SampleSize: 30, MeanBias: 2.2, UpdatedAt: now.UTC(),
+			}); err != nil {
+				t.Fatalf("UpsertCorrectionStats: %v", err)
+			}
+			for _, fc := range []models.Forecast{
+				{Source: "wu", ValidDate: todayDate, TempMax: sql.NullFloat64{Float64: 23, Valid: true}, TempMin: sql.NullFloat64{Float64: 7, Valid: true}},
+				{Source: "bom_daily_api", ValidDate: todayDate, TempMax: sql.NullFloat64{Float64: 22, Valid: true}, TempMin: sql.NullFloat64{Float64: 11, Valid: true},
+					Narrative: sql.NullString{String: "Sunny afternoon.", Valid: true}, LocationID: sql.NullString{String: "r32wbd", Valid: true}},
+			} {
+				fc.FetchedAt = now.Add(-time.Hour).UTC()
+				if err := st.InsertForecast(fc); err != nil {
+					t.Fatalf("InsertForecast: %v", err)
+				}
+			}
+
+			srv := NewServer(st, "8080", loc, nil, t.TempDir())
+			srv.now = func() time.Time { return now }
+
+			got := getWidget(t, srv)
+			today := got.Today
+			if today == nil || today.ForecastMax == nil || today.ForecastMin == nil {
+				t.Fatalf("today = %+v, want a high and low", today)
+			}
+			if *today.ForecastMax != tt.wantMax || *today.ForecastMin != tt.wantMin {
+				t.Fatalf("today high/low = %v/%v, want %v/%v", *today.ForecastMax, *today.ForecastMin, tt.wantMax, tt.wantMin)
+			}
+			if today.Period != tt.wantPeriod || today.Narrative != tt.wantNarrative {
+				t.Fatalf("today period/narrative = %q/%q, want %q/%q", today.Period, today.Narrative, tt.wantPeriod, tt.wantNarrative)
+			}
+			// The 5-day Today row agrees.
+			if len(got.Daily) == 0 || got.Daily[0].TempMax == nil || *got.Daily[0].TempMax != tt.wantMax || got.Daily[0].TempMin == nil || *got.Daily[0].TempMin != tt.wantMin {
+				t.Fatalf("5-day today = %+v, want %v/%v", got.Daily, tt.wantMax, tt.wantMin)
+			}
+		})
 	}
 }
