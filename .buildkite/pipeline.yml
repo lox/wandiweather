@@ -1,6 +1,16 @@
 agents:
   queue: default
 
+x-build-image: &build-image
+  label: ":docker: Build deployment image"
+  cancel_on_build_failing: true
+  plugins:
+    - mise#v1.1.6:
+        version: "2026.12.3"
+        install_args: flyctl
+  command: .buildkite/build-image
+  timeout_in_minutes: 15
+
 # Toolchains install into job-local /mise so branch jobs never write executables shared
 # with credentialed main image-publish and deploy jobs. Go and staticcheck caches use
 # Buildkite Cache (.buildkite/cache.yml) with main-only writes enforced by cluster policy.
@@ -17,19 +27,25 @@ steps:
     command: .buildkite/check
     timeout_in_minutes: 15
 
-  - label: ":docker: Build deployment image"
+  - <<: *build-image
     key: build-image
-    cancel_on_build_failing: true
-    plugins:
-      - mise#v1.1.6:
-          version: "2026.12.3"
-          install_args: flyctl
-    command: .buildkite/build-image
-    timeout_in_minutes: 15
+    if: build.branch != "main" && build.merge_queue.base_branch == null && build.tag == null
+    if_changed:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "go.mod"
+      - "go.sum"
+      - "cmd/**"
+      - "internal/**"
+      - ".buildkite/**"
+
+  - <<: *build-image
+    key: build-image-main
+    if: build.branch == "main" || build.merge_queue.base_branch != null || build.tag != null
 
   - label: ":fly: Deploy main"
     key: deploy
-    depends_on: [check, build-image]
+    depends_on: [check, build-image-main]
     if: build.branch == "main" && build.pull_request.id == null
     plugins:
       - mise#v1.1.6:

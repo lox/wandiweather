@@ -139,7 +139,7 @@ docs/                 # Forecast notes, active plans, WU API reference
 
 Merges to `main` are built and deployed automatically to Fly.io (`wandiweather`) via Buildkite (`.buildkite/pipeline.yml`).
 
-- Pull requests run tests/lint (`mise run check`) and verify the Docker image builds (`linux/amd64`).
+- Pull requests run `go test -trimpath -vet=all ./...` and `staticcheck ./...` concurrently, and verify the `linux/amd64` Docker image build when image-relevant files change.
 - Non-PR builds on `main` push `registry.fly.io/wandiweather:<commit>` and deploy it with `flyctl deploy --ha=false --yes` (single machine for SQLite volume safety), then check `https://wandiweather.fly.dev/api/stations`. A build skips the deploy when a newer commit is already on `main`.
 - The Dockerfile is a multi-stage Go build (`golang:1.25.5-bookworm` -> `debian:bookworm-slim`).
 
