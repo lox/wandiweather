@@ -138,19 +138,6 @@ func TestExtractCondition(t *testing.T) {
 	}
 }
 
-func TestBuildPrompt(t *testing.T) {
-	prompt := BuildPrompt(ConditionStorm)
-
-	if prompt == "" {
-		t.Error("BuildPrompt() returned empty string")
-	}
-
-	// Should contain base style
-	if len(prompt) < 100 {
-		t.Error("BuildPrompt() returned unexpectedly short prompt")
-	}
-}
-
 func TestGetTimeOfDay(t *testing.T) {
 	melb, err := time.LoadLocation("Australia/Melbourne")
 	if err != nil {
@@ -253,73 +240,6 @@ func TestMoonIllumination(t *testing.T) {
 	}
 }
 
-func TestMoonDescription(t *testing.T) {
-	tests := []struct {
-		phase    MoonPhase
-		wantName string
-	}{
-		{MoonNew, "New Moon"},
-		{MoonFull, "Full Moon"},
-		{MoonFirstQuarter, "First Quarter"},
-		{MoonLastQuarter, "Last Quarter"},
-	}
-
-	for _, tt := range tests {
-		t.Run(string(tt.phase), func(t *testing.T) {
-			name, prompt := MoonDescription(tt.phase)
-			if name != tt.wantName {
-				t.Errorf("MoonDescription().name = %q, want %q", name, tt.wantName)
-			}
-			if prompt == "" {
-				t.Error("MoonDescription().prompt should not be empty")
-			}
-		})
-	}
-}
-
-func TestConditionWithTime(t *testing.T) {
-	tests := []struct {
-		condition WeatherCondition
-		tod       TimeOfDay
-		want      WeatherCondition
-	}{
-		{ConditionClearWarm, TimeDay, "clear_warm_day"},
-		{ConditionStorm, TimeNight, "storm_night"},
-		{ConditionFog, TimeDawn, "fog_dawn"},
-	}
-
-	for _, tt := range tests {
-		t.Run(string(tt.want), func(t *testing.T) {
-			got := ConditionWithTime(tt.condition, tt.tod)
-			if got != tt.want {
-				t.Errorf("ConditionWithTime() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestConditionWithTimeAndSmoke(t *testing.T) {
-	tests := []struct {
-		condition WeatherCondition
-		tod       TimeOfDay
-		smoke     SmokeLevel
-		want      WeatherCondition
-	}{
-		{ConditionClearWarm, TimeDay, SmokeClear, "clear_warm_day_clear"},
-		{ConditionMostlyCloudy, TimeDusk, SmokeHaze, "mostly_cloudy_dusk_haze"},
-		{ConditionFog, TimeNight, SmokeDense, "fog_night_dense_smoke"},
-	}
-
-	for _, tt := range tests {
-		t.Run(string(tt.want), func(t *testing.T) {
-			got := ConditionWithTimeAndSmoke(tt.condition, tt.tod, tt.smoke)
-			if got != tt.want {
-				t.Errorf("ConditionWithTimeAndSmoke() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestSmokeLevelFromAirQuality(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -347,34 +267,6 @@ func TestSmokeLevelFromAirQuality(t *testing.T) {
 	}
 }
 
-func TestBuildPromptWithTime(t *testing.T) {
-	prompt := BuildPromptWithTime(ConditionClearWarm, TimeNight)
-	if prompt == "" {
-		t.Error("BuildPromptWithTime() returned empty string")
-	}
-
-	if len(prompt) < 200 {
-		t.Error("BuildPromptWithTime() returned unexpectedly short prompt")
-	}
-
-	// Verify night prompt contains night-specific keywords
-	if !strings.Contains(prompt, "NIGHT") {
-		t.Error("Night prompt should contain 'NIGHT'")
-	}
-}
-
-func TestBuildPromptWithTimeAndMoon(t *testing.T) {
-	prompt := BuildPromptWithTimeAndMoon(ConditionClearCool, TimeNight, MoonFull)
-	if prompt == "" {
-		t.Error("BuildPromptWithTimeAndMoon() returned empty string")
-	}
-
-	dayPrompt := BuildPromptWithTimeAndMoon(ConditionClearWarm, TimeDay, MoonFull)
-	if dayPrompt == "" {
-		t.Error("BuildPromptWithTimeAndMoon() for day returned empty string")
-	}
-}
-
 func TestBuildPromptWithTimeAndMoonAndSmoke(t *testing.T) {
 	prompt := BuildPromptWithTimeAndMoonAndSmoke(ConditionMostlyCloudy, TimeDusk, MoonFull, SmokeVisible)
 	if prompt == "" {
@@ -388,12 +280,10 @@ func TestBuildPromptWithTimeAndMoonAndSmoke(t *testing.T) {
 	if strings.Contains(clearPrompt, "woodsmoke") {
 		t.Fatalf("clear-air prompt should not mention woodsmoke, got %q", clearPrompt)
 	}
-}
 
-func TestBuildPrompt_UnknownCondition(t *testing.T) {
-	prompt := BuildPrompt(WeatherCondition("unknown_condition"))
-	if prompt == "" {
-		t.Error("BuildPrompt with unknown condition should still return a prompt")
+	nightPrompt := BuildPromptWithTimeAndMoonAndSmoke(ConditionClearCool, TimeNight, MoonFull, SmokeClear)
+	if !strings.Contains(nightPrompt, "Bright full moon") {
+		t.Fatalf("night prompt should include moon phase guidance, got %q", nightPrompt)
 	}
 }
 

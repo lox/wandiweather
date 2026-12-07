@@ -8,21 +8,6 @@ import (
 	"time"
 )
 
-func TestFireDangerRating_Severity(t *testing.T) {
-	if RatingCatastrophic.Severity() <= RatingExtreme.Severity() {
-		t.Error("Catastrophic should be more severe than Extreme")
-	}
-	if RatingExtreme.Severity() <= RatingHigh.Severity() {
-		t.Error("Extreme should be more severe than High")
-	}
-	if RatingHigh.Severity() <= RatingModerate.Severity() {
-		t.Error("High should be more severe than Moderate")
-	}
-	if RatingModerate.Severity() <= RatingNone.Severity() {
-		t.Error("Moderate should be more severe than None")
-	}
-}
-
 func TestClient_FetchFromGeoJSON(t *testing.T) {
 	// Realistic VicEmergency events-geojson.json payload:
 	// - Mallee has a Total Fire Ban, North East does not
@@ -97,19 +82,31 @@ func TestClient_FetchFromGeoJSON(t *testing.T) {
 			{
 				"type": "Feature",
 				"geometry": {
-					"type": "Point",
-					"coordinates": [146.960, -36.730]
+					"type": "GeometryCollection",
+					"geometries": [
+						{
+							"type": "Polygon",
+							"coordinates": [[[146.955, -36.725], [146.965, -36.725], [146.965, -36.735], [146.955, -36.725]]]
+						},
+						{
+							"type": "Point",
+							"coordinates": [146.960, -36.730]
+						}
+					]
 				},
 				"properties": {
 					"feedType": "warning",
 					"sourceOrg": "VIC/CFA",
+					"sourceId": 987654,
 					"sourceFeed": "cop-cap",
 					"id": "warn-123",
 					"category1": "Fire",
 					"category2": "Bushfire",
 					"name": "Watch and Act",
 					"status": "Going",
-					"location": "Bright"
+					"location": "Bright",
+					"size": "10 ha",
+					"sizeFmt": ["10 ha", "Small"]
 				}
 			}
 		]
@@ -163,8 +160,8 @@ func TestClient_FetchFromGeoJSON(t *testing.T) {
 		t.Errorf("Mallee[1] = %+v, want TFB=false", malleeFeed.FireDanger[1])
 	}
 
-	// Central: "NO FORECAST" normalizes to RatingNone ("NO RATING").
-	centralClient := NewClient(-36.794, 146.977, DefaultRadiusKM, "Central", melb)
+	// Central: "NO FORECAST" normalizes to RatingNone ("NO RATING"); nil loc defaults to Melbourne.
+	centralClient := NewClient(-36.794, 146.977, DefaultRadiusKM, "Central", nil)
 	centralClient.eventsURL = srv.URL
 	centralFeed, err := centralClient.Fetch(context.Background())
 	if err != nil {

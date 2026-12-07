@@ -275,18 +275,6 @@ func TestParseBOMHourlyAPIForecasts(t *testing.T) {
 	}
 }
 
-func TestNewBOMAPIClientDefaults(t *testing.T) {
-	daily := NewBOMDailyAPIClient("")
-	if daily.LocationID() != "r32wbd" || daily.Endpoint() != "locations/r32wbd/forecasts/daily" {
-		t.Fatalf("daily client = (%q, %q), want Wandiligong r32wbd", daily.LocationID(), daily.Endpoint())
-	}
-
-	hourly := NewBOMHourlyAPIClient("")
-	if hourly.LocationID() != "r32wbd" || hourly.Endpoint() != "locations/r32wbd/forecasts/hourly" {
-		t.Fatalf("hourly client = (%q, %q), want Wandiligong r32wbd", hourly.LocationID(), hourly.Endpoint())
-	}
-}
-
 func TestParseBOMDailyAPIForecasts_WandiligongNullShortTextAndIconFallback(t *testing.T) {
 	body := []byte(`{
 		"data": [

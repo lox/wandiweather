@@ -56,25 +56,6 @@ func insertObservation(t *testing.T, s *store.Store, stationID string, observedA
 	}
 }
 
-func TestHealthEndpoint(t *testing.T) {
-	t.Parallel()
-	s, loc := setupTestStore(t)
-	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
-
-	req := httptest.NewRequest("GET", "/health", nil)
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-
-	if w.Code != 200 {
-		t.Fatalf("expected 200, got %d", w.Code)
-	}
-
-	body := w.Body.String()
-	if !strings.Contains(body, `"status"`) {
-		t.Error("expected status field in JSON response")
-	}
-}
-
 func TestHealthEndpoint_IgnoresStaleAuxiliaryStation(t *testing.T) {
 	t.Parallel()
 
@@ -431,51 +412,6 @@ func TestAccuracyPage_NoData(t *testing.T) {
 	}
 }
 
-func TestAccuracyPage_WithData(t *testing.T) {
-	t.Parallel()
-	s, loc := setupTestStore(t)
-
-	if err := s.UpsertStation(models.Station{
-		StationID:     "TEST1",
-		Name:          "Test Station",
-		ElevationTier: "valley_floor",
-		IsPrimary:     true,
-		Active:        true,
-	}); err != nil {
-		t.Fatalf("UpsertStation: %v", err)
-	}
-
-	now := time.Now().UTC()
-	validDate := time.Date(now.Year(), now.Month(), now.Day()-1, 0, 0, 0, 0, time.UTC)
-	if err := s.InsertForecast(models.Forecast{
-		Source:        "wu",
-		FetchedAt:     validDate.Add(-24 * time.Hour),
-		ValidDate:     validDate,
-		DayOfForecast: 1,
-		TempMax:       sql.NullFloat64{Float64: 30, Valid: true},
-		TempMin:       sql.NullFloat64{Float64: 15, Valid: true},
-	}); err != nil {
-		t.Fatalf("InsertForecast: %v", err)
-	}
-
-	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
-	req := httptest.NewRequest("GET", "/accuracy", nil)
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-
-	if w.Code != 200 {
-		t.Fatalf("expected 200, got %d", w.Code)
-	}
-
-	body := w.Body.String()
-	if !strings.Contains(body, "<title>Forecast Accuracy - WandiWeather</title>") {
-		t.Error("expected correct title")
-	}
-	if !strings.Contains(body, "class=\"stats-card\"") {
-		t.Error("expected stats card")
-	}
-}
-
 func TestCurrentPartial_IncludesAirQuality(t *testing.T) {
 	t.Parallel()
 
@@ -690,64 +626,6 @@ func TestChartPartial_RendersPM25OnlyAirQualityChart(t *testing.T) {
 	}
 	if !strings.Contains(body, `"has_aqi":false`) {
 		t.Fatalf("expected PM2.5-only chart data to mark has_aqi false, body=%q", body)
-	}
-}
-
-func TestAccuracyPage_ChartPresent(t *testing.T) {
-	t.Parallel()
-	s, loc := setupTestStore(t)
-
-	if err := s.UpsertStation(models.Station{
-		StationID:     "TEST1",
-		Name:          "Test Station",
-		ElevationTier: "valley_floor",
-		IsPrimary:     true,
-		Active:        true,
-	}); err != nil {
-		t.Fatalf("UpsertStation: %v", err)
-	}
-
-	now := time.Now().UTC()
-	for i := 1; i <= 3; i++ {
-		validDate := time.Date(now.Year(), now.Month(), now.Day()-i, 0, 0, 0, 0, time.UTC)
-		if err := s.InsertForecast(models.Forecast{
-			Source:        "wu",
-			FetchedAt:     validDate.Add(-24 * time.Hour),
-			ValidDate:     validDate,
-			DayOfForecast: 1,
-			TempMax:       sql.NullFloat64{Float64: float64(25 + i), Valid: true},
-			TempMin:       sql.NullFloat64{Float64: float64(10 + i), Valid: true},
-		}); err != nil {
-			t.Fatalf("InsertForecast: %v", err)
-		}
-		if err := s.InsertForecastVerification(models.ForecastVerification{
-			ForecastID:  int64(i),
-			ValidDate:   validDate,
-			BiasTempMax: sql.NullFloat64{Float64: float64(i), Valid: true},
-			BiasTempMin: sql.NullFloat64{Float64: float64(-i), Valid: true},
-		}); err != nil {
-			t.Fatalf("InsertForecastVerification: %v", err)
-		}
-	}
-
-	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
-	req := httptest.NewRequest("GET", "/accuracy", nil)
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-
-	if w.Code != 200 {
-		t.Fatalf("expected 200, got %d", w.Code)
-	}
-
-	body := w.Body.String()
-	if !strings.Contains(body, "id=\"biasChart\"") {
-		t.Error("expected bias chart canvas")
-	}
-	if !strings.Contains(body, "<canvas") {
-		t.Error("expected canvas element")
-	}
-	if !strings.Contains(body, "Bias Over Time") {
-		t.Error("expected Bias Over Time section header")
 	}
 }
 

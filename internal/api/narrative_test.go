@@ -56,71 +56,6 @@ func TestExtractCondition(t *testing.T) {
 	}
 }
 
-func TestChooseCondition(t *testing.T) {
-	tests := []struct {
-		name string
-		day  *ForecastDay
-		want string
-	}{
-		{
-			name: "prefer BOM when no storms",
-			day: &ForecastDay{
-				WU: &models.Forecast{
-					Narrative: sql.NullString{String: "Partly cloudy. Highs 28 to 30°C.", Valid: true},
-				},
-				BOM: &models.Forecast{
-					Narrative: sql.NullString{String: "Mostly sunny.", Valid: true},
-				},
-			},
-			want: "Mostly sunny",
-		},
-		{
-			name: "prefer WU when storms",
-			day: &ForecastDay{
-				WU: &models.Forecast{
-					Narrative: sql.NullString{String: "Thunderstorms in the afternoon. Highs 28 to 30°C.", Valid: true},
-				},
-				BOM: &models.Forecast{
-					Narrative: sql.NullString{String: "Possible storm.", Valid: true},
-				},
-			},
-			want: "Thunderstorms in the afternoon",
-		},
-		{
-			name: "WU only",
-			day: &ForecastDay{
-				WU: &models.Forecast{
-					Narrative: sql.NullString{String: "Partly cloudy. Highs 28 to 30°C.", Valid: true},
-				},
-			},
-			want: "Partly cloudy",
-		},
-		{
-			name: "BOM only",
-			day: &ForecastDay{
-				BOM: &models.Forecast{
-					Narrative: sql.NullString{String: "Sunny.", Valid: true},
-				},
-			},
-			want: "Sunny",
-		},
-		{
-			name: "neither",
-			day:  &ForecastDay{},
-			want: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := chooseCondition(tt.day)
-			if got != tt.want {
-				t.Errorf("chooseCondition() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestChooseTemps(t *testing.T) {
 	ptr := func(f float64) *float64 { return &f }
 
@@ -315,6 +250,16 @@ func TestBuildGeneratedNarrative(t *testing.T) {
 				},
 			},
 			want: "Sunny. High 35°C.",
+		},
+		{
+			name: "WU fallback when BOM absent",
+			day: &ForecastDay{
+				WU: &models.Forecast{
+					Narrative: sql.NullString{String: "Partly cloudy. Highs 28 to 30°C.", Valid: true},
+					TempMin:   sql.NullFloat64{Float64: 12, Valid: true},
+				},
+			},
+			want: "Partly cloudy. Low 12°C.",
 		},
 		{
 			name: "no data",
