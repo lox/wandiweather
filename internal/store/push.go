@@ -447,19 +447,6 @@ func (s *Store) EndLiveActivityIfTokenMatches(deviceID, eventKind, expectedToken
 	return err
 }
 
-// AwaitReplacementActivityToken clears an activity token APNs rejected and
-// returns the row to 'starting', so a rotated token the phone reports next can
-// still reach it. A rejected token doesn't show the activity itself ended; the
-// row then ends through the usual clear hysteresis or 8-hour limit.
-func (s *Store) AwaitReplacementActivityToken(deviceID, eventKind, rejectedToken string) error {
-	_, err := s.db.Exec(`
-		UPDATE live_activities
-		SET state = 'starting', activity_token = ''
-		WHERE device_id = ? AND event_kind = ? AND state = 'active' AND activity_token = ?
-	`, deviceID, eventKind, rejectedToken)
-	return err
-}
-
 // RecordAPNsFailure durably records a failed APNs send for a device so
 // delivery problems remain diagnosable after the in-memory log rotates.
 func (s *Store) RecordAPNsFailure(deviceID, message string, at time.Time) error {

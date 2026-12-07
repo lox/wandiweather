@@ -1328,6 +1328,10 @@ func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
 	insert(since.Add(-3*time.Minute), 1.2)
 	insert(since.Add(20*time.Minute), 1.6)
 	insert(since.Add(25*time.Minute), 0.2)
+	// Readings stop 20 minutes before the end: the window isn't complete.
+	if _, _, ok, err := store.RainSince("IWANDI25", since, until.Add(20*time.Minute)); err != nil || ok {
+		t.Fatalf("RainSince with stale endpoint: ok=%v err=%v, want ok=false", ok, err)
+	}
 	insert(until.Add(time.Minute), 9.9) // after the window, ignored
 	mm, last, ok, err := store.RainSince("IWANDI25", since, until)
 	if err != nil || !ok {

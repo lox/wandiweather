@@ -217,7 +217,7 @@ func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec st
 		e.recordFailure(dev.DeviceID, "update", rec.EventKind, err, now)
 		if errors.Is(err, ErrInvalidToken) {
 			log.Printf("apns: clearing invalid activity token (%s/%s)", dev.DeviceID, rec.EventKind)
-			_ = e.store.AwaitReplacementActivityToken(dev.DeviceID, rec.EventKind, rec.ActivityToken)
+			_ = e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
 		} else {
 			log.Printf("apns: send update (%s/%s): %v", dev.DeviceID, rec.EventKind, err)
 		}
