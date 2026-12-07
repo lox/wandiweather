@@ -149,7 +149,8 @@ public extension WidgetResponse {
 
     func liveActivityPayload(
         for kind: WandiWeatherActivityAttributes.EventKind,
-        source: String = "local"
+        source: String = "local",
+        now: Date = Date()
     ) -> (WandiWeatherActivityAttributes, WandiWeatherActivityAttributes.ContentState) {
         let attrs = WandiWeatherActivityAttributes(location: location, eventKind: kind)
         let unix = Int(updatedAt.timeIntervalSince1970)
@@ -172,8 +173,9 @@ public extension WidgetResponse {
                 subtitle = rainEasingLabel.map { "Forecast to ease around \($0)" } ?? "No break in the forecast yet"
                 symbol = rainSymbol
                 primary = ("Rate", String(format: "%.1fmm/h", rate))
-            } else if let wet = nextWetWindow, wet.chance > 0 {
-                let when = wet.start <= Date() ? "this hour" : "from \(Self.melbourneHourFormatter.string(from: wet.start))"
+            } else if let wet = rainWindows.first(where: { $0.end > now && $0.chance > 0 && ($0.chance >= 25 || $0.maxMM > 0) }) {
+                // Skips windows that already ended, such as in a cached snapshot.
+                let when = wet.start <= now ? "this hour" : "from \(Self.melbourneHourFormatter.string(from: wet.start))"
                 let heavy = wet.minMM >= 5
                 headline = (heavy ? "Heavy rain " : "Rain likely ") + when
                 subtitle = "\(wet.chance)% chance" + (wet.amountDisplay.map { " · \($0.replacingOccurrences(of: "mm", with: " mm")) forecast" } ?? "")
@@ -186,8 +188,8 @@ public extension WidgetResponse {
                 subtitle = String(format: "%.1f mm today", total)
                 symbol = "cloud.fill"
             } else {
-                headline = "No rain forecast"
-                subtitle = "Next 12 hours look dry"
+                headline = "Dry now"
+                subtitle = "No rain recorded today"
                 symbol = "cloud.fill"
             }
 
@@ -322,33 +324,6 @@ public extension WidgetResponse {
         if rateMMH >= 7.6 { return ("Heavy", "cloud.heavyrain.fill") }
         if rateMMH >= 2.5 { return ("Moderate", "cloud.rain.fill") }
         return ("Light", "cloud.drizzle.fill")
-    }
-
-    /// Whether a watch's trigger still holds, mirroring the server's start rules in
-    /// `matchesTrigger`. The app ends an auto-started activity whose trigger has
-    /// cleared when the server has stopped updating it.
-    func watchConditionActive(
-        for kind: WandiWeatherActivityAttributes.EventKind,
-        preferences: WatchPreferences,
-        now: Date = Date()
-    ) -> Bool {
-        switch kind {
-        case .rain:
-            if current.isRaining || (current.precipRate ?? 0) > 0 { return true }
-            let horizon = now.addingTimeInterval(3 * 3600)
-            return rainWindows.contains { $0.start < horizon && $0.end > now && $0.chance >= 75 && $0.minMM >= 5 }
-        case .smoke:
-            return airQuality.map { $0.hasWarning || $0.pm25 >= preferences.smokeThresholdPM25 } ?? false
-        case .emergency:
-            return fireDanger?.totalFireBan == true
-                || alerts.contains { $0.distanceKM <= preferences.emergencyRadiusKM }
-        case .inversion:
-            if preferences.frostMode == "inversion" {
-                return inversion?.active == true && (inversion?.strength ?? 0) >= 3
-            }
-            let valley = current.valleyTemp ?? current.displayTemp
-            return valley.map { $0 <= preferences.frostThresholdC } ?? false
-        }
     }
 
     var hasActiveWatchCondition: Bool {

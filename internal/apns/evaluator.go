@@ -103,11 +103,12 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		return err
 	}
 	byKind := make(map[string]store.LiveActivityRecord, len(records))
-	var activeCount int
+	// live holds the state of each activity still running after step 1.
+	live := make(map[string]string, len(records))
 	for _, r := range records {
 		byKind[r.EventKind] = r
 		if r.State == "active" || r.State == "starting" {
-			activeCount++
+			live[r.EventKind] = r.State
 		}
 	}
 
@@ -126,7 +127,7 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		}
 		if now.Sub(rec.StartedAt) >= e.MaxActivityAge {
 			e.sendEnd(ctx, dev, rec, devSnap, now)
-			activeCount--
+			delete(live, kind)
 			continue
 		}
 
@@ -140,7 +141,7 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 				}
 				if now.Sub(*rec.ConditionClearSince) >= e.ClearHysteresis {
 					e.sendEnd(ctx, dev, rec, devSnap, now)
-					activeCount--
+					delete(live, kind)
 					continue
 				}
 			} else if rec.ConditionClearSince != nil {
@@ -159,13 +160,13 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 
 	// 2. If no Live Activity is currently running on this device, check if a
 	// watched trigger fired (priority: emergency > rain > smoke > inversion).
-	if activeCount > 0 || dev.PushToStartToken == "" {
+	if dev.PushToStartToken == "" {
 		return nil
 	}
 
 	priority := []string{EventKindEmergency, EventKindRain, EventKindSmoke, EventKindInversion}
 	for _, kind := range priority {
-		if !matchesTrigger(dev, kind, devSnap) {
+		if !canStart(live, kind) || !matchesTrigger(dev, kind, devSnap) {
 			continue
 		}
 		if prev, ok := byKind[kind]; ok && prev.EndedAt != nil && now.Sub(*prev.EndedAt) < e.Cooldown {
@@ -249,6 +250,24 @@ func (e *Evaluator) recordFailure(deviceID, event, kind string, err error, now t
 	if recErr := e.store.RecordAPNsFailure(deviceID, fmt.Sprintf("%s %s: %v", event, kind, err), now); recErr != nil {
 		log.Printf("apns: record failure for %s: %v", deviceID, recErr)
 	}
+}
+
+// canStart reports whether kind may auto-start beside the live activities.
+// Normally one watch runs at a time, but Emergency Watch may start beside
+// watches iOS never confirmed with a token, which can stay pending for hours.
+func canStart(live map[string]string, kind string) bool {
+	if len(live) == 0 {
+		return true
+	}
+	if kind != EventKindEmergency {
+		return false
+	}
+	for k, state := range live {
+		if k == EventKindEmergency || state != "starting" {
+			return false
+		}
+	}
+	return true
 }
 
 // snapshotForDevice filters alerts to the device's configured emergency radius

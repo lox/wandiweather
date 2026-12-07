@@ -685,11 +685,12 @@ func (s *Store) GetRainHistory(stationID string) (*RainHistory, error) {
 // since and until, using the last reading in the 15 minutes before since as the
 // baseline, and lastRainAt, the last reading in the window where the gauge rose
 // (zero when it didn't). A falling gauge value is treated as a reset
-// (midnight), contributing the new value. ok is false when fewer than two
-// readings bracket the window, such as when the station is offline.
+// (midnight), contributing the new value. ok is false without both a baseline
+// and a reading in the window, such as when the station was offline.
 func (s *Store) RainSince(stationID string, since, until time.Time) (mm float64, lastRainAt time.Time, ok bool, err error) {
 	var prev float64
 	var n int
+	var hasBaseline bool
 	err = s.db.QueryRow(`
 		SELECT precip_total FROM observations
 		WHERE station_id = ? AND observed_at <= ? AND observed_at >= ? AND precip_total IS NOT NULL
@@ -698,6 +699,7 @@ func (s *Store) RainSince(stationID string, since, until time.Time) (mm float64,
 	switch {
 	case err == nil:
 		n = 1
+		hasBaseline = true
 	case !errors.Is(err, sql.ErrNoRows):
 		return 0, time.Time{}, false, fmt.Errorf("query rain baseline: %w", err)
 	}
@@ -734,5 +736,5 @@ func (s *Store) RainSince(stationID string, since, until time.Time) (mm float64,
 	if err := rows.Err(); err != nil {
 		return 0, time.Time{}, false, err
 	}
-	return mm, lastRainAt, n >= 2, nil
+	return mm, lastRainAt, hasBaseline && n >= 2, nil
 }

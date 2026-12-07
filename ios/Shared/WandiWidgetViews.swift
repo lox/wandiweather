@@ -481,7 +481,7 @@ public struct LiveActivityBannerView: View {
                     if isStale {
                         HStack(spacing: 3) {
                             Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
-                            Text("Not updating since")
+                            Text("Not updating · data from")
                             Text(state.updatedDate, style: .time)
                         }
                         .font(.caption.weight(.semibold))

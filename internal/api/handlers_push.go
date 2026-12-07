@@ -183,11 +183,23 @@ func (s *Server) handleAPIPushRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// live_kinds lets the app end an auto-started activity only once the server
+	// has ended it, rather than inferring that from widget data.
+	liveKinds := []string{}
+	if acts, err := s.store.ListLiveActivitiesForDevice(saved.DeviceID); err == nil {
+		for _, a := range acts {
+			if a.State != "ended" {
+				liveKinds = append(liveKinds, a.EventKind)
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":              true,
 		"apns_configured": s.pushEnabled,
 		"has_start_token": saved.PushToStartToken != "",
+		"live_kinds":      liveKinds,
 	})
 }
 
@@ -295,8 +307,8 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 		PrecipToday: w.Current.PrecipToday,
 		IsRaining:   w.Current.IsRaining,
 	}
+	now := s.nowTime()
 	if stations, err := s.store.GetActiveStations(); err == nil && len(stations) > 0 && stations[0].IsPrimary {
-		now := s.nowTime()
 		id := stations[0].StationID
 		if mm, _, ok, err := s.store.RainSince(id, now.Add(-apns.RecentRainWindow), now); err != nil {
 			log.Printf("apns: recent rain: %v", err)
@@ -316,7 +328,23 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 
 	// Track both the first >=35% wet window (display) and the strongest heavy-rain
 	// window (so an early light shower never hides a heavier front 2 hours later).
-	for i, pt := range w.Hourly {
+	// A forecast row's label is empty when it covers the current hour.
+	startLabel := func(t time.Time) string {
+		if t.IsZero() || !t.After(now) {
+			return ""
+		}
+		return strings.ToLower(t.In(s.loc).Format("3pm"))
+	}
+	rangeLabel := func(pt HourlyForecastPoint) string {
+		if pt.PrecipMin == nil || pt.PrecipMax == nil || *pt.PrecipMax <= 0 {
+			return ""
+		}
+		if *pt.PrecipMin == *pt.PrecipMax {
+			return fmt.Sprintf("%.0fmm", *pt.PrecipMax)
+		}
+		return fmt.Sprintf("%.0f–%.0fmm", *pt.PrecipMin, *pt.PrecipMax)
+	}
+	for _, pt := range w.Hourly {
 		chance := 0
 		if pt.PrecipChance != nil {
 			chance = *pt.PrecipChance
@@ -327,24 +355,18 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 		}
 		if snap.NextWetChance == 0 && chance >= 35 {
 			snap.NextWetChance = chance
-			if i > 0 && !pt.Time.IsZero() {
-				snap.NextWetStartLabel = strings.ToLower(pt.Time.In(s.loc).Format("3pm"))
-			}
+			snap.NextWetStartLabel = startLabel(pt.Time)
 			snap.NextWetMinMM = minMM
-			if pt.PrecipMin != nil && pt.PrecipMax != nil && *pt.PrecipMax > 0 {
-				if *pt.PrecipMin == *pt.PrecipMax {
-					snap.NextWetRange = fmt.Sprintf("%.0fmm", *pt.PrecipMax)
-				} else {
-					snap.NextWetRange = fmt.Sprintf("%.0f–%.0fmm", *pt.PrecipMin, *pt.PrecipMax)
-				}
-			}
+			snap.NextWetRange = rangeLabel(pt)
 		}
 		if chance >= 75 && minMM >= 5.0 && (minMM > snap.NextHeavyRainMinMM || (minMM == snap.NextHeavyRainMinMM && chance > snap.NextHeavyRainChance)) {
 			snap.NextHeavyRainChance = chance
 			snap.NextHeavyRainMinMM = minMM
+			snap.NextHeavyRainRange = rangeLabel(pt)
+			snap.NextHeavyRainStartLabel = startLabel(pt.Time)
 		}
-		if snap.RainEasingLabel == "" && i > 0 && chance < 30 && !pt.Time.IsZero() {
-			snap.RainEasingLabel = strings.ToLower(pt.Time.In(s.loc).Format("3pm"))
+		if snap.RainEasingLabel == "" && chance < 30 && startLabel(pt.Time) != "" {
+			snap.RainEasingLabel = startLabel(pt.Time)
 		}
 	}
 

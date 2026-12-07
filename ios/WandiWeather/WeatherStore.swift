@@ -142,34 +142,22 @@ final class WeatherStore {
         // Observe existing & future Live Activities to keep activeActivityKind fresh
         // in UI (token uploads for background launches are handled by WandiAppDelegate).
         for existing in Self.liveActivities {
-            observeActivityState(existing, manualOrigin: false)
+            observeActivityState(existing)
         }
         Task {
             for await activity in Activity<WandiWeatherActivityAttributes>.activityUpdates {
                 syncActiveLiveActivityState()
-                observeActivityState(activity, manualOrigin: false)
+                observeActivityState(activity)
             }
         }
     }
 
-    private func observeActivityState(_ activity: Activity<WandiWeatherActivityAttributes>, manualOrigin: Bool) {
+    private func observeActivityState(_ activity: Activity<WandiWeatherActivityAttributes>) {
+        // Token uploads, including manual pins, go through ActivityTokenSync.
+        ActivityTokenSync.shared.observe(activity)
         guard !observedActivityIDs.contains(activity.id) else { return }
         observedActivityIDs.insert(activity.id)
-        let kind = activity.attributes.eventKind
-        let pushUpdates = activity.pushTokenUpdates
         let stateUpdates = activity.activityStateUpdates
-        if manualOrigin {
-            Task { @MainActor in
-                for await tokenData in pushUpdates {
-                    let hex = Self.hexString(from: tokenData)
-                    await WandiAPIClient.shared.registerActivityToken(
-                        eventKind: kind,
-                        activityToken: hex,
-                        origin: "manual"
-                    )
-                }
-            }
-        }
         Task { @MainActor in
             for await state in stateUpdates {
                 if state == .dismissed || state == .ended {
@@ -249,42 +237,47 @@ final class WeatherStore {
             }
             WidgetSharedStore.manualActivityIDs.insert(activity.id)
             activeActivityKind = kind
-            observeActivityState(activity, manualOrigin: true)
+            observeActivityState(activity)
             statusMessage = "Pinned \(kind.title) to Dynamic Island & Lock Screen."
         } catch {
             statusMessage = "Could not start Live Activity: \(error.localizedDescription)"
         }
     }
 
-    /// How long an auto-started activity can go without a server update before the
-    /// app treats the server as unable to reach it (it updates every few minutes).
-    private static let autoActivityServerSilence: TimeInterval = 25 * 60
-
     func updateRunningLiveActivities() async {
         let now = Date()
         let manualIDs = WidgetSharedStore.manualActivityIDs
+        var hasStaleAutoActivity = false
         for activity in Activity<WandiWeatherActivityAttributes>.activities
             where activity.activityState == .active || activity.activityState == .stale {
-            let kind = activity.attributes.eventKind
-            let (_, state) = weather.liveActivityPayload(for: kind, source: "local")
-            let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(3600))
-            guard !manualIDs.contains(activity.id) else {
-                await activity.update(content)
-                continue
-            }
-            // Auto-started activities belong to the server, which updates and ends
-            // them. Step in only when it has stopped reaching this one, such as
-            // when iOS never reported the activity's push token.
-            guard now.timeIntervalSince(activity.content.state.updatedDate) > Self.autoActivityServerSilence else {
-                continue
-            }
-            if weather.watchConditionActive(for: kind, preferences: watchPreferences, now: now) {
-                await activity.update(content)
-            } else {
-                await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
-                await WandiAPIClient.shared.dismissLiveActivity(eventKind: kind)
+            let isStale = activity.activityState == .stale || (activity.content.staleDate.map { $0 <= now } ?? false)
+            if manualIDs.contains(activity.id) {
+                let (_, state) = weather.liveActivityPayload(for: activity.attributes.eventKind, source: "local", now: now)
+                await activity.update(ActivityContent(state: state, staleDate: now.addingTimeInterval(3600)))
+            } else if isStale {
+                // Auto-started activities belong to the server; it stopped reaching this one.
+                hasStaleAutoActivity = true
             }
         }
+
+        // End a stale auto-started activity only once the server reports it ended,
+        // so the app never removes a watch whose trigger still holds on the server.
+        if hasStaleAutoActivity,
+           let liveKinds = await WandiAPIClient.shared.registerPush(
+               pushToStartToken: latestPushToStartToken,
+               watches: watchPreferences
+           )?.liveKinds {
+            for activity in Activity<WandiWeatherActivityAttributes>.activities
+                where !manualIDs.contains(activity.id)
+                    && (activity.activityState == .active || activity.activityState == .stale) {
+                let kind = activity.attributes.eventKind
+                guard !liveKinds.contains(kind.rawValue) else { continue }
+                await ActivityTokenSync.shared.finishUploads(for: activity.id)
+                let (_, state) = weather.liveActivityPayload(for: kind, source: "local", now: now)
+                await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
+            }
+        }
+
         let existingIDs = Activity<WandiWeatherActivityAttributes>.activities.map(\.id)
         WidgetSharedStore.manualActivityIDs = WidgetSharedStore.manualActivityIDs.intersection(existingIDs)
         syncActiveLiveActivityState()
@@ -294,6 +287,8 @@ final class WeatherStore {
         let previousKind = activeActivityKind
         for activity in Activity<WandiWeatherActivityAttributes>.activities
             where activity.activityState == .active || activity.activityState == .stale {
+            // Let any token registration land before the dismissal, or it would reopen the row.
+            await ActivityTokenSync.shared.finishUploads(for: activity.id)
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         activeActivityKind = nil

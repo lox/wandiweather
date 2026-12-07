@@ -1312,6 +1312,7 @@ func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
 	// baseline, so the window can't be measured.
 	insert(since.Add(-20*time.Minute), 1.0)
 	insert(since.Add(10*time.Minute), 1.4)
+	insert(since.Add(15*time.Minute), 1.4)
 	if _, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok {
 		t.Fatalf("RainSince without baseline: ok=%v err=%v, want ok=false", ok, err)
 	}

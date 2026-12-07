@@ -97,6 +97,24 @@ func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
 		t.Fatalf("activity-token status = %d, body = %s", rec3.Code, rec3.Body.String())
 	}
 
+	// Registration reports which watches the server still treats as live, so
+	// the app only ends an auto-started activity the server has ended.
+	liveKinds := func() []string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/push/register", bytes.NewBufferString(`{"device_id":"lox-iphone-1"}`)))
+		var resp struct {
+			LiveKinds []string `json:"live_kinds"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode register resp: %v", err)
+		}
+		return resp.LiveKinds
+	}
+	if got := liveKinds(); len(got) != 1 || got[0] != "rain" {
+		t.Fatalf("live_kinds = %v, want [rain]", got)
+	}
+
 	// 4. Dismiss clears token and marks ended
 	disBody := `{"device_id":"lox-iphone-1","event_kind":"rain"}`
 	req4 := httptest.NewRequest(http.MethodPost, "/api/push/dismiss", bytes.NewBufferString(disBody))
@@ -108,6 +126,9 @@ func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
 	acts, err := st.ListLiveActivitiesForDevice("lox-iphone-1")
 	if err != nil || len(acts) != 1 || acts[0].State != "ended" || acts[0].ActivityToken != "" {
 		t.Fatalf("expected ended activity with cleared token, got %+v (err=%v)", acts, err)
+	}
+	if got := liveKinds(); len(got) != 0 {
+		t.Fatalf("live_kinds after dismiss = %v, want []", got)
 	}
 
 	// 5. Reject malformed hex tokens and unknown event kinds

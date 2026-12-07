@@ -58,7 +58,7 @@ struct WandiLiveActivityWidget: Widget {
                             )
                             Spacer(minLength: 4)
                             HStack(spacing: 3) {
-                                Text(context.isStale ? "Not updating since" : (context.state.isAPNSLive ? "Live ·" : "Updated"))
+                                Text(context.isStale ? "Not updating · data from" : (context.state.isAPNSLive ? "Live ·" : "Updated"))
                                 Text(context.state.updatedDate, style: .time)
                             }
                             .font(.system(size: 10, weight: .medium))

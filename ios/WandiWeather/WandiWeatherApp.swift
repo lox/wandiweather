@@ -7,21 +7,31 @@ import UIKit
 /// still receive and upload per-activity update tokens before iOS suspends the app.
 @MainActor
 final class WandiAppDelegate: NSObject, UIApplicationDelegate {
-    private var started = false
-    private var observedActivityIDs: Set<String> = []
-    /// Last token the server accepted for each activity, so relaunches and
-    /// foreground resyncs only retry uploads that failed.
-    private var uploadedTokens: [String: String] = [:]
-
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        startBackgroundPushObservers()
+        ActivityTokenSync.shared.start()
         return true
     }
+}
 
-    func startBackgroundPushObservers() {
+/// Owns every Live Activity token upload, so foreground resyncs, the token
+/// stream and manual pins share one serialized uploader per activity and a
+/// superseded token never lands after its replacement.
+@MainActor
+final class ActivityTokenSync {
+    static let shared = ActivityTokenSync()
+
+    private var started = false
+    private var observedIDs: Set<String> = []
+    /// Newest token seen and last token the server accepted, per activity ID.
+    private var latestTokens: [String: String] = [:]
+    private var uploadedTokens: [String: String] = [:]
+    private var uploads: [String: Task<Void, Never>] = [:]
+    private var endingIDs: Set<String> = []
+
+    func start() {
         guard !started else { return }
         started = true
 
@@ -31,17 +41,17 @@ final class WandiAppDelegate: NSObject, UIApplicationDelegate {
         // connection, and a pushTokenUpdates sequence created afterwards does not
         // replay it, so the server could never update or end that activity.
         for existing in Activity<WandiWeatherActivityAttributes>.activities {
-            observeActivity(existing)
+            observe(existing)
         }
-        Task { @MainActor in
+        Task {
             for await activity in Activity<WandiWeatherActivityAttributes>.activityUpdates {
-                observeActivity(activity)
+                observe(activity)
             }
         }
 
-        Task { @MainActor in
+        Task {
             for await tokenData in Activity<WandiWeatherActivityAttributes>.pushToStartTokenUpdates {
-                let hex = tokenData.map { String(format: "%02x", $0) }.joined()
+                let hex = Self.hex(tokenData)
                 await Self.performInBackgroundTask(name: "wandi-register-start-token") {
                     _ = await WandiAPIClient.shared.registerPush(pushToStartToken: hex)
                 }
@@ -51,59 +61,71 @@ final class WandiAppDelegate: NSObject, UIApplicationDelegate {
 
     /// Re-uploads current activity tokens the server hasn't accepted yet, such as
     /// when the upload during a short background wake failed.
-    func resyncActivityTokens() {
+    func resync() {
         for activity in Activity<WandiWeatherActivityAttributes>.activities {
-            observeActivity(activity)
+            observe(activity)
             if let token = activity.pushToken {
-                Task { await uploadToken(token, for: activity) }
+                submit(token, for: activity)
             }
         }
     }
 
-    private func observeActivity(_ activity: Activity<WandiWeatherActivityAttributes>) {
-        guard !observedActivityIDs.contains(activity.id) else { return }
-        observedActivityIDs.insert(activity.id)
+    func observe(_ activity: Activity<WandiWeatherActivityAttributes>) {
+        guard observedIDs.insert(activity.id).inserted else { return }
         let pushUpdates = activity.pushTokenUpdates
-        Task { @MainActor in
+        Task {
             // The token may already have been delivered to this process.
             if let token = activity.pushToken {
-                await uploadToken(token, for: activity)
+                submit(token, for: activity)
             }
             for await tokenData in pushUpdates {
-                await uploadToken(tokenData, for: activity)
+                submit(tokenData, for: activity)
             }
         }
     }
 
-    private func uploadToken(_ tokenData: Data, for activity: Activity<WandiWeatherActivityAttributes>) async {
-        let hex = tokenData.map { String(format: "%02x", $0) }.joined()
+    /// Stops uploads for an activity that is ending and waits for any request
+    /// already in flight, so a late registration can't reopen it on the server.
+    func finishUploads(for activityID: String) async {
+        endingIDs.insert(activityID)
+        await uploads[activityID]?.value
+    }
+
+    private func submit(_ tokenData: Data, for activity: Activity<WandiWeatherActivityAttributes>) {
         let id = activity.id
-        guard uploadedTokens[id] != hex else { return }
+        let hex = Self.hex(tokenData)
+        guard !endingIDs.contains(id), uploadedTokens[id] != hex else { return }
+        latestTokens[id] = hex
+        guard uploads[id] == nil else { return } // the running upload picks it up
         let kind = activity.attributes.eventKind
-        let origin = WidgetSharedStore.manualActivityIDs.contains(id) ? "manual" : "auto"
-        let accepted = await Self.performInBackgroundTask(name: "wandi-register-activity-token") {
-            for attempt in 0..<3 {
-                if await WandiAPIClient.shared.registerActivityToken(
-                    eventKind: kind,
-                    activityToken: hex,
-                    origin: origin
-                ) {
-                    return true
-                }
-                try? await Task.sleep(for: .seconds(2 << attempt))
+        uploads[id] = Task {
+            await Self.performInBackgroundTask(name: "wandi-register-activity-token") {
+                await self.drainUploads(id: id, kind: kind)
             }
-            return false
-        }
-        if accepted {
-            uploadedTokens[id] = hex
+            self.uploads[id] = nil
         }
     }
 
-    @MainActor
-    private static func performInBackgroundTask<T: Sendable>(
-        name: String,
-        work: @escaping @Sendable () async -> T
-    ) async -> T {
+    private func drainUploads(id: String, kind: WandiWeatherActivityAttributes.EventKind) async {
+        var failures = 0
+        while failures < 3, !endingIDs.contains(id),
+              let hex = latestTokens[id], uploadedTokens[id] != hex {
+            let origin = WidgetSharedStore.manualActivityIDs.contains(id) ? "manual" : "auto"
+            if await WandiAPIClient.shared.registerActivityToken(eventKind: kind, activityToken: hex, origin: origin) {
+                uploadedTokens[id] = hex
+                failures = 0
+            } else {
+                failures += 1
+                try? await Task.sleep(for: .seconds(2 << failures))
+            }
+        }
+    }
+
+    private static func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func performInBackgroundTask(name: String, work: () async -> Void) async {
         let app = UIApplication.shared
         var taskID: UIBackgroundTaskIdentifier = .invalid
         taskID = app.beginBackgroundTask(withName: name) {
@@ -112,12 +134,11 @@ final class WandiAppDelegate: NSObject, UIApplicationDelegate {
                 taskID = .invalid
             }
         }
-        let result = await work()
+        await work()
         if taskID != .invalid {
             app.endBackgroundTask(taskID)
             taskID = .invalid
         }
-        return result
     }
 }
 
@@ -136,7 +157,7 @@ struct WandiWeatherApp: App {
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {
-                        appDelegate.resyncActivityTokens()
+                        ActivityTokenSync.shared.resync()
                         Task { await store.refreshIfStale() }
                     }
                 }

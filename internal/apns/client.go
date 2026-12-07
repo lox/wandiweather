@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"strings"
 	"sync"
@@ -203,6 +204,11 @@ func (c *Client) SendLiveActivity(ctx context.Context, token string, sandbox boo
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		// url.Error's message includes the request URL, which holds the token.
+		var urlErr *neturl.Error
+		if errors.As(err, &urlErr) {
+			return fmt.Errorf("apns: send request: %s: %w", urlErr.Op, urlErr.Err)
+		}
 		return fmt.Errorf("apns: send request: %w", err)
 	}
 	defer resp.Body.Close()

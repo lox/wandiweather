@@ -392,7 +392,14 @@ func TestRainContentStateDescribesNowFromGaugeHistory(t *testing.T) {
 		}, "Rain has stopped", "Last rain 6:42am · 2.3 mm today", "Dry", "cloud.fill", false},
 		{"dry day manual pin", func(s *WeatherSnapshot) {
 			s.NextWetChance, s.PrecipToday = 0, f(0)
-		}, "No rain forecast", "Next 12 hours look dry", "Dry", "cloud.fill", false},
+		}, "Dry now", "No rain recorded today", "Dry", "cloud.fill", false},
+		{"later heavy window supplies its own timing and odds", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.NextWetRange, s.NextWetStartLabel = 40, "0–1mm", ""
+			s.NextHeavyRainChance, s.NextHeavyRainMinMM, s.NextHeavyRainRange, s.NextHeavyRainStartLabel = 80, 5, "5–10mm", "3pm"
+		}, "Heavy rain from 3pm", "80% chance · 5–10 mm forecast", "80%", "cloud.heavyrain.fill", true},
+		{"tip without rate data", func(s *WeatherSnapshot) {
+			s.PrecipRate, s.RecentRainMM, s.LastRainAt = nil, nil, at(5*time.Minute)
+		}, "Raining", "Forecast to ease around 7am", "–", "cloud.drizzle.fill", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -658,5 +665,56 @@ func TestStartPayloadRequestsUpdateToken(t *testing.T) {
 	u, _ := MarshalUpdatePayload(time.Unix(0, 0), ContentState{})
 	if strings.Contains(string(u), "input-push-token") {
 		t.Fatalf("update payload should not carry input-push-token: %s", u)
+	}
+}
+
+// A Rain Watch that iOS never confirmed can stay pending for hours; it must not
+// stop an Emergency Watch from starting.
+func TestEmergencyStartsBesideUnconfirmedRainWatch(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	if err := st.UpsertPushDevice(store.PushDevice{
+		DeviceID: "lox-iphone", PushToStartToken: "aabbccdd11223344",
+		RainEnabled: true, RainThresholdMMH: 1.0, EmergencyEnabled: true, EmergencyRadiusKM: 25, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	tfb := lightRainSnap(now, 1.0)
+	tfb.TotalFireBan = true
+	if err := eval.Evaluate(context.Background(), tfb); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 2 || sender.pushes[1].event != "start" || sender.pushes[1].kind != EventKindEmergency {
+		t.Fatalf("expected emergency start beside pending rain, got %+v", sender.pushes)
+	}
+
+	// Once the rain watch is confirmed, it holds the slot as before.
+	st2 := openTestStore(t)
+	sender2 := &fakeSender{}
+	eval2 := NewEvaluator(st2, sender2)
+	eval2.now = func() time.Time { return now }
+	if err := st2.UpsertPushDevice(store.PushDevice{
+		DeviceID: "lox-iphone", PushToStartToken: "aabbccdd11223344",
+		RainEnabled: true, RainThresholdMMH: 1.0, EmergencyEnabled: true, EmergencyRadiusKM: 25, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st2.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := eval2.Evaluate(context.Background(), tfb); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range sender2.pushes {
+		if p.event == "start" {
+			t.Fatalf("expected no start beside a confirmed watch, got %+v", sender2.pushes)
+		}
 	}
 }

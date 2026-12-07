@@ -390,12 +390,17 @@ final class WandiWeatherTests: XCTestCase {
         }
         """
         let rainDiff = try WandiAPIClient.makeDecoder().decode(WidgetResponse.self, from: Data(rainDiffJSON.utf8))
-        let (_, rainDiffState) = rainDiff.liveActivityPayload(for: .rain)
+        let inWindow = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-29T06:30:00Z")) // 5:30 PM AEDT
+        let (_, rainDiffState) = rainDiff.liveActivityPayload(for: .rain, now: inWindow)
         // The bar shows the upcoming window's chance, not today's, which counts rain already fallen.
         XCTAssertEqual(rainDiffState.headline, "Rain likely this hour")
         XCTAssertEqual(rainDiffState.subtitle, "30% chance · 1 mm forecast")
         XCTAssertEqual(rainDiffState.scaleLabel, "Rain chance 30%")
         XCTAssertEqual(rainDiffState.compactTrailingText, "30%")
+        // A cached snapshot whose window has ended no longer says "this hour".
+        let (_, expiredState) = rainDiff.liveActivityPayload(for: .rain, now: inWindow.addingTimeInterval(86_400))
+        XCTAssertEqual(expiredState.headline, "Rain has stopped")
+        XCTAssertNil(expiredState.scaleLabel)
     }
 
     func testWatchPreferencesCyclesThresholdsAndEncodesSnakeCase() throws {
@@ -568,23 +573,6 @@ final class WandiWeatherTests: XCTestCase {
 
         XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(-60)))
         XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: hours.last!.time.addingTimeInterval(60)))
-    }
-
-    func testWatchConditionActiveClearsRainOnceDryAndNoHeavyWindowSoon() throws {
-        let sample = WidgetResponse.sample
-        let prefs = WatchPreferences.default
-        let now = Date()
-        // The sample is dry now; its 65% window is below the 75%/5mm forecast trigger.
-        XCTAssertFalse(sample.current.isRaining)
-        XCTAssertFalse(sample.watchConditionActive(for: .rain, preferences: prefs, now: now))
-        // No smoke, no TFB and no alerts within 25 km in the sample.
-        XCTAssertFalse(sample.watchConditionActive(for: .smoke, preferences: prefs, now: now))
-
-        var frost = prefs
-        frost.frostThresholdC = 60
-        XCTAssertTrue(sample.watchConditionActive(for: .inversion, preferences: frost, now: now))
-        frost.frostThresholdC = -60
-        XCTAssertFalse(sample.watchConditionActive(for: .inversion, preferences: frost, now: now))
     }
 }
 

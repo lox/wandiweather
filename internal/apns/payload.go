@@ -61,6 +61,10 @@ type WeatherSnapshot struct {
 	NextWetRange        string
 	NextHeavyRainChance int
 	NextHeavyRainMinMM  float64
+	// NextHeavyRainRange and NextHeavyRainStartLabel describe the same heavy
+	// window as NextHeavyRainChance ("5–10mm", "3pm", or "" when current).
+	NextHeavyRainRange      string
+	NextHeavyRainStartLabel string
 	// RainEasingLabel is the first forecast hour after this one under 30%
 	// rain chance, such as "10pm".
 	RainEasingLabel string
@@ -414,12 +418,17 @@ func rainContentState(snap WeatherSnapshot, now time.Time, tempText string, ts t
 		word, symbol := rainIntensity(rate)
 		cs.SFSymbol = symbol
 		cs.Headline = fmt.Sprintf("%s rain · %.1f mm/h", word, rate)
+		cs.PrimaryMetricLabel = "Rate"
+		cs.PrimaryMetricValue = fmt.Sprintf("%.1fmm/h", rate)
+		if rate <= 0 {
+			// The gauge tipped but no rate is available, such as after a gap.
+			cs.Headline = "Raining"
+			cs.PrimaryMetricValue = "–"
+		}
 		cs.Subtitle = "No break in the forecast yet"
 		if snap.RainEasingLabel != "" {
 			cs.Subtitle = "Forecast to ease around " + snap.RainEasingLabel
 		}
-		cs.PrimaryMetricLabel = "Rate"
-		cs.PrimaryMetricValue = fmt.Sprintf("%.1fmm/h", rate)
 
 	case recentRain:
 		cs.SFSymbol = "cloud.fill"
@@ -431,33 +440,41 @@ func rainContentState(snap WeatherSnapshot, now time.Time, tempText string, ts t
 		cs.PrimaryMetricLabel = "Now"
 		cs.PrimaryMetricValue = "Eased"
 
-	case snap.NextWetChance > 0:
+	case snap.NextWetChance > 0 || snap.NextHeavyRainChance > 0:
+		// Timing, odds and amounts all come from one forecast window: the heavy
+		// one when it triggered the watch, otherwise the first wet one.
+		chance, rng, start := snap.NextWetChance, snap.NextWetRange, snap.NextWetStartLabel
+		heavy := snap.NextWetMinMM >= 5
+		if snap.NextHeavyRainChance > 0 {
+			chance, rng, start, heavy = snap.NextHeavyRainChance, snap.NextHeavyRainRange, snap.NextHeavyRainStartLabel, true
+		}
 		when := "this hour"
-		if snap.NextWetStartLabel != "" {
-			when = "from " + snap.NextWetStartLabel
+		if start != "" {
+			when = "from " + start
 		}
 		cs.SFSymbol = "cloud.rain.fill"
 		cs.Headline = "Rain likely " + when
-		if snap.NextHeavyRainChance > 0 || snap.NextWetMinMM >= 5 {
+		if heavy {
 			cs.SFSymbol = "cloud.heavyrain.fill"
 			cs.Headline = "Heavy rain " + when
 		}
-		cs.Subtitle = fmt.Sprintf("%d%% chance", snap.NextWetChance)
-		if snap.NextWetRange != "" {
-			cs.Subtitle += " · " + strings.Replace(snap.NextWetRange, "mm", " mm", 1) + " forecast"
+		cs.Subtitle = fmt.Sprintf("%d%% chance", chance)
+		if rng != "" {
+			cs.Subtitle += " · " + strings.Replace(rng, "mm", " mm", 1) + " forecast"
 		}
 		cs.PrimaryMetricLabel = "Chance"
-		cs.PrimaryMetricValue = fmt.Sprintf("%d%%", snap.NextWetChance)
-		lbl := fmt.Sprintf("Rain chance %d%%", snap.NextWetChance)
-		frac := clamp(float64(snap.NextWetChance)/100.0, 0.05, 1.0)
+		cs.PrimaryMetricValue = fmt.Sprintf("%d%%", chance)
+		lbl := fmt.Sprintf("Rain chance %d%%", chance)
+		frac := clamp(float64(chance)/100.0, 0.05, 1.0)
 		cs.ScaleLabel = &lbl
 		cs.ScaleFraction = &frac
 
 	case total == 0 && snap.LastRainAt == nil:
-		// A manual pin on a dry day.
+		// A manual pin on a dry day. Forecast coverage may be partial, so make
+		// no claim about the hours ahead.
 		cs.SFSymbol = "cloud.fill"
-		cs.Headline = "No rain forecast"
-		cs.Subtitle = "Next 12 hours look dry"
+		cs.Headline = "Dry now"
+		cs.Subtitle = "No rain recorded today"
 		cs.PrimaryMetricLabel = "Now"
 		cs.PrimaryMetricValue = "Dry"
 

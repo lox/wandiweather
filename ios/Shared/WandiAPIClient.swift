@@ -189,11 +189,14 @@ public actor WandiAPIClient {
         public let ok: Bool
         public let apnsConfigured: Bool
         public let hasStartToken: Bool
+        /// Watches the server still treats as running; nil from older servers.
+        public let liveKinds: [String]?
 
         enum CodingKeys: String, CodingKey {
             case ok
             case apnsConfigured = "apns_configured"
             case hasStartToken = "has_start_token"
+            case liveKinds = "live_kinds"
         }
     }
 
