@@ -42,11 +42,15 @@ type ContentState struct {
 // WeatherSnapshot is the slim weather view Evaluator needs from the server
 // to evaluate watch triggers and build APNs Live Activity payloads.
 type WeatherSnapshot struct {
-	Location            string
-	UpdatedAt           time.Time
-	Temp                *float64
-	ValleyTemp          *float64
-	PrecipRate          *float64
+	Location   string
+	UpdatedAt  time.Time
+	Temp       *float64
+	ValleyTemp *float64
+	PrecipRate *float64
+	// RecentRainMM is the rain the primary gauge recorded over the last
+	// RecentRainWindow, or nil when gauge history is unavailable. Watches use
+	// it instead of PrecipRate, which reads 0 between tips in light rain.
+	RecentRainMM        *float64
 	PrecipToday         *float64
 	IsRaining           bool
 	TodayPrecipChance   int64
@@ -99,6 +103,7 @@ type apnsEnvelope struct {
 type apnsBody struct {
 	Timestamp      int64        `json:"timestamp"`
 	Event          string       `json:"event"` // "start", "update", "end"
+	InputPushToken int          `json:"input-push-token,omitempty"`
 	StaleDate      int64        `json:"stale-date,omitempty"`
 	DismissalDate  int64        `json:"dismissal-date,omitempty"`
 	AttributesType string       `json:"attributes-type,omitempty"`
@@ -121,6 +126,7 @@ func MarshalStartPayload(now time.Time, kind string, location string, state Cont
 		APS: apnsBody{
 			Timestamp:      now.UTC().Unix(),
 			Event:          "start",
+			InputPushToken: 1, // iOS 18+: issue an update push token for this activity.
 			StaleDate:      now.UTC().Add(30 * time.Minute).Unix(),
 			AttributesType: "WandiWeatherActivityAttributes",
 			Attributes: &Attributes{

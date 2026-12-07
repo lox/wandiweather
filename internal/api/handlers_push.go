@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -293,6 +294,14 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 		PrecipRate:  w.Current.PrecipRate,
 		PrecipToday: w.Current.PrecipToday,
 		IsRaining:   w.Current.IsRaining,
+	}
+	if stations, err := s.store.GetActiveStations(); err == nil && len(stations) > 0 && stations[0].IsPrimary {
+		now := s.nowTime()
+		if mm, ok, err := s.store.RainSince(stations[0].StationID, now.Add(-apns.RecentRainWindow), now); err != nil {
+			log.Printf("apns: recent rain: %v", err)
+		} else if ok {
+			snap.RecentRainMM = &mm
+		}
 	}
 	if w.Today != nil {
 		snap.TodayPrecipChance = w.Today.PrecipChance

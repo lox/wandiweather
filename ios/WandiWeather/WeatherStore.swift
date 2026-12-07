@@ -247,6 +247,7 @@ final class WeatherStore {
             } catch {
                 activity = try Activity.request(attributes: attributes, content: content, pushType: nil)
             }
+            WidgetSharedStore.manualActivityIDs.insert(activity.id)
             activeActivityKind = kind
             observeActivityState(activity, manualOrigin: true)
             statusMessage = "Pinned \(kind.title) to Dynamic Island & Lock Screen."
@@ -255,13 +256,37 @@ final class WeatherStore {
         }
     }
 
+    /// How long an auto-started activity can go without a server update before the
+    /// app treats the server as unable to reach it (it updates every few minutes).
+    private static let autoActivityServerSilence: TimeInterval = 25 * 60
+
     func updateRunningLiveActivities() async {
+        let now = Date()
+        let manualIDs = WidgetSharedStore.manualActivityIDs
         for activity in Activity<WandiWeatherActivityAttributes>.activities
             where activity.activityState == .active || activity.activityState == .stale {
-            let (_, state) = weather.liveActivityPayload(for: activity.attributes.eventKind, source: "local")
-            let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
-            await activity.update(content)
+            let kind = activity.attributes.eventKind
+            let (_, state) = weather.liveActivityPayload(for: kind, source: "local")
+            let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(3600))
+            guard !manualIDs.contains(activity.id) else {
+                await activity.update(content)
+                continue
+            }
+            // Auto-started activities belong to the server, which updates and ends
+            // them. Step in only when it has stopped reaching this one, such as
+            // when iOS never reported the activity's push token.
+            guard now.timeIntervalSince(activity.content.state.updatedDate) > Self.autoActivityServerSilence else {
+                continue
+            }
+            if weather.watchConditionActive(for: kind, preferences: watchPreferences, now: now) {
+                await activity.update(content)
+            } else {
+                await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
+                await WandiAPIClient.shared.dismissLiveActivity(eventKind: kind)
+            }
         }
+        let existingIDs = Activity<WandiWeatherActivityAttributes>.activities.map(\.id)
+        WidgetSharedStore.manualActivityIDs = WidgetSharedStore.manualActivityIDs.intersection(existingIDs)
         syncActiveLiveActivityState()
     }
 

@@ -82,7 +82,7 @@ fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --daily"
 
 - Use stdlib where possible (net/http, html/template, database/sql)
 - Templates use HTMX for interactivity
-- Migrations are numbered in `internal/store/migrations.go` (currently v31)
+- Migrations are numbered in `internal/store/migrations.go` (currently v32)
 - Stations defined in `cmd/wandiweather/main.go`; `IWANDI25` is the primary (ground-truth) station and `IWANDI23` a reference station excluded from valley averaging
 - All ingest operations log to `ingest_runs` for auditing
 - Raw API payloads stored compressed for ML training/debugging

@@ -231,6 +231,7 @@ public actor WandiAPIClient {
         )
     }
 
+    @discardableResult
     public func registerActivityToken(
         deviceID: String = WidgetSharedStore.deviceID,
         eventKind: WandiWeatherActivityAttributes.EventKind,
@@ -238,7 +239,7 @@ public actor WandiAPIClient {
         origin: String? = nil,
         sandbox: Bool = WandiAPIClient.isAPNSSandbox,
         baseURL: URL = WidgetSharedStore.baseURL
-    ) async {
+    ) async -> Bool {
         struct Body: Encodable {
             let device_id: String
             let event_kind: String
@@ -247,7 +248,7 @@ public actor WandiAPIClient {
             let sandbox: Bool
         }
         struct Ack: Decodable { let ok: Bool }
-        _ = await postJSON(
+        return await postJSON(
             url: baseURL.appendingPathComponent("api/push/activity-token"),
             body: Body(
                 device_id: deviceID,
@@ -257,7 +258,7 @@ public actor WandiAPIClient {
                 sandbox: sandbox
             ),
             responseType: Ack.self
-        )
+        )?.ok == true
     }
 
     public func dismissLiveActivity(

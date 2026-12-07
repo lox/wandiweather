@@ -322,6 +322,33 @@ public extension WidgetResponse {
         }
     }
 
+    /// Whether a watch's trigger still holds, mirroring the server's start rules in
+    /// `matchesTrigger`. The app ends an auto-started activity whose trigger has
+    /// cleared when the server has stopped updating it.
+    func watchConditionActive(
+        for kind: WandiWeatherActivityAttributes.EventKind,
+        preferences: WatchPreferences,
+        now: Date = Date()
+    ) -> Bool {
+        switch kind {
+        case .rain:
+            if current.isRaining || (current.precipRate ?? 0) > 0 { return true }
+            let horizon = now.addingTimeInterval(3 * 3600)
+            return rainWindows.contains { $0.start < horizon && $0.end > now && $0.chance >= 75 && $0.minMM >= 5 }
+        case .smoke:
+            return airQuality.map { $0.hasWarning || $0.pm25 >= preferences.smokeThresholdPM25 } ?? false
+        case .emergency:
+            return fireDanger?.totalFireBan == true
+                || alerts.contains { $0.distanceKM <= preferences.emergencyRadiusKM }
+        case .inversion:
+            if preferences.frostMode == "inversion" {
+                return inversion?.active == true && (inversion?.strength ?? 0) >= 3
+            }
+            let valley = current.valleyTemp ?? current.displayTemp
+            return valley.map { $0 <= preferences.frostThresholdC } ?? false
+        }
+    }
+
     var hasActiveWatchCondition: Bool {
         alerts.contains(where: \.urgent)
             || fireDanger?.totalFireBan == true

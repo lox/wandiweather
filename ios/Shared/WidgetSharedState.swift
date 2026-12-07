@@ -151,6 +151,7 @@ public enum WidgetSharedStore {
     private static let baseURLKey = "wandi.api.baseURL"
     private static let deviceIDKey = "wandi.push.deviceID"
     private static let watchPrefsKey = "wandi.push.watchPreferences"
+    private static let manualActivityIDsKey = "wandi.liveActivity.manualIDs"
     public static let defaultBaseURL = URL(string: "https://wandiweather.com")!
 
     public static var defaults: UserDefaults {
@@ -203,6 +204,13 @@ public enum WidgetSharedStore {
         let created = UUID().uuidString.lowercased()
         defaults.set(created, forKey: deviceIDKey)
         return created
+    }
+
+    /// IDs of Live Activities the user pinned in the app. Every other activity was
+    /// started by a server push-to-start (origin "auto").
+    public static var manualActivityIDs: Set<String> {
+        get { Set(defaults.stringArray(forKey: manualActivityIDsKey) ?? []) }
+        set { defaults.set(Array(newValue), forKey: manualActivityIDsKey) }
     }
 
     public static var watchPreferences: WatchPreferences {

@@ -40,6 +40,12 @@ func generateTestP8(t *testing.T) ([]byte, *ecdsa.PrivateKey) {
 
 func openTestStore(t *testing.T) *store.Store {
 	t.Helper()
+	st, _ := openTestStoreDB(t)
+	return st
+}
+
+func openTestStoreDB(t *testing.T) (*store.Store, *sql.DB) {
+	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:?_pragma=foreign_keys(1)")
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -49,7 +55,7 @@ func openTestStore(t *testing.T) *store.Store {
 	if err := st.Migrate(); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	return st
+	return st, db
 }
 
 func TestClientSignsValidES256JWTAndHandlesTokenInvalidation(t *testing.T) {
@@ -434,5 +440,193 @@ func TestFrostTriggerFiresAtZeroDegrees(t *testing.T) {
 	}
 	if matchesTrigger(dev, EventKindInversion, WeatherSnapshot{}) {
 		t.Fatal("expected empty snapshot without readings not to trigger frost watch")
+	}
+}
+
+func registerRainDevice(t *testing.T, st *store.Store, now time.Time) {
+	t.Helper()
+	if err := st.UpsertPushDevice(store.PushDevice{
+		DeviceID:         "lox-iphone",
+		PushToStartToken: "aabbccdd11223344",
+		RainEnabled:      true,
+		RainThresholdMMH: 1.0,
+		UpdatedAt:        now,
+	}); err != nil {
+		t.Fatalf("UpsertPushDevice: %v", err)
+	}
+}
+
+func lightRainSnap(now time.Time, recentMM float64) WeatherSnapshot {
+	temp := 17.0
+	zero := 0.0 // tipping bucket between tips
+	return WeatherSnapshot{Location: "Wandiligong", UpdatedAt: now, Temp: &temp, PrecipRate: &zero, RecentRainMM: &recentMM}
+}
+
+// Dec 7: light rain tipped every 10-15 minutes, so the instantaneous rate read 0
+// for 15 minutes at a time and the Rain Watch ended while it was still raining.
+func TestRainWatchUsesRecentRainNotInstantaneousRate(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+
+	// 0.4 mm in 30 minutes is 0.8 mm/h: below the 1.0 mm/h threshold, no start.
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0.4)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 0 {
+		t.Fatalf("expected no start below threshold, got %+v", sender.pushes)
+	}
+
+	// 0.6 mm in 30 minutes (1.2 mm/h) starts it even though the rate reads 0.
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0.6)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].event != "start" || sender.pushes[0].kind != EventKindRain {
+		t.Fatalf("expected rain start from recent rain, got %+v", sender.pushes)
+	}
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// For the next hour light rain keeps falling below the start threshold with
+	// the rate at 0: the activity keeps getting updates and never ends.
+	for i := 0; i < 12; i++ {
+		now = now.Add(5 * time.Minute)
+		if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0.2)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range sender.pushes {
+		if p.event == "end" {
+			t.Fatalf("Rain Watch ended during light rain: %+v", sender.pushes)
+		}
+	}
+	if sender.pushes[len(sender.pushes)-1].event != "update" {
+		t.Fatalf("expected updates during light rain, got %+v", sender.pushes)
+	}
+
+	// Rain stops: nothing in the last 30 minutes. Ends after the hysteresis.
+	n := len(sender.pushes)
+	for i := 0; i < 4; i++ {
+		now = now.Add(5 * time.Minute)
+		if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if last := sender.pushes[len(sender.pushes)-1]; len(sender.pushes) <= n || last.event != "end" {
+		t.Fatalf("expected end after rain stopped, got %+v", sender.pushes[n:])
+	}
+}
+
+// Dec 7: iOS reported the token for push-started activities late or never. The
+// server used to end 'starting' rows after 15 minutes while it was still
+// raining, so a late token was useless and no end push was possible.
+func TestStartingActivityOutlivesSlowTokenAndRecordsFailures(t *testing.T) {
+	st, db := openTestStoreDB(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].event != "start" {
+		t.Fatalf("expected start, got %+v", sender.pushes)
+	}
+
+	// 40 minutes of rain with no token: the row stays 'starting', no repeat start.
+	for i := 0; i < 8; i++ {
+		now = now.Add(5 * time.Minute)
+		if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acts, _ := st.ListLiveActivitiesForDevice("lox-iphone")
+	if len(acts) != 1 || acts[0].State != "starting" || len(sender.pushes) != 1 {
+		t.Fatalf("expected starting row kept without repeat start, got %+v pushes %+v", acts, sender.pushes)
+	}
+
+	// The token finally arrives (next app wake): the server updates the activity.
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	if last := sender.pushes[len(sender.pushes)-1]; last.event != "update" || last.token != "9988776655443322" {
+		t.Fatalf("expected update on late token, got %+v", sender.pushes)
+	}
+	acts, _ = st.ListLiveActivitiesForDevice("lox-iphone")
+	if acts[0].Origin != "auto" {
+		t.Fatalf("origin = %q, want auto", acts[0].Origin)
+	}
+
+	// An update send failure is recorded on the device.
+	sender.err = errors.New("apns: status 500: InternalServerError")
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	var failures int
+	var lastErr string
+	if err := db.QueryRow(`SELECT apns_failures, last_apns_error FROM push_devices WHERE device_id = 'lox-iphone'`).Scan(&failures, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if failures != 1 || !strings.Contains(lastErr, "update rain") || !strings.Contains(lastErr, "InternalServerError") {
+		t.Fatalf("failures=%d last=%q, want one recorded update failure", failures, lastErr)
+	}
+}
+
+func TestStartingActivityWithoutTokenEndsWhenRainClearsAndRecordsIt(t *testing.T) {
+	st, db := openTestStoreDB(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		now = now.Add(5 * time.Minute)
+		if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acts, _ := st.ListLiveActivitiesForDevice("lox-iphone")
+	if len(acts) != 1 || acts[0].State != "ended" {
+		t.Fatalf("expected starting row ended after rain cleared, got %+v", acts)
+	}
+	if len(sender.pushes) != 1 {
+		t.Fatalf("expected no end push without a token, got %+v", sender.pushes)
+	}
+	var lastErr string
+	if err := db.QueryRow(`SELECT last_apns_error FROM push_devices WHERE device_id = 'lox-iphone'`).Scan(&lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(lastErr, "no activity token") {
+		t.Fatalf("last_apns_error = %q, want missing-token record", lastErr)
+	}
+}
+
+func TestStartPayloadRequestsUpdateToken(t *testing.T) {
+	b, err := MarshalStartPayload(time.Unix(0, 0), EventKindRain, "", ContentState{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"input-push-token":1`) {
+		t.Fatalf("start payload missing input-push-token: %s", b)
+	}
+	u, _ := MarshalUpdatePayload(time.Unix(0, 0), ContentState{})
+	if strings.Contains(string(u), "input-push-token") {
+		t.Fatalf("update payload should not carry input-push-token: %s", u)
 	}
 }

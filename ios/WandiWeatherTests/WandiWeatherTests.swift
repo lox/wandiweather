@@ -567,6 +567,23 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(-60)))
         XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: hours.last!.time.addingTimeInterval(60)))
     }
+
+    func testWatchConditionActiveClearsRainOnceDryAndNoHeavyWindowSoon() throws {
+        let sample = WidgetResponse.sample
+        let prefs = WatchPreferences.default
+        let now = Date()
+        // The sample is dry now; its 65% window is below the 75%/5mm forecast trigger.
+        XCTAssertFalse(sample.current.isRaining)
+        XCTAssertFalse(sample.watchConditionActive(for: .rain, preferences: prefs, now: now))
+        // No smoke, no TFB and no alerts within 25 km in the sample.
+        XCTAssertFalse(sample.watchConditionActive(for: .smoke, preferences: prefs, now: now))
+
+        var frost = prefs
+        frost.frostThresholdC = 60
+        XCTAssertTrue(sample.watchConditionActive(for: .inversion, preferences: frost, now: now))
+        frost.frostThresholdC = -60
+        XCTAssertFalse(sample.watchConditionActive(for: .inversion, preferences: frost, now: now))
+    }
 }
 
 private final class StubURLProtocol: URLProtocol {
