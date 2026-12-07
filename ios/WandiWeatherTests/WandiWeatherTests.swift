@@ -366,7 +366,7 @@ final class WandiWeatherTests: XCTestCase {
         )
         XCTAssertEqual(fireTFB.compactTrailingText, "TFB")
 
-        // When 3h BOM window chance is lower than today's overall chance, scale label clarifies daily scope.
+        // Rain expected but not falling: say when, and how likely.
         let rainDiffJSON = """
         {
           "location": "Wandiligong",
@@ -391,9 +391,11 @@ final class WandiWeatherTests: XCTestCase {
         """
         let rainDiff = try WandiAPIClient.makeDecoder().decode(WidgetResponse.self, from: Data(rainDiffJSON.utf8))
         let (_, rainDiffState) = rainDiff.liveActivityPayload(for: .rain)
-        XCTAssertEqual(rainDiffState.headline, "30% rain window ahead")
-        XCTAssertEqual(rainDiffState.scaleLabel, "Today's rain chance 48%")
-        XCTAssertEqual(rainDiffState.compactTrailingText, "48%")
+        // The bar shows the upcoming window's chance, not today's, which counts rain already fallen.
+        XCTAssertEqual(rainDiffState.headline, "Rain likely this hour")
+        XCTAssertEqual(rainDiffState.subtitle, "30% chance · 1 mm forecast")
+        XCTAssertEqual(rainDiffState.scaleLabel, "Rain chance 30%")
+        XCTAssertEqual(rainDiffState.compactTrailingText, "30%")
     }
 
     func testWatchPreferencesCyclesThresholdsAndEncodesSnakeCase() throws {

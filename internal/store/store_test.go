@@ -1312,7 +1312,7 @@ func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
 	// baseline, so the window can't be measured.
 	insert(since.Add(-20*time.Minute), 1.0)
 	insert(since.Add(10*time.Minute), 1.4)
-	if _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok {
+	if _, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok {
 		t.Fatalf("RainSince without baseline: ok=%v err=%v, want ok=false", ok, err)
 	}
 
@@ -1323,9 +1323,13 @@ func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
 	insert(since.Add(20*time.Minute), 1.6)
 	insert(since.Add(25*time.Minute), 0.2)
 	insert(until.Add(time.Minute), 9.9) // after the window, ignored
-	mm, ok, err := store.RainSince("IWANDI25", since, until)
+	mm, last, ok, err := store.RainSince("IWANDI25", since, until)
 	if err != nil || !ok {
 		t.Fatalf("RainSince: ok=%v err=%v", ok, err)
+	}
+	// The last rise is the reset reading at +25 (0.2 mm after midnight).
+	if !last.Equal(since.Add(25 * time.Minute)) {
+		t.Fatalf("lastRainAt = %v, want %v", last, since.Add(25*time.Minute))
 	}
 	// 1.2 -> 1.4 -> 1.6 is 0.4 mm, plus 0.2 mm after the reset.
 	if mm < 0.599 || mm > 0.601 {

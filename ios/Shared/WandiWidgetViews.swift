@@ -468,9 +468,12 @@ public struct LiveActivityBannerView: View {
                     .background(accent.opacity(0.18), in: Circle())
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(attributes.location) · \(attributes.eventKind.title)")
+                    // The update time shows the card is live; a stale card says so below instead.
+                    (Text("\(attributes.location) · \(attributes.eventKind.title)")
+                        + (isStale ? Text("") : Text(" · ") + Text(state.updatedDate, style: .time)))
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(accent)
+                        .lineLimit(1)
                     Text(state.headline)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white.opacity(isStale ? 0.55 : 1))
@@ -478,9 +481,8 @@ public struct LiveActivityBannerView: View {
                     if isStale {
                         HStack(spacing: 3) {
                             Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
-                            Text("Not updating · as of")
-                            Text(state.updatedDate, style: .relative)
-                            Text("ago")
+                            Text("Not updating since")
+                            Text(state.updatedDate, style: .time)
                         }
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()

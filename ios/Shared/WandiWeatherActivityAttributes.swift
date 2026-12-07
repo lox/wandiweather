@@ -137,11 +137,11 @@ public extension WidgetResponse {
         return f
     }()
 
+    /// The first forecast hour after this one under 30% rain chance, such as "7am".
     var rainEasingLabel: String? {
-        guard current.isRaining else { return nil }
         for (idx, pt) in hourly.enumerated() where idx > 0 {
             if (pt.precipChance ?? 0) < 30 {
-                return "~\(Self.melbourneHourFormatter.string(from: pt.time))"
+                return Self.melbourneHourFormatter.string(from: pt.time)
             }
         }
         return nil
@@ -156,55 +156,50 @@ public extension WidgetResponse {
 
         switch kind {
         case .rain:
+            // Mirrors the server's rainContentState (internal/apns/payload.go) for
+            // pinned activities, without the gauge history the server has.
             let rate = current.precipRate ?? 0
             let total = current.precipToday ?? 0
-            let wet = nextWetWindow
             let headline: String
-            if current.isRaining || rate > 0 {
-                if let easing = rainEasingLabel {
-                    headline = String(format: "Raining %.1f mm/h · easing %@", rate, easing)
-                } else {
-                    headline = String(format: "Raining %.1f mm/h in Wandi", rate)
-                }
-            } else if let wet {
-                headline = "\(wet.chance)% rain window ahead"
-            } else {
-                headline = "Watching rain radar"
-            }
-
             let subtitle: String
-            if let amt = wet?.amountDisplay {
-                subtitle = String(format: "%.1f mm today · 3h BOM window %@", total, amt)
-            } else if let range = today?.precipDisplay, !range.isEmpty {
-                subtitle = String(format: "%.1f mm today · forecast %@", total, range)
+            let symbol: String
+            var primary = ("Now", "Dry")
+            var scaleLabel: String?
+            var scaleFraction: Double?
+            if current.isRaining || rate > 0 {
+                let (word, rainSymbol) = Self.rainIntensity(rate)
+                headline = String(format: "%@ rain · %.1f mm/h", word, rate)
+                subtitle = rainEasingLabel.map { "Forecast to ease around \($0)" } ?? "No break in the forecast yet"
+                symbol = rainSymbol
+                primary = ("Rate", String(format: "%.1fmm/h", rate))
+            } else if let wet = nextWetWindow, wet.chance > 0 {
+                let when = wet.start <= Date() ? "this hour" : "from \(Self.melbourneHourFormatter.string(from: wet.start))"
+                let heavy = wet.minMM >= 5
+                headline = (heavy ? "Heavy rain " : "Rain likely ") + when
+                subtitle = "\(wet.chance)% chance" + (wet.amountDisplay.map { " · \($0.replacingOccurrences(of: "mm", with: " mm")) forecast" } ?? "")
+                symbol = heavy ? "cloud.heavyrain.fill" : "cloud.rain.fill"
+                primary = ("Chance", "\(wet.chance)%")
+                scaleLabel = "Rain chance \(wet.chance)%"
+                scaleFraction = min(1.0, max(0.05, Double(wet.chance) / 100.0))
+            } else if total > 0 {
+                headline = "Rain has stopped"
+                subtitle = String(format: "%.1f mm today", total)
+                symbol = "cloud.fill"
             } else {
-                subtitle = today?.narrative ?? String(format: "%.1f mm today in Wandiligong", total)
+                headline = "No rain forecast"
+                subtitle = "Next 12 hours look dry"
+                symbol = "cloud.fill"
             }
-
-            let wetChance = wet?.chance ?? 0
-            let todayChance = today?.precipChance ?? 0
-            let chance = max(wetChance, todayChance)
-            let scaleLabel: String?
-            if chance > 0 {
-                if !current.isRaining && rate == 0 && wetChance > 0 && todayChance > wetChance {
-                    scaleLabel = "Today's rain chance \(chance)%"
-                } else {
-                    scaleLabel = "Rain chance \(chance)%"
-                }
-            } else {
-                scaleLabel = nil
-            }
-            let scaleFraction = chance > 0 ? min(1.0, max(0.05, Double(chance) / 100.0)) : nil
 
             return (attrs, .init(
                 tempText: formattedTemp,
                 headline: headline,
                 subtitle: subtitle,
-                primaryMetricLabel: (current.isRaining || rate > 0) ? "Rate" : "Chance",
-                primaryMetricValue: (current.isRaining || rate > 0) ? String(format: "%.1fmm/h", rate) : "\(chance)%",
+                primaryMetricLabel: primary.0,
+                primaryMetricValue: primary.1,
                 secondaryMetricLabel: "Today",
                 secondaryMetricValue: String(format: "%.1fmm", total),
-                sfSymbol: kind.sfSymbol,
+                sfSymbol: symbol,
                 accentHex: kind.accentHex,
                 scaleLabel: scaleLabel,
                 scaleFraction: scaleFraction,
@@ -320,6 +315,13 @@ public extension WidgetResponse {
                 source: source
             ))
         }
+    }
+
+    /// NWS rain-rate bands, matching the server's rainIntensity.
+    static func rainIntensity(_ rateMMH: Double) -> (String, String) {
+        if rateMMH >= 7.6 { return ("Heavy", "cloud.heavyrain.fill") }
+        if rateMMH >= 2.5 { return ("Moderate", "cloud.rain.fill") }
+        return ("Light", "cloud.drizzle.fill")
     }
 
     /// Whether a watch's trigger still holds, mirroring the server's start rules in

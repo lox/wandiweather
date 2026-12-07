@@ -206,7 +206,7 @@ func TestEvaluatorLifecycleStartUpdateHysteresisEndAndCooldown(t *testing.T) {
 		PrecipToday:       &total,
 		IsRaining:         true,
 		TodayPrecipChance: 80,
-		RainEasingLabel:   "~10pm",
+		RainEasingLabel:   "10pm",
 	}
 
 	// 1. Trigger crossed -> sends APNs event: "start"
@@ -216,8 +216,8 @@ func TestEvaluatorLifecycleStartUpdateHysteresisEndAndCooldown(t *testing.T) {
 	if len(sender.pushes) != 1 || sender.pushes[0].event != "start" || sender.pushes[0].kind != EventKindRain {
 		t.Fatalf("expected 1 start push for rain, got %+v", sender.pushes)
 	}
-	if !strings.Contains(sender.pushes[0].state.Headline, "easing ~10pm") {
-		t.Fatalf("expected easing headline, got %q", sender.pushes[0].state.Headline)
+	if got := sender.pushes[0].state.Subtitle; got != "Forecast to ease around 10pm" {
+		t.Fatalf("expected easing subtitle, got %q", got)
 	}
 
 	// 2. iOS reports per-activity update token (preserves origin="auto" from starting row)
@@ -357,28 +357,58 @@ func TestBuildContentStateUsesSmokoAndOmitsProgressScaleOnAlertsAndInversion(t *
 		t.Fatalf("expected no scale bar on emergency state, got %v / %v", emState.ScaleLabel, emState.ScaleFraction)
 	}
 
-	// When a 3h BOM rain window has a lower chance than today's overall forecast,
-	// clarify that the scale bar reflects today's chance rather than contradicting the headline.
-	rainSnap := WeatherSnapshot{
-		Location:          "Wandiligong",
-		UpdatedAt:         now,
-		Temp:              &tVal,
-		NextWetChance:     30,
-		NextWetRange:      "1mm",
-		TodayPrecipChance: 48,
+}
+
+// Rain Watch content must describe what's happening now, from the same
+// smoothed gauge signal that keeps the activity running (Dec 7: light rain
+// between tips read "50% rain window ahead" and the ended card "Rain chance 80%").
+func TestRainContentStateDescribesNowFromGaugeHistory(t *testing.T) {
+	now := time.Date(2026, 12, 6, 17, 30, 0, 0, time.UTC)
+	f := func(v float64) *float64 { return &v }
+	at := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
+	base := WeatherSnapshot{UpdatedAt: now, Temp: f(17), PrecipRate: f(0), RecentRainMM: f(0), PrecipToday: f(2.3),
+		TodayPrecipChance: 80, NextWetChance: 50, NextWetRange: "0–1mm", NextWetStartLabel: "8am", RainEasingLabel: "7am"}
+
+	cases := []struct {
+		name                                string
+		mod                                 func(*WeatherSnapshot)
+		headline, subtitle, primary, symbol string
+		scale                               bool
+	}{
+		{"between tips is still raining", func(s *WeatherSnapshot) {
+			s.RecentRainMM, s.LastRainAt = f(0.2), at(10*time.Minute)
+		}, "Light rain · 0.4 mm/h", "Forecast to ease around 7am", "0.4mm/h", "cloud.drizzle.fill", false},
+		{"instant rate above smoothed rate wins", func(s *WeatherSnapshot) {
+			s.PrecipRate, s.RecentRainMM, s.LastRainAt = f(9.1), f(1.0), at(0)
+		}, "Heavy rain · 9.1 mm/h", "Forecast to ease around 7am", "9.1mm/h", "cloud.heavyrain.fill", false},
+		{"no tip for 20 minutes is eased", func(s *WeatherSnapshot) {
+			s.RecentRainMM, s.LastRainAt, s.LastRainLabel = f(0.2), at(20*time.Minute), "4:12am"
+		}, "Rain has eased", "Last rain 4:12am · 2.3 mm today", "Eased", "cloud.fill", false},
+		{"forecast rain says when", func(s *WeatherSnapshot) {
+			s.NextWetMinMM, s.NextWetRange = 5, "5–10mm"
+		}, "Heavy rain from 8am", "50% chance · 5–10 mm forecast", "50%", "cloud.heavyrain.fill", true},
+		{"stopped ignores today's past chance", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.LastRainAt, s.LastRainLabel = 0, at(2*time.Hour), "6:42am"
+		}, "Rain has stopped", "Last rain 6:42am · 2.3 mm today", "Dry", "cloud.fill", false},
+		{"dry day manual pin", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.PrecipToday = 0, f(0)
+		}, "No rain forecast", "Next 12 hours look dry", "Dry", "cloud.fill", false},
 	}
-	rainState := BuildContentState(EventKindRain, rainSnap, now)
-	if rainState.Headline != "30% rain window ahead" {
-		t.Fatalf("unexpected rain headline: %q", rainState.Headline)
-	}
-	if rainState.ScaleLabel == nil || *rainState.ScaleLabel != "Today's rain chance 48%" {
-		t.Fatalf("expected daily clarification scale label, got %v", rainState.ScaleLabel)
-	}
-	// When the 3h window chance is at least today's chance, keep concise "Rain chance".
-	rainSnap.NextWetChance = 60
-	rainStateHigh := BuildContentState(EventKindRain, rainSnap, now)
-	if rainStateHigh.ScaleLabel == nil || *rainStateHigh.ScaleLabel != "Rain chance 60%" {
-		t.Fatalf("expected concise rain chance label, got %v", rainStateHigh.ScaleLabel)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := base
+			tc.mod(&snap)
+			cs := BuildContentState(EventKindRain, snap, now)
+			if cs.Headline != tc.headline || cs.Subtitle != tc.subtitle || cs.PrimaryMetricValue != tc.primary || cs.SFSymbol != tc.symbol {
+				t.Fatalf("got %q / %q / %q / %q", cs.Headline, cs.Subtitle, cs.PrimaryMetricValue, cs.SFSymbol)
+			}
+			if (cs.ScaleLabel != nil) != tc.scale {
+				t.Fatalf("scale label = %v, want present=%v", cs.ScaleLabel, tc.scale)
+			}
+			if len([]rune(cs.Headline)) > 26 || len([]rune(cs.Subtitle)) > 34 {
+				t.Fatalf("text too long for the Lock Screen: %q / %q", cs.Headline, cs.Subtitle)
+			}
+		})
 	}
 }
 

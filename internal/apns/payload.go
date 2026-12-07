@@ -61,7 +61,16 @@ type WeatherSnapshot struct {
 	NextWetRange        string
 	NextHeavyRainChance int
 	NextHeavyRainMinMM  float64
-	RainEasingLabel     string // e.g. "~10pm" when a dry hour follows active rain
+	// RainEasingLabel is the first forecast hour after this one under 30%
+	// rain chance, such as "10pm".
+	RainEasingLabel string
+	// NextWetStartLabel is when the first wet forecast hour (NextWetChance)
+	// starts, such as "3pm", or "" when it is the current hour.
+	NextWetStartLabel string
+	// LastRainAt is when the primary gauge last tipped in the past 3 hours,
+	// and LastRainLabel the same time formatted locally, such as "4:12am".
+	LastRainAt    *time.Time
+	LastRainLabel string
 
 	HasInversion      bool
 	InversionActive   bool
@@ -185,74 +194,7 @@ func BuildContentState(kind string, snap WeatherSnapshot, now time.Time) Content
 
 	switch kind {
 	case EventKindRain:
-		rate := 0.0
-		if snap.PrecipRate != nil {
-			rate = *snap.PrecipRate
-		}
-		total := 0.0
-		if snap.PrecipToday != nil {
-			total = *snap.PrecipToday
-		}
-		var headline string
-		if snap.IsRaining || rate > 0 {
-			if snap.RainEasingLabel != "" {
-				headline = fmt.Sprintf("Raining %.1f mm/h · easing %s", rate, snap.RainEasingLabel)
-			} else {
-				headline = fmt.Sprintf("Raining %.1f mm/h in Wandi", rate)
-			}
-		} else if snap.NextWetChance > 0 {
-			headline = fmt.Sprintf("%d%% rain window ahead", snap.NextWetChance)
-		} else {
-			headline = "Rain cleared in Wandi"
-		}
-
-		var subtitle string
-		if snap.NextWetRange != "" {
-			subtitle = fmt.Sprintf("%.1f mm today · 3h BOM window %s", total, snap.NextWetRange)
-		} else if snap.TodayPrecipRange != "" {
-			subtitle = fmt.Sprintf("%.1f mm today · forecast %s", total, snap.TodayPrecipRange)
-		} else if snap.TodayNarrative != "" {
-			subtitle = snap.TodayNarrative
-		} else {
-			subtitle = fmt.Sprintf("%.1f mm today in Wandiligong", total)
-		}
-
-		primaryLabel := "Chance"
-		primaryVal := fmt.Sprintf("%d%%", maxInt(snap.NextWetChance, int(snap.TodayPrecipChance)))
-		if snap.IsRaining || rate > 0 {
-			primaryLabel = "Rate"
-			primaryVal = fmt.Sprintf("%.1fmm/h", rate)
-		}
-
-		todayChance := int(snap.TodayPrecipChance)
-		chance := maxInt(snap.NextWetChance, todayChance)
-		var scaleLabel *string
-		var scaleFrac *float64
-		if chance > 0 {
-			lbl := fmt.Sprintf("Rain chance %d%%", chance)
-			if !snap.IsRaining && rate == 0 && snap.NextWetChance > 0 && todayChance > snap.NextWetChance {
-				lbl = fmt.Sprintf("Today's rain chance %d%%", chance)
-			}
-			frac := clamp(float64(chance)/100.0, 0.05, 1.0)
-			scaleLabel = &lbl
-			scaleFrac = &frac
-		}
-
-		return ContentState{
-			TempText:             tempText,
-			Headline:             headline,
-			Subtitle:             subtitle,
-			PrimaryMetricLabel:   primaryLabel,
-			PrimaryMetricValue:   primaryVal,
-			SecondaryMetricLabel: "Today",
-			SecondaryMetricValue: fmt.Sprintf("%.1fmm", total),
-			SFSymbol:             "cloud.rain.fill",
-			AccentHex:            "#38bdf8",
-			ScaleLabel:           scaleLabel,
-			ScaleFraction:        scaleFrac,
-			UpdatedAtUnix:        ts.UTC().Unix(),
-			Source:               "apns",
-		}
+		return rainContentState(snap, now, tempText, ts)
 
 	case EventKindSmoke:
 		cat := snap.AQICategory
@@ -427,9 +369,107 @@ func clamp(v, lo, hi float64) float64 {
 	return v
 }
 
-func maxInt(a, b int) int {
-	if a > b {
-		return a
+// rainIntensity follows the NWS rain-rate bands, matching the current
+// condition's light/heavy split at 7.6 mm/h.
+func rainIntensity(rateMMH float64) (word, symbol string) {
+	switch {
+	case rateMMH >= 7.6:
+		return "Heavy", "cloud.heavyrain.fill"
+	case rateMMH >= 2.5:
+		return "Moderate", "cloud.rain.fill"
+	default:
+		return "Light", "cloud.drizzle.fill"
 	}
-	return b
+}
+
+// rainContentState describes Rain Watch in one of four states: raining now,
+// eased (no tip for 15 minutes but rain in the last 30), rain expected, or
+// stopped. Shipped apps render these strings as they are, so headlines stay
+// under about 26 characters and subtitles under about 34 to avoid truncation.
+func rainContentState(snap WeatherSnapshot, now time.Time, tempText string, ts time.Time) ContentState {
+	instant := 0.0
+	if snap.PrecipRate != nil {
+		instant = *snap.PrecipRate
+	}
+	total := 0.0
+	if snap.PrecipToday != nil {
+		total = *snap.PrecipToday
+	}
+	todayText := fmt.Sprintf("%.1fmm", total)
+	tippedRecently := snap.LastRainAt != nil && now.Sub(*snap.LastRainAt) <= 15*time.Minute
+	recentRain := snap.RecentRainMM != nil && *snap.RecentRainMM > 0.05
+
+	cs := ContentState{
+		TempText:             tempText,
+		SecondaryMetricLabel: "Today",
+		SecondaryMetricValue: todayText,
+		AccentHex:            "#38bdf8",
+		UpdatedAtUnix:        ts.UTC().Unix(),
+		Source:               "apns",
+	}
+
+	switch {
+	case instant > 0 || tippedRecently:
+		rate := math.Max(instant, rainRateMMH(snap))
+		word, symbol := rainIntensity(rate)
+		cs.SFSymbol = symbol
+		cs.Headline = fmt.Sprintf("%s rain · %.1f mm/h", word, rate)
+		cs.Subtitle = "No break in the forecast yet"
+		if snap.RainEasingLabel != "" {
+			cs.Subtitle = "Forecast to ease around " + snap.RainEasingLabel
+		}
+		cs.PrimaryMetricLabel = "Rate"
+		cs.PrimaryMetricValue = fmt.Sprintf("%.1fmm/h", rate)
+
+	case recentRain:
+		cs.SFSymbol = "cloud.fill"
+		cs.Headline = "Rain has eased"
+		cs.Subtitle = fmt.Sprintf("%.1f mm today", total)
+		if snap.LastRainLabel != "" {
+			cs.Subtitle = fmt.Sprintf("Last rain %s · %.1f mm today", snap.LastRainLabel, total)
+		}
+		cs.PrimaryMetricLabel = "Now"
+		cs.PrimaryMetricValue = "Eased"
+
+	case snap.NextWetChance > 0:
+		when := "this hour"
+		if snap.NextWetStartLabel != "" {
+			when = "from " + snap.NextWetStartLabel
+		}
+		cs.SFSymbol = "cloud.rain.fill"
+		cs.Headline = "Rain likely " + when
+		if snap.NextHeavyRainChance > 0 || snap.NextWetMinMM >= 5 {
+			cs.SFSymbol = "cloud.heavyrain.fill"
+			cs.Headline = "Heavy rain " + when
+		}
+		cs.Subtitle = fmt.Sprintf("%d%% chance", snap.NextWetChance)
+		if snap.NextWetRange != "" {
+			cs.Subtitle += " · " + strings.Replace(snap.NextWetRange, "mm", " mm", 1) + " forecast"
+		}
+		cs.PrimaryMetricLabel = "Chance"
+		cs.PrimaryMetricValue = fmt.Sprintf("%d%%", snap.NextWetChance)
+		lbl := fmt.Sprintf("Rain chance %d%%", snap.NextWetChance)
+		frac := clamp(float64(snap.NextWetChance)/100.0, 0.05, 1.0)
+		cs.ScaleLabel = &lbl
+		cs.ScaleFraction = &frac
+
+	case total == 0 && snap.LastRainAt == nil:
+		// A manual pin on a dry day.
+		cs.SFSymbol = "cloud.fill"
+		cs.Headline = "No rain forecast"
+		cs.Subtitle = "Next 12 hours look dry"
+		cs.PrimaryMetricLabel = "Now"
+		cs.PrimaryMetricValue = "Dry"
+
+	default:
+		cs.SFSymbol = "cloud.fill"
+		cs.Headline = "Rain has stopped"
+		cs.Subtitle = fmt.Sprintf("%.1f mm today", total)
+		if snap.LastRainLabel != "" {
+			cs.Subtitle = fmt.Sprintf("Last rain %s · %.1f mm today", snap.LastRainLabel, total)
+		}
+		cs.PrimaryMetricLabel = "Now"
+		cs.PrimaryMetricValue = "Dry"
+	}
+	return cs
 }

@@ -297,10 +297,15 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 	}
 	if stations, err := s.store.GetActiveStations(); err == nil && len(stations) > 0 && stations[0].IsPrimary {
 		now := s.nowTime()
-		if mm, ok, err := s.store.RainSince(stations[0].StationID, now.Add(-apns.RecentRainWindow), now); err != nil {
+		id := stations[0].StationID
+		if mm, _, ok, err := s.store.RainSince(id, now.Add(-apns.RecentRainWindow), now); err != nil {
 			log.Printf("apns: recent rain: %v", err)
 		} else if ok {
 			snap.RecentRainMM = &mm
+		}
+		if _, last, _, err := s.store.RainSince(id, now.Add(-3*time.Hour), now); err == nil && !last.IsZero() {
+			snap.LastRainAt = &last
+			snap.LastRainLabel = strings.ToLower(last.In(s.loc).Format("3:04pm"))
 		}
 	}
 	if w.Today != nil {
@@ -322,6 +327,9 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 		}
 		if snap.NextWetChance == 0 && chance >= 35 {
 			snap.NextWetChance = chance
+			if i > 0 && !pt.Time.IsZero() {
+				snap.NextWetStartLabel = strings.ToLower(pt.Time.In(s.loc).Format("3pm"))
+			}
 			snap.NextWetMinMM = minMM
 			if pt.PrecipMin != nil && pt.PrecipMax != nil && *pt.PrecipMax > 0 {
 				if *pt.PrecipMin == *pt.PrecipMax {
@@ -335,8 +343,8 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 			snap.NextHeavyRainChance = chance
 			snap.NextHeavyRainMinMM = minMM
 		}
-		if snap.IsRaining && snap.RainEasingLabel == "" && i > 0 && chance < 30 && !pt.Time.IsZero() {
-			snap.RainEasingLabel = "~" + strings.ToLower(pt.Time.In(s.loc).Format("3pm"))
+		if snap.RainEasingLabel == "" && i > 0 && chance < 30 && !pt.Time.IsZero() {
+			snap.RainEasingLabel = strings.ToLower(pt.Time.In(s.loc).Format("3pm"))
 		}
 	}
 
