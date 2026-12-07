@@ -396,6 +396,9 @@ func TestRainContentStateDescribesNowFromGaugeHistory(t *testing.T) {
 		{"no station data is not dry", func(s *WeatherSnapshot) {
 			s.NextWetChance, s.PrecipToday, s.PrecipRate, s.RecentRainMM = 0, nil, nil, nil
 		}, "Rain Watch", "Waiting for station data", "–", "cloud.fill", false},
+		{"daily total without fresh readings is not stopped", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.RecentRainMM = 0, nil
+		}, "Rain Watch", "Waiting for station data", "–", "cloud.fill", false},
 		{"later heavy window supplies its own timing and odds", func(s *WeatherSnapshot) {
 			s.NextWetChance, s.NextWetRange, s.NextWetStartLabel = 40, "0–1mm", ""
 			s.NextHeavyRainChance, s.NextHeavyRainMinMM, s.NextHeavyRainRange, s.NextHeavyRainStartLabel = 80, 5, "5–10mm", "3pm"
@@ -719,5 +722,53 @@ func TestEmergencyStartsBesideUnconfirmedRainWatch(t *testing.T) {
 		if p.event == "start" {
 			t.Fatalf("expected no start beside a confirmed watch, got %+v", sender2.pushes)
 		}
+	}
+}
+
+// After a gauge gap the 30-minute total is only a lower bound, so a heavy
+// instantaneous rate must still start Rain Watch.
+func TestRainStartsOnInstantRateWithPartialGaugeHistory(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+	snap := lightRainSnap(now, 0.2)
+	rate := 2.0
+	snap.PrecipRate = &rate
+	if err := eval.Evaluate(context.Background(), snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].event != "start" {
+		t.Fatalf("expected start on instantaneous rate, got %+v", sender.pushes)
+	}
+}
+
+// A late token upload from the new app must not reopen a watch the server ended.
+func TestAutoTokenDoesNotReopenEndedActivity(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	registerRainDevice(t, st, now)
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EndLiveActivityIfTokenMatches("lox-iphone", EventKindRain, "9988776655443322", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now.Add(2*time.Hour), 0); err != nil {
+		t.Fatal(err)
+	}
+	acts, _ := st.ListLiveActivitiesForDevice("lox-iphone")
+	if len(acts) != 1 || acts[0].State != "ended" {
+		t.Fatalf("auto token reopened ended row: %+v", acts)
+	}
+	// A manual pin and an origin-less upload from shipped apps still reopen it.
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "1122334455667788", "", nil, now.Add(3*time.Hour), 0); err != nil {
+		t.Fatal(err)
+	}
+	acts, _ = st.ListLiveActivitiesForDevice("lox-iphone")
+	if acts[0].State != "active" {
+		t.Fatalf("origin-less token should reactivate, got %+v", acts)
 	}
 }

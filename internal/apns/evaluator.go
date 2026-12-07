@@ -287,17 +287,19 @@ func snapshotForDevice(dev store.PushDevice, snap WeatherSnapshot) WeatherSnapsh
 	return out
 }
 
-// rainRateMMH is the rain rate averaged over RecentRainWindow. A tipping-bucket
-// gauge's instantaneous rate reads 0 between tips in light rain, so it is only
-// used when gauge history is unavailable.
+// rainRateMMH is the higher of the rain rate averaged over RecentRainWindow and
+// the instantaneous rate. A tipping-bucket gauge's instantaneous rate reads 0
+// between tips in light rain, and the average can be a partial lower bound
+// after a gauge gap, so neither alone decides.
 func rainRateMMH(snap WeatherSnapshot) float64 {
+	rate := 0.0
 	if snap.RecentRainMM != nil {
-		return *snap.RecentRainMM / RecentRainWindow.Hours()
+		rate = *snap.RecentRainMM / RecentRainWindow.Hours()
 	}
-	if snap.PrecipRate != nil {
-		return *snap.PrecipRate
+	if snap.PrecipRate != nil && *snap.PrecipRate > rate {
+		rate = *snap.PrecipRate
 	}
-	return 0
+	return rate
 }
 
 // holdsTrigger reports whether an auto-started activity's condition still

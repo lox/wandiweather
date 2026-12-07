@@ -269,9 +269,8 @@ final class WeatherStore {
                 guard states[kind.rawValue] == "ended" else { continue }
                 await ActivityTokenSync.shared.finishUploads(for: activity.id)
                 let (_, state) = weather.liveActivityPayload(for: kind, source: "local", now: now)
+                // The server already ended it; only the local card remains.
                 await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
-                // Re-end the server row after any token registration that was in flight.
-                await WandiAPIClient.shared.dismissLiveActivity(eventKind: kind)
             }
         }
 
@@ -285,16 +284,20 @@ final class WeatherStore {
     }
 
     func endAllLiveActivities(notifyServer: Bool = true) async {
+        var endedKinds: Set<WandiWeatherActivityAttributes.EventKind> = []
         for activity in Activity<WandiWeatherActivityAttributes>.activities
             where activity.activityState == .active || activity.activityState == .stale {
             // Let any token registration land before the dismissal, or it would reopen the row.
             await ActivityTokenSync.shared.finishUploads(for: activity.id)
             await activity.end(nil, dismissalPolicy: .immediate)
+            endedKinds.insert(activity.attributes.eventKind)
         }
         activeActivityKind = nil
         if notifyServer {
-            // Every kind: Emergency can run beside another watch.
-            await WandiAPIClient.shared.dismissLiveActivity(eventKind: nil)
+            // Only the kinds this phone ended: another watch may be starting.
+            for kind in endedKinds {
+                await WandiAPIClient.shared.dismissLiveActivity(eventKind: kind)
+            }
         }
     }
 

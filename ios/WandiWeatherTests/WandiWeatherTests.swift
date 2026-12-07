@@ -399,7 +399,8 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(rainDiffState.compactTrailingText, "30%")
         // A cached snapshot whose window has ended no longer says "this hour".
         let (_, expiredState) = rainDiff.liveActivityPayload(for: .rain, now: inWindow.addingTimeInterval(86_400))
-        XCTAssertEqual(expiredState.headline, "Rain has stopped")
+        XCTAssertEqual(expiredState.headline, "Rain Watch")
+        XCTAssertEqual(expiredState.subtitle, "Waiting for station data")
         XCTAssertNil(expiredState.scaleLabel)
     }
 

@@ -183,8 +183,8 @@ public extension WidgetResponse {
                 primary = ("Chance", "\(wet.chance)%")
                 scaleLabel = "Rain chance \(wet.chance)%"
                 scaleFraction = min(1.0, max(0.05, Double(wet.chance) / 100.0))
-            } else if current.precipToday == nil {
-                // No current observation, such as when the station is offline.
+            } else if current.precipToday == nil || now.timeIntervalSince(updatedAt) > 30 * 60 {
+                // No fresh observation, such as an offline station or a cached snapshot.
                 headline = "Rain Watch"
                 subtitle = "Waiting for station data"
                 symbol = "cloud.fill"

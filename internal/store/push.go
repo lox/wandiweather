@@ -464,6 +464,8 @@ func (s *Store) RecordAPNsFailure(deviceID, message string, at time.Time) error 
 // SetLiveActivityToken records the per-activity push token reported by iOS
 // once a Live Activity is running. Preserves existing origin ('auto' vs 'manual')
 // on token rotations or app relaunches unless explicitOrigin == "manual".
+// A token reported with explicitOrigin "auto" never reopens an ended row: the
+// server already ended that push-started activity, so a late upload is stale.
 func (s *Store) SetLiveActivityToken(deviceID, eventKind, token, explicitOrigin string, sandbox *bool, now time.Time, maxDevices int) error {
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -526,7 +528,8 @@ func (s *Store) SetLiveActivityToken(deviceID, eventKind, token, explicitOrigin 
 			started_at = CASE WHEN live_activities.state = 'ended' THEN excluded.started_at ELSE live_activities.started_at END,
 			condition_clear_since = CASE WHEN live_activities.state = 'active' THEN live_activities.condition_clear_since ELSE NULL END,
 			ended_at = NULL
-	`, deviceID, eventKind, token, insertOrigin, now.UTC(), now.UTC(), explicitOrigin)
+		WHERE NOT (? = 'auto' AND live_activities.state = 'ended')
+	`, deviceID, eventKind, token, insertOrigin, now.UTC(), now.UTC(), explicitOrigin, explicitOrigin)
 	if err != nil {
 		return fmt.Errorf("set live activity token: %w", err)
 	}
