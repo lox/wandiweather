@@ -58,13 +58,23 @@ func TestValidateObservation(t *testing.T) {
 			wantFlags: nil,
 		},
 		{
-			name: "zero wind/solar and 100% humidity boundaries - valid",
+			name: "lower sensor boundaries - valid",
 			obs: &models.Observation{
-				Humidity:       sql.NullInt64{Int64: 100, Valid: true},
-				WindDir:        sql.NullInt64{Int64: 360, Valid: true},
+				Humidity:       sql.NullInt64{Int64: 0, Valid: true},
+				WindDir:        sql.NullInt64{Int64: 0, Valid: true},
 				WindSpeed:      sql.NullFloat64{Float64: 0.0, Valid: true},
 				Pressure:       sql.NullFloat64{Float64: 900.0, Valid: true},
 				SolarRadiation: sql.NullFloat64{Float64: 0.0, Valid: true},
+			},
+			wantFlags: nil,
+		},
+		{
+			name: "upper sensor boundaries - valid",
+			obs: &models.Observation{
+				Humidity:  sql.NullInt64{Int64: 100, Valid: true},
+				WindDir:   sql.NullInt64{Int64: 360, Valid: true},
+				WindSpeed: sql.NullFloat64{Float64: 200.0, Valid: true},
+				Pressure:  sql.NullFloat64{Float64: 1100.0, Valid: true},
 			},
 			wantFlags: nil,
 		},
@@ -226,6 +236,12 @@ func TestParseForecastsPreservesDaypartRainTiming(t *testing.T) {
 	}
 	if !first.PrecipAmount.Valid || first.PrecipAmount.Float64 != 4.5 {
 		t.Fatalf("first.PrecipAmount = %+v, want aggregate 4.5", first.PrecipAmount)
+	}
+	if !first.TempMin.Valid || first.TempMin.Float64 != 15.0 {
+		t.Fatalf("first.TempMin = %+v, want 15.0", first.TempMin)
+	}
+	if !forecasts[1].TempMax.Valid || forecasts[1].TempMax.Float64 != 30.0 {
+		t.Fatalf("forecasts[1].TempMax = %+v, want 30.0", forecasts[1].TempMax)
 	}
 }
 

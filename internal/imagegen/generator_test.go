@@ -23,7 +23,7 @@ func TestNewGenerator_MissingAPIKey(t *testing.T) {
 }
 
 func TestGeneratorGenerate_UsesActiveModelAndDecodesPNG(t *testing.T) {
-	t.Parallel()
+	t.Setenv("OPENAI_API_KEY", "test-key")
 
 	wantBytes := []byte("\x89PNG\r\n\x1a\nfake-png-payload")
 	var gotReq struct {
@@ -56,14 +56,15 @@ func TestGeneratorGenerate_UsesActiveModelAndDecodesPNG(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	gen := &Generator{
-		client: openai.NewClient(
-			option.WithAPIKey("test-key"),
-			option.WithBaseURL(srv.URL),
-			option.WithMaxRetries(0),
-		),
-		model: defaultModel,
+	gen, err := NewGenerator()
+	if err != nil {
+		t.Fatalf("NewGenerator() error = %v", err)
 	}
+	gen.client = openai.NewClient(
+		option.WithAPIKey("test-key"),
+		option.WithBaseURL(srv.URL),
+		option.WithMaxRetries(0),
+	)
 
 	gotBytes, err := gen.Generate(
 		context.Background(),
