@@ -226,11 +226,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 	data.BaseCondition = forecast.ConditionClearCool
 	forecasts, err := s.store.GetLatestForecasts()
 	if err == nil {
-		var observedMax sql.NullFloat64
-		if data.TodayStats != nil {
-			observedMax = sql.NullFloat64{Float64: data.TodayStats.MaxTemp, Valid: data.TodayStats.MaxTempValid}
-		}
-		data.BaseCondition = currentCondition(forecasts, observedMax, data.PrecipRate, now, loc)
+		data.BaseCondition = s.currentConditionFrom(forecasts, now)
 		correctionStats, _ := s.store.GetAllCorrectionStats()
 		nowcaster := forecast.NewNowcaster(s.store, s.loc)
 		biasCorrector := forecast.NewBiasCorrector(s.store)

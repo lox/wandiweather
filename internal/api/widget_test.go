@@ -529,91 +529,148 @@ func TestCurrentConditionLabel_MatchesIconNotForecastText(t *testing.T) {
 // Regression: at 4:30 PM on 2026-12-06 WU's refetched day-0 narrative was the
 // night part, "Showers late at night. Low 16°C." with no max, and the hero and
 // widget said "Light Rain" with cloud.drizzle.fill while IWANDI25 read 36°,
-// 22% RH and no rain. Forecast text must not produce current rain, and the
-// banner request must resolve the same condition as the widget's key.
+// 22% RH and no rain. Forecast text must not produce current rain, only a
+// fresh station reading may, and the banner request must resolve the same
+// condition as the widget's key.
 func TestCurrentCondition_ForecastShowersDryStation(t *testing.T) {
 	t.Parallel()
 
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
+	for _, tt := range []struct {
+		name      string
+		obsAge    time.Duration
+		rainRate  float64
+		wantBase  forecast.WeatherCondition
+		wantLabel string
+	}{
+		{"dry station", 5 * time.Minute, 0, forecast.ConditionHot, "Hot"},
+		{"station raining", 5 * time.Minute, 1.2, forecast.ConditionLightRain, "Light Rain"},
+		{"stale station rain", 90 * time.Minute, 3, forecast.ConditionHot, "Hot"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db, err := sql.Open("sqlite", ":memory:")
+			if err != nil {
+				t.Fatalf("open db: %v", err)
+			}
+			defer db.Close()
+
+			loc, err := time.LoadLocation("Australia/Melbourne")
+			if err != nil {
+				t.Fatalf("load tz: %v", err)
+			}
+			st := store.New(db, loc)
+			if err := st.Migrate(); err != nil {
+				t.Fatalf("migrate: %v", err)
+			}
+
+			y, m, d := time.Now().In(loc).Date()
+			now := time.Date(y, m, d, 16, 30, 0, 0, loc)
+			todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+
+			if err := st.UpsertStation(models.Station{
+				StationID: "IWANDI25", Name: "Wandiligong", Elevation: 386,
+				ElevationTier: "valley_floor", IsPrimary: true, Active: true,
+			}); err != nil {
+				t.Fatalf("UpsertStation: %v", err)
+			}
+			if err := st.InsertObservation(models.Observation{
+				StationID:      "IWANDI25",
+				ObservedAt:     now.Add(-tt.obsAge).UTC(),
+				Temp:           sql.NullFloat64{Float64: 36, Valid: true},
+				Humidity:       sql.NullInt64{Int64: 22, Valid: true},
+				PrecipRate:     sql.NullFloat64{Float64: tt.rainRate, Valid: true},
+				PrecipTotal:    sql.NullFloat64{Float64: 0, Valid: true},
+				SolarRadiation: sql.NullFloat64{Float64: 636, Valid: true},
+			}); err != nil {
+				t.Fatalf("InsertObservation: %v", err)
+			}
+			if err := st.InsertForecast(models.Forecast{
+				Source:    "wu",
+				FetchedAt: now.Add(-10 * time.Minute).UTC(),
+				ValidDate: todayDate,
+				Narrative: sql.NullString{String: "Showers late at night. Low 16°C.", Valid: true},
+				TempMin:   sql.NullFloat64{Float64: 16, Valid: true},
+			}); err != nil {
+				t.Fatalf("InsertForecast: %v", err)
+			}
+
+			srv := NewServer(st, "8080", loc, nil, t.TempDir())
+			srv.now = func() time.Time { return now }
+
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/widget", nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET /api/widget status = %d, body=%s", w.Code, w.Body.String())
+			}
+			var got WidgetResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode /api/widget: %v", err)
+			}
+			if got.Condition.Base != string(tt.wantBase) || got.Condition.Label != tt.wantLabel {
+				t.Fatalf("condition = %+v, want %s / %s", got.Condition, tt.wantBase, tt.wantLabel)
+			}
+			raining := tt.wantBase == forecast.ConditionLightRain
+			if hasRain := strings.Contains(got.Condition.SFSymbol, "rain") || strings.Contains(got.Condition.SFSymbol, "drizzle"); hasRain != raining {
+				t.Fatalf("sf_symbol = %q, want rain symbol = %v", got.Condition.SFSymbol, raining)
+			}
+
+			// The banner handler resolves the condition on its own; with the
+			// widget's key seeded, a matching request is served as cacheable.
+			if err := srv.imageCache.Set(forecast.WeatherCondition(got.Condition.Key), []byte("png")); err != nil {
+				t.Fatalf("seed cache: %v", err)
+			}
+			w = httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/weather-image?k="+got.Condition.Key, nil))
+			if cc := w.Header().Get("Cache-Control"); w.Code != http.StatusOK || cc != "public, max-age=3600" {
+				t.Fatalf("weather-image status=%d Cache-Control=%q, want the widget key to match the banner condition", w.Code, cc)
+			}
+
+			w = httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/partials/current", nil))
+			if body := w.Body.String(); !strings.Contains(body, `<div class="hero-cond-main">`+tt.wantLabel+`</div>`) {
+				t.Fatalf("hero label missing %s:\n%s", tt.wantLabel, body)
+			}
+		})
 	}
-	defer db.Close()
+}
+
+// The observed max stands in for WU's max only in daylight, so a hot
+// afternoon doesn't keep the evening "Hot", and it never lowers the forecast.
+func TestCurrentCondition_ObservedMax(t *testing.T) {
+	t.Parallel()
 
 	loc, err := time.LoadLocation("Australia/Melbourne")
 	if err != nil {
 		t.Fatalf("load tz: %v", err)
 	}
-	st := store.New(db, loc)
-	if err := st.Migrate(); err != nil {
-		t.Fatalf("migrate: %v", err)
+	afternoon := time.Date(2026, 12, 6, 16, 30, 0, 0, loc)
+	lateEvening := time.Date(2026, 12, 6, 23, 0, 0, 0, loc)
+	wu := func(narrative string, max, min sql.NullFloat64) map[string][]models.Forecast {
+		return map[string][]models.Forecast{"wu": {{
+			Source: "wu", ValidDate: time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC),
+			Narrative: sql.NullString{String: narrative, Valid: true}, TempMax: max, TempMin: min,
+		}}}
 	}
+	v := func(f float64) sql.NullFloat64 { return sql.NullFloat64{Float64: f, Valid: true} }
+	none := sql.NullFloat64{}
 
-	y, m, d := time.Now().In(loc).Date()
-	now := time.Date(y, m, d, 16, 30, 0, 0, loc)
-	todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-
-	if err := st.UpsertStation(models.Station{
-		StationID: "IWANDI25", Name: "Wandiligong", Elevation: 386,
-		ElevationTier: "valley_floor", IsPrimary: true, Active: true,
-	}); err != nil {
-		t.Fatalf("UpsertStation: %v", err)
-	}
-	if err := st.InsertObservation(models.Observation{
-		StationID:      "IWANDI25",
-		ObservedAt:     now.Add(-5 * time.Minute).UTC(),
-		Temp:           sql.NullFloat64{Float64: 36, Valid: true},
-		Humidity:       sql.NullInt64{Int64: 22, Valid: true},
-		PrecipRate:     sql.NullFloat64{Float64: 0, Valid: true},
-		PrecipTotal:    sql.NullFloat64{Float64: 0, Valid: true},
-		SolarRadiation: sql.NullFloat64{Float64: 636, Valid: true},
-	}); err != nil {
-		t.Fatalf("InsertObservation: %v", err)
-	}
-	if err := st.InsertForecast(models.Forecast{
-		Source:    "wu",
-		FetchedAt: now.Add(-10 * time.Minute).UTC(),
-		ValidDate: todayDate,
-		Narrative: sql.NullString{String: "Showers late at night. Low 16°C.", Valid: true},
-		TempMin:   sql.NullFloat64{Float64: 16, Valid: true},
-	}); err != nil {
-		t.Fatalf("InsertForecast: %v", err)
-	}
-
-	srv := NewServer(st, "8080", loc, nil, t.TempDir())
-	srv.now = func() time.Time { return now }
-
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/widget", nil))
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET /api/widget status = %d, body=%s", w.Code, w.Body.String())
-	}
-	var got WidgetResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode /api/widget: %v", err)
-	}
-	if got.Condition.Base != string(forecast.ConditionHot) || got.Condition.Label != "Hot" {
-		t.Fatalf("condition = %+v, want hot / Hot", got.Condition)
-	}
-	if strings.Contains(got.Condition.SFSymbol, "rain") || strings.Contains(got.Condition.SFSymbol, "drizzle") {
-		t.Fatalf("sf_symbol = %q, want no rain symbol", got.Condition.SFSymbol)
-	}
-
-	// The banner handler resolves the condition on its own; with the widget's
-	// key seeded, a matching request is served as cacheable.
-	if err := srv.imageCache.Set(forecast.WeatherCondition(got.Condition.Key), []byte("png")); err != nil {
-		t.Fatalf("seed cache: %v", err)
-	}
-	w = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/weather-image?k="+got.Condition.Key, nil))
-	if cc := w.Header().Get("Cache-Control"); w.Code != http.StatusOK || cc != "public, max-age=3600" {
-		t.Fatalf("weather-image status=%d Cache-Control=%q, want the widget key to match the banner condition", w.Code, cc)
-	}
-
-	w = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/partials/current", nil))
-	if body := w.Body.String(); !strings.Contains(body, `<div class="hero-cond-main">Hot</div>`) {
-		t.Fatalf("hero label missing Hot:\n%s", body)
+	for _, tt := range []struct {
+		name        string
+		forecasts   map[string][]models.Forecast
+		observedMax sql.NullFloat64
+		now         time.Time
+		want        forecast.WeatherCondition
+	}{
+		{"afternoon, WU dropped max", wu("Generally clear.", none, v(16)), v(36), afternoon, forecast.ConditionHot},
+		{"late evening after a hot day", wu("Generally clear.", none, v(16)), v(36), lateEvening, forecast.ConditionClearCool},
+		{"observed below forecast keeps forecast", wu("Sunny.", v(30), v(14)), v(22), afternoon, forecast.ConditionClearWarm},
+		{"observed above forecast", wu("Sunny.", v(30), v(14)), v(35.5), afternoon, forecast.ConditionHot},
+		{"frost from forecast min", wu("Sunny.", v(12), v(1)), v(18), afternoon, forecast.ConditionFrost},
+	} {
+		if got := currentCondition(tt.forecasts, tt.observedMax, 0, tt.now, loc); got != tt.want {
+			t.Errorf("%s: currentCondition = %s, want %s", tt.name, got, tt.want)
+		}
 	}
 }
 
