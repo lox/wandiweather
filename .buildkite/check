@@ -3,7 +3,6 @@ set -euo pipefail
 
 # setup-go installs Go and mise installs staticcheck; do not auto-install unrelated tools from mise.toml.
 export MISE_AUTO_INSTALL=false
-export MISE_TASK_RUN_AUTO_INSTALL=false
 export GOCACHE=~/.cache/go-build
 export GOMODCACHE=~/.cache/go-mod
 export STATICCHECK_CACHE=~/.cache/staticcheck
@@ -17,8 +16,55 @@ if ! buildkite-agent cache restore --name go_mod --name go_build; then
   mkdir -p "$GOCACHE" "$GOMODCACHE" "$STATICCHECK_CACHE"
 fi
 
-echo "+++ :go: Run checks"
-mise run check
+tmpdir=$(mktemp -d)
+test_pid=""
+lint_pid=""
+cleanup() {
+  if [[ -n "$test_pid" ]]; then kill "$test_pid" 2>/dev/null || true; fi
+  if [[ -n "$lint_pid" ]]; then kill "$lint_pid" 2>/dev/null || true; fi
+  rm -rf "$tmpdir"
+}
+trap cleanup EXIT
+
+test_log="$tmpdir/test.log"
+lint_log="$tmpdir/lint.log"
+
+# go test -vet=all compiles and vets every package including ./cmd/wandiweather,
+# and build-image compiles the production binary; overlap test and staticcheck across the 4 vCPUs.
+go test -trimpath -vet=all ./... >"$test_log" 2>&1 &
+test_pid=$!
+
+staticcheck ./... >"$lint_log" 2>&1 &
+lint_pid=$!
+
+test_status=0
+wait "$test_pid" || test_status=$?
+test_pid=""
+
+lint_status=0
+wait "$lint_pid" || lint_status=$?
+lint_pid=""
+
+if (( test_status == 0 )); then
+  echo "--- :go: go test -trimpath -vet=all ./..."
+else
+  echo "+++ :go: go test -trimpath -vet=all ./... (exit $test_status)"
+fi
+cat "$test_log"
+
+if (( lint_status == 0 )); then
+  echo "--- :go: staticcheck ./..."
+else
+  echo "+++ :go: staticcheck ./... (exit $lint_status)"
+fi
+cat "$lint_log"
+
+if (( test_status != 0 )); then
+  exit "$test_status"
+fi
+if (( lint_status != 0 )); then
+  exit "$lint_status"
+fi
 
 # Cluster cache policy allows only default-branch builds to save; skip archiving on branches/PRs.
 if [[ "${BUILDKITE_BRANCH:-}" == "${BUILDKITE_PIPELINE_DEFAULT_BRANCH:-main}" && "${BUILDKITE_PULL_REQUEST:-false}" == false ]]; then
