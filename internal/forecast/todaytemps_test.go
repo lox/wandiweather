@@ -562,8 +562,8 @@ func TestComputeTodayTemps_Dec7(t *testing.T) {
 		},
 		{
 			// Without hourly data, BOM 4° warmer than WU marks the night.
-			name: "Dec 7 cloudy night without hourly data: BOM well above WU",
-			input: TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats, Hour: 3},
+			name:    "Dec 7 cloudy night without hourly data: BOM well above WU",
+			input:   TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats, Hour: 3},
 			wantMax: 22, wantMin: 11,
 		},
 		{
@@ -578,6 +578,14 @@ func TestComputeTodayTemps_Dec7(t *testing.T) {
 			input: TodayTempInput{WUForecast: dec8WU, BOMForecast: dec8BOM, CorrectionStats: stats,
 				NightHours: NightHoursFor(oneShower, dec8), Hour: 3},
 			wantMin: 3,
+		},
+		{
+			// A still-warm morning ahead of a front doesn't put the low above
+			// the high before the daytime max starts at 9 AM.
+			name: "8 AM ahead of a front: observed min above the high keeps the forecast low",
+			input: TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats,
+				ObservedMin: 24, ObservedMinValid: true, MorningLowPassed: true, Hour: 8},
+			wantMax: 22, wantMin: 11,
 		},
 		{
 			// After the low, a colder observation than forecast shows too.

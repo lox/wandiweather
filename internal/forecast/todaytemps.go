@@ -26,8 +26,8 @@ type TodayTempInput struct {
 	// ObservedMin is today's lowest reading since midnight.
 	ObservedMin      float64
 	ObservedMinValid bool
-	// MorningLowPassed replaces the forecast low with ObservedMin; see
-	// MorningLowPassed.
+	// MorningLowPassed replaces the forecast low with ObservedMin: today's
+	// low has passed (MorningLowPassed) and the station read through it.
 	MorningLowPassed bool
 	// NightHours are the BOM hourly periods for the night before today's
 	// low, from NightHoursFor.
@@ -67,7 +67,10 @@ type TempExplanation struct {
 	MinBiasFallback bool // true if fallback day was used
 	MinCloudyNight  bool // cloudy or wet night: the warmer raw low, uncorrected
 	MinObserved     bool // the morning low has passed: MinFinal is observed
-	MinFinal        float64
+	// MinForecast is the forecast low before observations replace or cap
+	// it, which accuracy tracking logs.
+	MinForecast float64
+	MinFinal    float64
 }
 
 // BiasLookupResult contains the bias correction and metadata about how it was determined.
@@ -308,14 +311,23 @@ func ComputeTodayTemps(input TodayTempInput) TodayTempResult {
 		exp.MinFinal = result.TempMin
 	}
 
+	exp.MinForecast = result.TempMin
+
 	// Once the morning low has passed, today's low is the observed one, warmer
-	// or colder than forecast. Before that the observed min is a ceiling
-	// (can't predict higher than what we've already seen).
-	if input.ObservedMinValid && (input.MorningLowPassed || (result.HaveMin && input.ObservedMin < result.TempMin)) {
-		result.TempMin = math.Round(input.ObservedMin)
+	// or colder than forecast, unless a still-warm morning would put it above
+	// today's high (a front still to come); the daytime max fixes that from
+	// 9 AM. Otherwise the observed min is a ceiling (can't predict higher
+	// than what we've already seen).
+	observedMin := math.Round(input.ObservedMin)
+	switch {
+	case input.ObservedMinValid && input.MorningLowPassed && (!result.HaveMax || observedMin <= result.TempMax):
+		result.TempMin = observedMin
 		result.HaveMin = true
 		exp.MinFinal = result.TempMin
-		exp.MinObserved = input.MorningLowPassed
+		exp.MinObserved = true
+	case result.HaveMin && input.ObservedMinValid && input.ObservedMin < result.TempMin:
+		result.TempMin = observedMin
+		exp.MinFinal = result.TempMin
 	}
 
 	return result
@@ -335,6 +347,16 @@ const BOMDayStartHour = 9
 // from 9 AM at the latest, until midnight.
 func MorningLowPassed(now time.Time) bool {
 	return now.Hour() >= BOMDayStartHour || GetTimeOfDay(now.Add(-time.Hour)) == TimeDay
+}
+
+// Sunrise returns sunrise at Wandiligong on t's local date, to the minute.
+func Sunrise(t time.Time) time.Time {
+	y, m, d := t.Date()
+	at := time.Date(y, m, d, 3, 0, 0, 0, t.Location())
+	for i := 0; i < 8*60 && GetTimeOfDay(at) != TimeDay; i++ {
+		at = at.Add(time.Minute)
+	}
+	return at
 }
 
 // NightHoursFor returns the hours from local midnight to 9 AM on day's
