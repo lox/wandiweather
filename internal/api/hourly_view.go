@@ -17,11 +17,16 @@ const (
 	hourlyRainBottomY     = 136.0
 	hourlyRainMaxH        = 36.0
 	hourlyAxisLabelY      = 152.0
+
+	// hourlyForecastMaxAge is how old the BOM hourly fetch may get before the
+	// card and /api/hourly mark it stale. It normally refreshes every hour.
+	hourlyForecastMaxAge = 3 * time.Hour
 )
 
 // HourlyPartialData holds server-rendered chart geometry and summaries for /partials/hourly.
 type HourlyPartialData struct {
 	HasData        bool
+	Stale          bool
 	Title          string
 	SourceMeta     string
 	SummaryReadout string
@@ -255,10 +260,14 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 	sourceMeta := "BOM Wandiligong"
 	if data.FetchedAt != nil {
 		sourceMeta = fmt.Sprintf("BOM · %s", data.FetchedAt.Format("3:04 PM"))
+		if data.Stale {
+			sourceMeta = fmt.Sprintf("BOM · not updated since %s", data.FetchedAt.Format("Mon 3:04 PM"))
+		}
 	}
 
 	return HourlyPartialData{
 		HasData:        true,
+		Stale:          data.Stale,
 		Title:          fmt.Sprintf("Next %d Hours", n),
 		SourceMeta:     sourceMeta,
 		SummaryReadout: summary,
