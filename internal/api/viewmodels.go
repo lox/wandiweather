@@ -122,6 +122,7 @@ type HourlyForecastData struct {
 	LocationID   string                `json:"location_id"`
 	LocationName string                `json:"location_name"`
 	FetchedAt    *time.Time            `json:"fetched_at,omitempty"`
+	Stale        bool                  `json:"stale"`
 	Hours        []HourlyForecastPoint `json:"hours"`
 }
 
@@ -287,9 +288,18 @@ type DataPageData struct {
 
 // HealthStatus represents the health check response.
 type HealthStatus struct {
-	Status   string          `json:"status"`
-	Stations []StationHealth `json:"stations"`
-	Errors   []string        `json:"errors,omitempty"`
+	Status    string                 `json:"status"`
+	Stations  []StationHealth        `json:"stations"`
+	Forecasts []ForecastSourceHealth `json:"forecasts"`
+	Errors    []string               `json:"errors,omitempty"`
+}
+
+// ForecastSourceHealth reports how fresh one displayed forecast source is.
+type ForecastSourceHealth struct {
+	Source      string    `json:"source"`
+	LastFetched time.Time `json:"last_fetched"`
+	AgeMinutes  int       `json:"age_minutes"`
+	Stale       bool      `json:"stale"`
 }
 
 // StationHealth represents the health of a single station.

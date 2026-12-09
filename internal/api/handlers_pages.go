@@ -461,6 +461,31 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		health.Stations = append(health.Stations, sh)
 	}
 
+	// A BOM outage leaves old forecasts on screen, so alarm once a source
+	// has missed its refresh by about two hours.
+	for _, src := range []struct {
+		source string
+		maxAge time.Duration
+	}{
+		{liveBOMHourlyForecastSource, 3 * time.Hour}, // fetched hourly at :05
+		{liveBOMForecastSource, 8 * time.Hour},       // fetched with WU at 5 and 11, AM and PM
+	} {
+		fetchedAt, err := s.store.LatestForecastFetch(src.source)
+		if err != nil {
+			health.Errors = append(health.Errors, src.source+": "+err.Error())
+			continue
+		}
+		fh := ForecastSourceHealth{Source: src.source, LastFetched: fetchedAt, AgeMinutes: -1, Stale: true}
+		if !fetchedAt.IsZero() {
+			fh.AgeMinutes = int(now.Sub(fetchedAt).Minutes())
+			fh.Stale = now.Sub(fetchedAt) > src.maxAge
+		}
+		if fh.Stale {
+			health.Status = "degraded"
+		}
+		health.Forecasts = append(health.Forecasts, fh)
+	}
+
 	if len(health.Errors) > 0 {
 		health.Status = "error"
 	}

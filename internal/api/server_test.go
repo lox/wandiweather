@@ -56,6 +56,128 @@ func insertObservation(t *testing.T, s *store.Store, stationID string, observedA
 	}
 }
 
+// insertForecastFetch stores one hourly period for source, as a fetch at fetchedAt would.
+func insertForecastFetch(t *testing.T, s *store.Store, source string, fetchedAt, start time.Time, temp float64) {
+	t.Helper()
+	if err := s.InsertForecastPeriod(models.ForecastPeriod{
+		Source:       source,
+		FetchedAt:    fetchedAt,
+		ValidDate:    time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC),
+		Period:       "hourly",
+		PeriodStart:  start,
+		PeriodEnd:    start.Add(time.Hour),
+		LocationID:   sql.NullString{String: "r32wbd", Valid: true},
+		RawPeriodKey: start.Format(time.RFC3339),
+		Components: []models.ForecastComponent{{
+			Metric: models.ForecastMetricTemperature,
+			Value:  sql.NullFloat64{Float64: temp, Valid: true},
+			Unit:   sql.NullString{String: models.ForecastUnitCelsius, Valid: true},
+		}},
+	}); err != nil {
+		t.Fatalf("insert %s forecast: %v", source, err)
+	}
+}
+
+func TestHealthEndpoint_DegradesWhenBOMForecastIsStale(t *testing.T) {
+	t.Parallel()
+
+	s, loc := setupTestStore(t)
+	if err := s.UpsertStation(models.Station{StationID: "PRIMARY", Name: "Primary", ElevationTier: "valley_floor", IsPrimary: true, Active: true}); err != nil {
+		t.Fatalf("upsert primary station: %v", err)
+	}
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC) // 8 PM Melbourne
+	insertObservation(t, s, "PRIMARY", now.Add(-5*time.Minute), 12)
+	// Dec 9 outage: hourly stuck at 13:05 local (02:05Z), daily at 11 AM (00:00Z).
+	// Daily is 9h old, past its 8h allowance; hourly is about 7h old.
+	insertForecastFetch(t, s, "bom_hourly_api", time.Date(2026, 12, 9, 2, 5, 0, 0, time.UTC), now.Add(time.Hour), 20)
+	insertForecastFetch(t, s, "bom_daily_api", time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC), now.Add(time.Hour), 20)
+
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+	get := func() (int, api.HealthStatus) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/health", nil))
+		var health api.HealthStatus
+		if err := json.NewDecoder(w.Body).Decode(&health); err != nil {
+			t.Fatalf("decode health response: %v", err)
+		}
+		return w.Code, health
+	}
+	stale := func(health api.HealthStatus) map[string]bool {
+		out := map[string]bool{}
+		for _, f := range health.Forecasts {
+			out[f.Source] = f.Stale
+		}
+		return out
+	}
+
+	srv.SetNowFunc(func() time.Time { return now })
+	code, health := get()
+	if code != http.StatusServiceUnavailable || health.Status != "degraded" {
+		t.Fatalf("outage: got %d %q, want 503 degraded", code, health.Status)
+	}
+	if got := stale(health); !got["bom_hourly_api"] || !got["bom_daily_api"] {
+		t.Fatalf("outage: stale = %v, want both BOM sources stale", got)
+	}
+
+	// 2h50m-old hourly and 4h55m-old daily are fine.
+	srv.SetNowFunc(func() time.Time { return time.Date(2026, 12, 9, 4, 55, 0, 0, time.UTC) })
+	code, health = get()
+	if got := stale(health); got["bom_hourly_api"] || got["bom_daily_api"] {
+		t.Fatalf("within allowance: stale = %v, want neither stale", got)
+	}
+	if code != http.StatusOK || health.Status != "ok" {
+		t.Fatalf("within allowance: got %d %q, want 200 ok", code, health.Status)
+	}
+
+	// Each source has its own allowance: 5h50m-old hourly is stale, 7h55m-old daily is not.
+	srv.SetNowFunc(func() time.Time { return time.Date(2026, 12, 9, 7, 55, 0, 0, time.UTC) })
+	code, health = get()
+	if got := stale(health); !got["bom_hourly_api"] || got["bom_daily_api"] {
+		t.Fatalf("hourly 5h50m, daily 7h55m old: stale = %v, want only bom_hourly_api", got)
+	}
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("hourly 5h50m old: got %d, want 503", code)
+	}
+}
+
+func TestHourly_MarksStaleBOMFetch(t *testing.T) {
+	t.Parallel()
+
+	s, _ := setupTestStore(t)
+	mel, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Melbourne timezone: %v", err)
+	}
+	srv := api.NewServer(s, "8080", mel, nil, t.TempDir())
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC) // Wed 8 PM Melbourne
+	srv.SetNowFunc(func() time.Time { return now })
+	fetchedAt := time.Date(2026, 12, 9, 2, 5, 0, 0, time.UTC) // Wed 1:05 PM Melbourne
+	for i := 0; i < 3; i++ {
+		insertForecastFetch(t, s, "bom_hourly_api", fetchedAt, now.Add(time.Duration(i)*time.Hour), float64(18-i))
+	}
+
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/hourly", nil))
+	var resp api.HourlyForecastData
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode /api/hourly: %v", err)
+	}
+	if !resp.Stale || len(resp.Hours) != 3 {
+		t.Fatalf("/api/hourly stale = %v with %d hours, want stale with 3 hours", resp.Stale, len(resp.Hours))
+	}
+
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/hourly", nil))
+	body := w.Body.String()
+	if !strings.Contains(body, "BOM · not updated since Wed 1:05 PM") {
+		t.Fatalf("/partials/hourly missing stale label:\n%s", body)
+	}
+	if strings.Contains(body, "BOM · 1:05 PM") {
+		t.Fatal("/partials/hourly still shows the stale fetch as current")
+	}
+}
+
 func TestHealthEndpoint_IgnoresStaleAuxiliaryStation(t *testing.T) {
 	t.Parallel()
 
@@ -70,6 +192,8 @@ func TestHealthEndpoint_IgnoresStaleAuxiliaryStation(t *testing.T) {
 	now := time.Now().UTC()
 	insertObservation(t, s, "PRIMARY", now.Add(-5*time.Minute), 12)
 	insertObservation(t, s, "AUX", now.Add(-2*time.Hour), 22)
+	insertForecastFetch(t, s, "bom_hourly_api", now.Add(-55*time.Minute), now.Add(time.Hour), 20)
+	insertForecastFetch(t, s, "bom_daily_api", now.Add(-5*time.Hour), now.Add(time.Hour), 20)
 
 	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
 	req := httptest.NewRequest("GET", "/health", nil)
@@ -894,6 +1018,9 @@ func TestAPIHourlyEndpoint(t *testing.T) {
 	}
 	if resp.FetchedAt == nil || !resp.FetchedAt.Equal(wandiFetched) {
 		t.Fatalf("FetchedAt = %v, want %v", resp.FetchedAt, wandiFetched)
+	}
+	if resp.Stale {
+		t.Fatal("Stale = true for a fetch under 75 minutes old, want false")
 	}
 	if len(resp.Hours) != 2 {
 		t.Fatalf("len(Hours) = %d, want 2", len(resp.Hours))

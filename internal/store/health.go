@@ -1,8 +1,26 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
 	"time"
 )
+
+// LatestForecastFetch returns when the newest forecast from source was
+// fetched, or the zero time when there is none.
+func (s *Store) LatestForecastFetch(source string) (time.Time, error) {
+	var fetchedAt time.Time
+	err := s.db.QueryRow(`
+		SELECT fetched_at FROM forecast_periods
+		WHERE source = ?
+		ORDER BY fetched_at DESC
+		LIMIT 1
+	`, source).Scan(&fetchedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return fetchedAt, err
+}
 
 // DataHealthStats contains data quality metrics for the /data page.
 type DataHealthStats struct {

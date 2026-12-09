@@ -2,7 +2,7 @@
 <div class="card hourly-card" data-default-readout="{{.SummaryReadout}}">
     <div class="card-head">
         <span class="card-title">{{.Title}}</span>
-        <span class="card-meta">{{.SourceMeta}}</span>
+        <span class="card-meta"{{if .Stale}} style="color: color-mix(in srgb, #b45309 85%, var(--text)); font-weight: 600;"{{end}}>{{.SourceMeta}}</span>
     </div>
     <div class="hourly-readout" aria-live="polite">{{.SummaryReadout}}</div>
     <div class="hourly-chart-wrap">

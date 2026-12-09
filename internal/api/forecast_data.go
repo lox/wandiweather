@@ -456,6 +456,7 @@ func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecas
 		if i == 0 {
 			fetchedAt := period.FetchedAt.In(s.loc)
 			data.FetchedAt = &fetchedAt
+			data.Stale = now.Sub(fetchedAt) > hourlyForecastMaxAge
 		}
 		data.Hours = append(data.Hours, buildHourlyForecastPoint(period, s.loc))
 	}
