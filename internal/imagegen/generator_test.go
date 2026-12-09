@@ -15,28 +15,15 @@ import (
 	"github.com/openai/openai-go/v3/option"
 )
 
-func TestNewGenerator(t *testing.T) {
-	t.Run("missing api key", func(t *testing.T) {
-		t.Setenv("OPENAI_API_KEY", "")
-		if _, err := NewGenerator(); err == nil {
-			t.Fatal("NewGenerator() error = nil, want non-nil")
-		}
-	})
-
-	t.Run("uses active default model", func(t *testing.T) {
-		t.Setenv("OPENAI_API_KEY", "test-key")
-		gen, err := NewGenerator()
-		if err != nil {
-			t.Fatalf("NewGenerator() error = %v", err)
-		}
-		if gen.model != "gpt-image-2.6-flare" {
-			t.Fatalf("gen.model = %q, want %q", gen.model, "gpt-image-2.6-flare")
-		}
-	})
+func TestNewGenerator_MissingAPIKey(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	if _, err := NewGenerator(); err == nil {
+		t.Fatal("NewGenerator() error = nil, want non-nil")
+	}
 }
 
 func TestGeneratorGenerate_UsesActiveModelAndDecodesPNG(t *testing.T) {
-	t.Parallel()
+	t.Setenv("OPENAI_API_KEY", "test-key")
 
 	wantBytes := []byte("\x89PNG\r\n\x1a\nfake-png-payload")
 	var gotReq struct {
@@ -69,14 +56,15 @@ func TestGeneratorGenerate_UsesActiveModelAndDecodesPNG(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	gen := &Generator{
-		client: openai.NewClient(
-			option.WithAPIKey("test-key"),
-			option.WithBaseURL(srv.URL),
-			option.WithMaxRetries(0),
-		),
-		model: defaultModel,
+	gen, err := NewGenerator()
+	if err != nil {
+		t.Fatalf("NewGenerator() error = %v", err)
 	}
+	gen.client = openai.NewClient(
+		option.WithAPIKey("test-key"),
+		option.WithBaseURL(srv.URL),
+		option.WithMaxRetries(0),
+	)
 
 	gotBytes, err := gen.Generate(
 		context.Background(),

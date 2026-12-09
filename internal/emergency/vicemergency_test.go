@@ -1,44 +1,6 @@
 package emergency
 
-import (
-	"context"
-	"testing"
-	"time"
-)
-
-func TestClient_Fetch(t *testing.T) {
-	// Integration test - requires network
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
-	client := NewClient(-36.794, 146.977, DefaultRadiusKM, DefaultFireDistrict, nil)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	feed, err := client.Fetch(ctx)
-	if err != nil {
-		t.Fatalf("Fetch failed: %v", err)
-	}
-
-	t.Logf("Fetched %d alerts within %.0fkm of Wandiligong", len(feed.Alerts), DefaultRadiusKM)
-	for _, a := range feed.Alerts {
-		t.Logf("  [%s] %s - %s (%.1fkm)", a.SeverityName(), a.Category, a.Location, a.Distance)
-	}
-
-	if len(feed.FireDanger) == 0 {
-		t.Fatal("Expected at least one fire danger forecast day")
-	}
-	t.Logf("Fetched %d fire danger forecasts for %s district", len(feed.FireDanger), DefaultFireDistrict)
-	for _, f := range feed.FireDanger {
-		tfb := ""
-		if f.TotalFireBan {
-			tfb = " [TOTAL FIRE BAN]"
-		}
-		t.Logf("  %s: %s%s", f.Date.Format("Mon 02 Jan"), f.Rating, tfb)
-	}
-}
+import "testing"
 
 func TestHaversine(t *testing.T) {
 	// Wandiligong to Melbourne (approx 210km)
@@ -76,5 +38,3 @@ func TestParseSeverity(t *testing.T) {
 		}
 	}
 }
-
-

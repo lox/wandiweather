@@ -87,6 +87,13 @@ fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --daily"
 - All ingest operations log to `ingest_runs` for auditing
 - Raw API payloads stored compressed for ML training/debugging
 
+## Testing
+
+- Before adding a test, name the observable behavior it protects, a credible regression it catches, and an expected result justified independently of the implementation.
+- Write small, fast, deterministic unit tests using in-memory SQLite and `httptest` rather than live upstream APIs; use integration or E2E tests when isolated tests cannot establish the interaction.
+- Assert contracts and externally visible outcomes rather than internal structure, and never duplicate production logic in test expectations or mocks.
+- Delete temporary development scaffolding before committing, and never delete or weaken a failing test just to pass CI.
+
 ## Scheduling
 
 Forecast fetching uses `robfig/cron` for fixed-time collection (Melbourne timezone):

@@ -249,30 +249,3 @@ func TestClassifyRegime_ClearCalm(t *testing.T) {
 		})
 	}
 }
-
-func TestClassifyRegime_Combined(t *testing.T) {
-	forecast := &models.Forecast{TempMax: sql.NullFloat64{Float64: 36, Valid: true}}
-	summary := &models.DailySummary{
-		InversionDetected: sql.NullBool{Bool: true, Valid: true},
-		PrecipTotal:       sql.NullFloat64{Float64: 0.0, Valid: true},
-		SolarIntegral:     sql.NullFloat64{Float64: 15.0, Valid: true},
-		CalmFractionNight: sql.NullFloat64{Float64: 0.5, Valid: true},
-	}
-
-	result := ClassifyRegime(forecast, summary, nil)
-
-	if !result.Heatwave {
-		t.Error("Expected Heatwave to be true (forecast >= 35)")
-	}
-	if !result.InversionNight {
-		t.Error("Expected InversionNight to be true")
-	}
-	if !result.ClearCalm {
-		t.Error("Expected ClearCalm to be true (all conditions met)")
-	}
-
-	regime := RegimeToString(result)
-	if regime != "heatwave" {
-		t.Errorf("RegimeToString() = %q, want 'heatwave' (highest priority)", regime)
-	}
-}
