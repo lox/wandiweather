@@ -125,18 +125,18 @@ func TestAPIWidget_ReturnsFlatPayload(t *testing.T) {
 		t.Fatalf("UpsertAlert: %v", err)
 	}
 
-	// Seed 2 BOM hourly forecast points.
+	// Seed 2 Open-Meteo ECMWF hourly forecast points.
 	for i := range 2 {
 		start := now.UTC().Truncate(time.Hour).Add(time.Duration(i) * time.Hour)
 		if err := st.InsertForecastPeriod(models.ForecastPeriod{
-			Source:        "bom_hourly_api",
+			Source:        "open_meteo_ecmwf_ifs",
 			FetchedAt:     now.Add(-15 * time.Minute).UTC(),
 			ValidDate:     time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC),
 			DayOfForecast: 0,
 			Period:        "hourly",
 			PeriodStart:   start,
 			PeriodEnd:     start.Add(time.Hour),
-			LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+			LocationID:    sql.NullString{String: "-36.794,146.977", Valid: true},
 			RawPeriodKey:  start.Format(time.RFC3339),
 			Components: []models.ForecastComponent{
 				{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: 6.0 + float64(i), Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
@@ -378,17 +378,17 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		t.Fatalf("InsertForecast tomorrow: %v", err)
 	}
 
-	// BOM hourly forecast point with UV.
+	// Live hourly forecast point with UV.
 	hourStart := now.UTC().Truncate(time.Hour)
 	if err := st.InsertForecastPeriod(models.ForecastPeriod{
-		Source:        "bom_hourly_api",
+		Source:        "open_meteo_ecmwf_ifs",
 		FetchedAt:     now.Add(-15 * time.Minute).UTC(),
 		ValidDate:     todayDate,
 		DayOfForecast: 0,
 		Period:        "hourly",
 		PeriodStart:   hourStart,
 		PeriodEnd:     hourStart.Add(time.Hour),
-		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+		LocationID:    sql.NullString{String: "-36.794,146.977", Valid: true},
 		RawPeriodKey:  hourStart.Format(time.RFC3339),
 		Components: []models.ForecastComponent{
 			{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: 23.0, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},

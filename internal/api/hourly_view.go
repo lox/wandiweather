@@ -18,30 +18,34 @@ const (
 	hourlyRainMaxH        = 36.0
 	hourlyAxisLabelY      = 152.0
 
-	// hourlyForecastMaxAge is how old the BOM hourly fetch may get before the
-	// card and /api/hourly mark it stale. It normally refreshes every hour.
-	hourlyForecastMaxAge = 3 * time.Hour
+	// hourlyForecastMaxAge is how old the live hourly fetch may get before the
+	// card, /api/hourly, and /health mark it stale. Open-Meteo ECMWF IFS runs
+	// every 6 hours with up to an 8-hour gap between published runs, so 14 hours
+	// avoids false alarms while catching a missed pair of cycles.
+	hourlyForecastMaxAge = 14 * time.Hour
 )
 
 // HourlyPartialData holds server-rendered chart geometry and summaries for /partials/hourly.
 type HourlyPartialData struct {
-	HasData        bool
-	Stale          bool
-	Title          string
-	SourceMeta     string
-	SummaryReadout string
-	ViewBox        string
-	ViewHeight     float64
-	RainBaselineY  float64
-	AxisLabelY     float64
-	TempLinePath   string
-	TempAreaPath   string
-	Points         []HourlyChartPoint
-	RainBlocks     []HourlyRainBlock
-	WetBlocks      []HourlyRainBlock
-	AxisTicks      []HourlyAxisTick
-	Callouts       []HourlyTempCallout
-	MidnightX      *float64
+	HasData             bool
+	Stale               bool
+	Title               string
+	SourceMeta          string
+	SummaryReadout      string
+	RainWindowLabel     string
+	RainWindowAriaLabel string
+	ViewBox             string
+	ViewHeight          float64
+	RainBaselineY       float64
+	AxisLabelY          float64
+	TempLinePath        string
+	TempAreaPath        string
+	Points              []HourlyChartPoint
+	RainBlocks          []HourlyRainBlock
+	WetBlocks           []HourlyRainBlock
+	AxisTicks           []HourlyAxisTick
+	Callouts            []HourlyTempCallout
+	MidnightX           *float64
 }
 
 // HourlyChartPoint represents one hour plotted along the chart X axis.
@@ -138,13 +142,24 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 		return hourlyTempBottomY - ratio*(hourlyTempBottomY-hourlyTempTopY)
 	}
 
-	// Group contiguous hours sharing BOM's 3-hour rain window.
-	blocks := make([]HourlyRainBlock, 0, (n/3)+2)
+	precipWindowHours := bomPrecipWindowHours
+	if data.Source != "" && data.Source != liveBOMHourlyForecastSource {
+		precipWindowHours = 1
+	}
+	for _, h := range hours {
+		if h.PrecipWindowHours > 0 {
+			precipWindowHours = h.PrecipWindowHours
+			break
+		}
+	}
+
+	// Group contiguous hours sharing one precipitation window (1h for Open-Meteo, 3h for BOM).
+	blocks := make([]HourlyRainBlock, 0, (n/precipWindowHours)+2)
 	hourBlockIdx := make([]int, n)
 	for i := 0; i < n; {
-		winKey := hourlyWindowKey(hours[i])
+		winKey := hourlyWindowKey(hours[i], precipWindowHours)
 		j := i + 1
-		for j < n && hourlyWindowKey(hours[j]) == winKey {
+		for j < n && hourlyWindowKey(hours[j], precipWindowHours) == winKey {
 			j++
 		}
 
@@ -184,7 +199,7 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 		barY := hourlyRainBottomY - barH
 
 		label := formatRainWindowLabel(hours[i].Time, hours[i].PrecipWindowEnd, hours[j-1].Time.Add(time.Hour), i == 0)
-		readout := buildRainBlockReadout(label, chance, amountDisplay, hasAmount)
+		readout := buildRainBlockReadout(label, chance, amountDisplay, hasAmount, precipWindowHours)
 
 		blockIdx := len(blocks)
 		for k := i; k < j; k++ {
@@ -256,33 +271,34 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 		}
 	}
 
-	summary := buildHourlySummary(hasAnyTemp, minTemp, maxTemp, len(wetBlocks) > 0, peakChance, peakAmount)
-	sourceMeta := "BOM Wandiligong"
-	if data.FetchedAt != nil {
-		sourceMeta = fmt.Sprintf("BOM · %s", data.FetchedAt.Format("3:04 PM"))
-		if data.Stale {
-			sourceMeta = fmt.Sprintf("BOM · not updated since %s", data.FetchedAt.Format("Mon 3:04 PM"))
-		}
+	summary := buildHourlySummary(hasAnyTemp, minTemp, maxTemp, len(wetBlocks) > 0, peakChance, peakAmount, precipWindowHours)
+	sourceMeta := formatHourlySourceMeta(data.Source, data.FetchedAt, data.Stale)
+	rainWindowLabel := fmt.Sprintf("%dh rain", precipWindowHours)
+	rainWindowAriaLabel := fmt.Sprintf("%d-hour rain windows", precipWindowHours)
+	if precipWindowHours == 1 {
+		rainWindowAriaLabel = "Hourly rain windows"
 	}
 
 	return HourlyPartialData{
-		HasData:        true,
-		Stale:          data.Stale,
-		Title:          fmt.Sprintf("Next %d Hours", n),
-		SourceMeta:     sourceMeta,
-		SummaryReadout: summary,
-		ViewBox:        fmt.Sprintf("0 0 %.0f %.0f", hourlyChartViewWidth, hourlyChartViewHeight),
-		ViewHeight:     hourlyChartViewHeight,
-		RainBaselineY:  hourlyRainBottomY,
-		AxisLabelY:     hourlyAxisLabelY,
-		TempLinePath:   linePath,
-		TempAreaPath:   areaPath,
-		Points:         points,
-		RainBlocks:     blocks,
-		WetBlocks:      wetBlocks,
-		AxisTicks:      axisTicks,
-		Callouts:       callouts,
-		MidnightX:      midnightX,
+		HasData:             true,
+		Stale:               data.Stale,
+		Title:               fmt.Sprintf("Next %d Hours", n),
+		SourceMeta:          sourceMeta,
+		SummaryReadout:      summary,
+		RainWindowLabel:     rainWindowLabel,
+		RainWindowAriaLabel: rainWindowAriaLabel,
+		ViewBox:             fmt.Sprintf("0 0 %.0f %.0f", hourlyChartViewWidth, hourlyChartViewHeight),
+		ViewHeight:          hourlyChartViewHeight,
+		RainBaselineY:       hourlyRainBottomY,
+		AxisLabelY:          hourlyAxisLabelY,
+		TempLinePath:        linePath,
+		TempAreaPath:        areaPath,
+		Points:              points,
+		RainBlocks:          blocks,
+		WetBlocks:           wetBlocks,
+		AxisTicks:           axisTicks,
+		Callouts:            callouts,
+		MidnightX:           midnightX,
 	}
 }
 
@@ -454,16 +470,39 @@ func buildHourlyAxisTicks(points []HourlyChartPoint, hours []HourlyForecastPoint
 	return ticks
 }
 
-func hourlyWindowKey(h HourlyForecastPoint) string {
+func formatHourlySourceMeta(source string, fetchedAt *time.Time, stale bool) string {
+	label := "BOM"
+	fallback := "BOM Wandiligong"
+	switch source {
+	case "open_meteo_ecmwf_ifs":
+		label = "ECMWF · Open-Meteo"
+		fallback = label
+	case "open_meteo_ukmo_seamless":
+		label = "UKMO · Open-Meteo"
+		fallback = label
+	}
+	if fetchedAt == nil {
+		return fallback
+	}
+	if stale {
+		return fmt.Sprintf("%s · not updated since %s", label, fetchedAt.Format("Mon 3:04 PM"))
+	}
+	return fmt.Sprintf("%s · %s", label, fetchedAt.Format("3:04 PM"))
+}
+
+func hourlyWindowKey(h HourlyForecastPoint, windowHours int) string {
 	if h.PrecipWindowEnd != nil {
 		return h.PrecipWindowEnd.UTC().Format(time.RFC3339)
+	}
+	if windowHours == 1 {
+		return h.Time.Add(time.Hour).UTC().Format(time.RFC3339)
 	}
 	return bomThreeHourWindowEnd(h.Time).UTC().Format(time.RFC3339)
 }
 
 func formatHourlyRainRange(minVal, maxVal *float64) (string, bool) {
-	hasMin := minVal != nil && *minVal > 0
-	hasMax := maxVal != nil && *maxVal > 0
+	hasMin := minVal != nil && *minVal >= 0.05
+	hasMax := maxVal != nil && *maxVal >= 0.05
 	if !hasMin && !hasMax {
 		return "", false
 	}
@@ -507,9 +546,12 @@ func formatRainWindowLabel(start time.Time, windowEnd *time.Time, fallbackEnd ti
 	return fmt.Sprintf("%s–%s", start.Format("3 PM"), endStr)
 }
 
-func buildRainBlockReadout(windowLabel string, chance int, amountDisplay string, hasAmount bool) string {
+func buildRainBlockReadout(windowLabel string, chance int, amountDisplay string, hasAmount bool, windowHours int) string {
 	if hasAmount {
-		return fmt.Sprintf("%s · %d%% rain · %s (3h total)", windowLabel, chance, amountDisplay)
+		if windowHours == 1 {
+			return fmt.Sprintf("%s · %d%% rain · %s", windowLabel, chance, amountDisplay)
+		}
+		return fmt.Sprintf("%s · %d%% rain · %s (%dh total)", windowLabel, chance, amountDisplay, windowHours)
 	}
 	return fmt.Sprintf("%s · %d%% chance of rain", windowLabel, chance)
 }
@@ -553,14 +595,14 @@ func buildHourReadout(h HourlyForecastPoint, isNow bool, block HourlyRainBlock) 
 	return strings.Join(parts, " · ")
 }
 
-func buildHourlySummary(hasTemp bool, minTemp, maxTemp float64, hasRain bool, peakChance int, peakAmount string) string {
+func buildHourlySummary(hasTemp bool, minTemp, maxTemp float64, hasRain bool, peakChance int, peakAmount string, windowHours int) string {
 	var parts []string
 	if hasTemp {
 		parts = append(parts, fmt.Sprintf("%.0f°–%.0f°", math.Round(minTemp), math.Round(maxTemp)))
 	}
 	if hasRain {
 		if peakAmount != "" {
-			parts = append(parts, fmt.Sprintf("Rain up to %d%% (%s / 3h)", peakChance, peakAmount))
+			parts = append(parts, fmt.Sprintf("Rain up to %d%% (%s / %dh)", peakChance, peakAmount, windowHours))
 		} else {
 			parts = append(parts, fmt.Sprintf("Rain up to %d%%", peakChance))
 		}

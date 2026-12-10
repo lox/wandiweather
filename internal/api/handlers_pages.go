@@ -461,14 +461,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		health.Stations = append(health.Stations, sh)
 	}
 
-	// A BOM outage leaves old forecasts on screen, so alarm once a source
-	// has missed its refresh by about two hours.
+	// Alarm once an active live forecast source misses its refresh window.
 	for _, src := range []struct {
 		source string
 		maxAge time.Duration
 	}{
-		{liveBOMHourlyForecastSource, 3 * time.Hour}, // fetched hourly at :05
-		{liveBOMForecastSource, 8 * time.Hour},       // fetched with WU at 5 and 11, AM and PM
+		{liveHourlyForecastSource, hourlyForecastMaxAge}, // Open-Meteo ECMWF IFS (~6h runs + publish lag)
+		{"wu", wuDailyForecastMaxAge},                    // WU daily at 5am, 11am, 5pm, 11pm
 	} {
 		fetchedAt, err := s.store.LatestForecastFetch(src.source)
 		if err != nil {

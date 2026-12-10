@@ -44,14 +44,21 @@ func TestIngestBOMHourlyForecastsMarksStorageFailuresUnsuccessful(t *testing.T) 
 	}
 }
 
-func TestNewSchedulerUsesWandiligongForBOM(t *testing.T) {
+func TestNewSchedulerPausesBOMAndRunsOpenMeteo(t *testing.T) {
 	_, forecastStore, _ := setupDailyJobsTest(t)
 	scheduler := NewScheduler(forecastStore, nil, nil, nil, time.UTC)
-	if scheduler.bomHourlyAPI == nil || scheduler.bomHourlyAPI.LocationID() != "r32wbd" {
-		t.Fatalf("scheduler BOM hourly location = %v, want r32wbd", scheduler.bomHourlyAPI)
+	if scheduler.bomHourlyAPI != nil {
+		t.Fatalf("scheduler BOM hourly = %v, want nil while BOM app API blocks automated clients", scheduler.bomHourlyAPI)
 	}
-	if scheduler.bomDailyAPI == nil || scheduler.bomDailyAPI.LocationID() != "r32wbd" {
-		t.Fatalf("scheduler BOM daily location = %v, want r32wbd", scheduler.bomDailyAPI)
+	if scheduler.bomDailyAPI != nil {
+		t.Fatalf("scheduler BOM daily = %v, want nil while BOM app API blocks automated clients", scheduler.bomDailyAPI)
+	}
+	var sources []string
+	for _, c := range scheduler.openMeteo {
+		sources = append(sources, c.Source())
+	}
+	if len(sources) != 2 || sources[0] != "open_meteo_ecmwf_ifs" || sources[1] != "open_meteo_ukmo_seamless" {
+		t.Fatalf("openMeteo sources = %v, want [open_meteo_ecmwf_ifs open_meteo_ukmo_seamless]", sources)
 	}
 }
 

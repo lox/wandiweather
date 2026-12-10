@@ -14,7 +14,8 @@ import (
 
 // getForecastData assembles the multi-day forecast data.
 func (s *Server) getForecastData() (*ForecastData, error) {
-	forecasts, err := s.store.GetLatestForecasts()
+	now := s.nowTime()
+	forecasts, err := s.latestFreshForecasts(now)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +31,7 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 	}
 
 	loc := s.loc
-	today := s.nowTime().In(loc)
+	today := now.In(loc)
 	todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
 	dayMap := make(map[string]*ForecastDay)
@@ -124,6 +125,11 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		}
 	}
 
+	var precipLookup precipRangeLookup
+	if len(forecasts[liveBOMForecastSource]) > 0 {
+		precipLookup = s.store
+	}
+
 	var days []ForecastDay
 	for i := 0; i < 5; i++ {
 		date := todayDate.AddDate(0, 0, i)
@@ -158,7 +164,7 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 					day.DisplayMin = &tempResult.TempMin
 				}
 			}
-			day.PrecipDisplay = buildPrecipDisplay(day, s.store)
+			day.PrecipDisplay = buildPrecipDisplay(day, precipLookup)
 			day.GeneratedNarrative = buildGeneratedNarrative(day)
 			days = append(days, *day)
 		}
@@ -166,7 +172,11 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 
 	populateRangeBars(days)
 
-	data := &ForecastData{Days: days}
+	sourceMeta := "WU bias-corrected"
+	if len(forecasts[liveBOMForecastSource]) > 0 {
+		sourceMeta = "BOM + WU bias-corrected"
+	}
+	data := &ForecastData{Days: days, SourceMeta: sourceMeta}
 	if wuStats, ok := stats["wu"]; ok {
 		data.WUStats = &wuStats
 		data.HasStats = true
@@ -434,8 +444,8 @@ func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecas
 	end := start.Add(time.Duration(maxHourlyForecastHours+1) * time.Hour)
 
 	periods, err := s.store.GetLatestForecastPeriodsForLocation(
-		liveBOMHourlyForecastSource,
-		wandiligongBOMLocationID,
+		liveHourlyForecastSource,
+		liveHourlyLocationID,
 		"hourly",
 		start,
 		end,
@@ -446,9 +456,9 @@ func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecas
 	}
 
 	data := &HourlyForecastData{
-		Source:       liveBOMHourlyForecastSource,
-		LocationID:   wandiligongBOMLocationID,
-		LocationName: wandiligongBOMLocationName,
+		Source:       liveHourlyForecastSource,
+		LocationID:   liveHourlyLocationID,
+		LocationName: liveHourlyLocationName,
 		Hours:        make([]HourlyForecastPoint, 0, len(periods)),
 	}
 
@@ -539,9 +549,15 @@ func buildHourlyForecastPoint(period models.ForecastPeriod, loc *time.Location) 
 	}
 
 	if hasPrecip {
-		point.PrecipWindowHours = bomPrecipWindowHours
-		windowEnd := bomThreeHourWindowEnd(period.PeriodStart).In(loc)
-		point.PrecipWindowEnd = &windowEnd
+		if period.Source == liveBOMHourlyForecastSource {
+			point.PrecipWindowHours = bomPrecipWindowHours
+			windowEnd := bomThreeHourWindowEnd(period.PeriodStart).In(loc)
+			point.PrecipWindowEnd = &windowEnd
+		} else {
+			point.PrecipWindowHours = 1
+			windowEnd := period.PeriodStart.Add(time.Hour).In(loc)
+			point.PrecipWindowEnd = &windowEnd
+		}
 	}
 
 	return point

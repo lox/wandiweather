@@ -7,19 +7,29 @@ import (
 )
 
 // LatestForecastFetch returns when the newest forecast from source was
-// fetched, or the zero time when there is none.
+// fetched across both forecast_periods and forecasts, or the zero time when
+// there is none. Daily sources (like WU) always write to forecasts and may not
+// have forecast_periods rows when precipitation fields are absent; hourly
+// sources write only to forecast_periods.
 func (s *Store) LatestForecastFetch(source string) (time.Time, error) {
-	var fetchedAt time.Time
-	err := s.db.QueryRow(`
-		SELECT fetched_at FROM forecast_periods
-		WHERE source = ?
-		ORDER BY fetched_at DESC
-		LIMIT 1
-	`, source).Scan(&fetchedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, nil
+	var latest time.Time
+	for _, q := range []string{
+		`SELECT fetched_at FROM forecast_periods WHERE source = ? ORDER BY fetched_at DESC LIMIT 1`,
+		`SELECT fetched_at FROM forecasts WHERE source = ? ORDER BY fetched_at DESC LIMIT 1`,
+	} {
+		var fetchedAt time.Time
+		err := s.db.QueryRow(q, source).Scan(&fetchedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return time.Time{}, err
+		}
+		if fetchedAt.After(latest) {
+			latest = fetchedAt
+		}
 	}
-	return fetchedAt, err
+	return latest, nil
 }
 
 // DataHealthStats contains data quality metrics for the /data page.
