@@ -378,8 +378,7 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		t.Fatalf("InsertForecast tomorrow: %v", err)
 	}
 
-	// Hourly UV pass-through check: open_meteo_ecmwf_ifs does not currently ingest
-	// hourly UV, but the widget endpoint forwards ForecastMetricUV when stored.
+	// Realistic open_meteo_ecmwf_ifs hourly period (no hourly UV ingested yet).
 	hourStart := now.UTC().Truncate(time.Hour)
 	if err := st.InsertForecastPeriod(models.ForecastPeriod{
 		Source:        "open_meteo_ecmwf_ifs",
@@ -393,7 +392,6 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		RawPeriodKey:  hourStart.Format(time.RFC3339),
 		Components: []models.ForecastComponent{
 			{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: 23.0, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
-			{Metric: models.ForecastMetricUV, Value: sql.NullFloat64{Float64: 7.0, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitIndex, Valid: true}},
 		},
 	}); err != nil {
 		t.Fatalf("InsertForecastPeriod: %v", err)
@@ -437,8 +435,8 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 	if got.Today.UVEndTime == nil || !got.Today.UVEndTime.Equal(uvEnd) {
 		t.Fatalf("today.uv_end_time = %v, want %v", got.Today.UVEndTime, uvEnd)
 	}
-	if len(got.Hourly) != 1 || got.Hourly[0].UV == nil || *got.Hourly[0].UV != 7.0 {
-		t.Fatalf("hourly[0].uv = %+v, want 7.0", got.Hourly)
+	if len(got.Hourly) != 1 || got.Hourly[0].UV != nil {
+		t.Fatalf("hourly[0].uv = %+v, want nil (ECMWF does not ingest hourly UV yet)", got.Hourly)
 	}
 	if len(got.Daily) < 2 || got.Daily[0].UVMax == nil || *got.Daily[0].UVMax != 12 || got.Daily[1].UVMax == nil || *got.Daily[1].UVMax != 11 {
 		t.Fatalf("daily UV = %+v, want today=12 tomorrow=11", got.Daily)

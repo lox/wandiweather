@@ -10,7 +10,6 @@ import (
 const (
 	liveBOMForecastSource       = "bom_daily_api"
 	liveBOMHourlyForecastSource = "bom_hourly_api"
-	wandiligongBOMLocationID    = "r32wbd"
 
 	// Open-Meteo ECMWF IFS is the live hourly source while BOM's app API blocks automated requests.
 	liveHourlyForecastSource = "open_meteo_ecmwf_ifs"

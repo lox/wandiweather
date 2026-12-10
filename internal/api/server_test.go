@@ -1241,6 +1241,110 @@ func TestAPIHourlyEndpoint(t *testing.T) {
 	}
 }
 
+func TestAPIHourlyMidWindowAndPartialWindow(t *testing.T) {
+	t.Parallel()
+
+	s, _ := setupTestStore(t)
+	mel, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load Melbourne timezone: %v", err)
+	}
+	srv := api.NewServer(s, "8080", mel, nil, t.TempDir())
+
+	insertHour := func(fetchedAt, start time.Time, chance, rain float64) {
+		t.Helper()
+		validDate := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
+		if err := s.InsertForecastPeriod(models.ForecastPeriod{
+			Source:        "open_meteo_ecmwf_ifs",
+			FetchedAt:     fetchedAt,
+			ValidDate:     validDate,
+			DayOfForecast: 0,
+			Period:        "hourly",
+			PeriodStart:   start,
+			PeriodEnd:     start.Add(time.Hour),
+			LocationID:    sql.NullString{String: "-36.794,146.977", Valid: true},
+			RawPeriodKey:  start.Format(time.RFC3339),
+			Components: []models.ForecastComponent{
+				{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: 18, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
+				{Metric: models.ForecastMetricPrecipChance, Value: sql.NullFloat64{Float64: chance, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitPercent, Valid: true}},
+				{Metric: models.ForecastMetricPrecipAmount, Value: sql.NullFloat64{Float64: rain, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitMillimetres, Valid: true}},
+			},
+		}); err != nil {
+			t.Fatalf("InsertForecastPeriod(%s): %v", start, err)
+		}
+	}
+
+	// Complete 12:00–15:00 UTC window: 3 x 2.0mm = 6.0mm.
+	winStart := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	run1 := winStart.Add(-40 * time.Minute)
+	insertHour(run1, winStart, 80, 2.0)
+	insertHour(run1, winStart.Add(time.Hour), 70, 2.0)
+	insertHour(run1, winStart.Add(2*time.Hour), 60, 2.0)
+
+	// Mid-window requests at 13:10 UTC and 14:10 UTC must still publish the complete 6.0mm
+	// 3-hour total while trimming earlier hours from the response.
+	for _, offset := range []time.Duration{70 * time.Minute, 130 * time.Minute} {
+		now := winStart.Add(offset)
+		srv.SetNowFunc(func() time.Time { return now })
+
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/hourly?hours=1", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("offset %s status = %d, want 200", offset, w.Code)
+		}
+		var resp api.HourlyForecastData
+		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(resp.Hours) != 1 || !resp.Hours[0].Time.Equal(now.Truncate(time.Hour)) {
+			t.Fatalf("offset %s hours = %+v, want single hour at %s", offset, resp.Hours, now.Truncate(time.Hour))
+		}
+		pt := resp.Hours[0]
+		if pt.PrecipWindowHours != 3 || pt.PrecipMax == nil || *pt.PrecipMax != 6.0 || pt.PrecipChance == nil || *pt.PrecipChance != 80 {
+			t.Fatalf("offset %s pt = %+v, want 3h / 6.0mm / 80%%", offset, pt)
+		}
+	}
+
+	// Newer run starts mid-window at 13:00 UTC (12:00 UTC absent): 13:00 and 14:00 must keep
+	// honest 1-hour 2.0mm values instead of publishing a partial 4.0mm as a 3-hour total,
+	// while the complete 15:00–18:00 UTC window still aggregates to 3.0mm / 3h.
+	run2 := winStart.Add(75 * time.Minute)
+	insertHour(run2, winStart.Add(time.Hour), 70, 2.0)
+	insertHour(run2, winStart.Add(2*time.Hour), 60, 2.0)
+	insertHour(run2, winStart.Add(3*time.Hour), 50, 1.0)
+	insertHour(run2, winStart.Add(4*time.Hour), 40, 1.0)
+	insertHour(run2, winStart.Add(5*time.Hour), 30, 1.0)
+
+	now := winStart.Add(80 * time.Minute) // 13:20 UTC
+	srv.SetNowFunc(func() time.Time { return now })
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/hourly?hours=5", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("partial window status = %d, want 200", w.Code)
+	}
+	var resp api.HourlyForecastData
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode partial: %v", err)
+	}
+	if len(resp.Hours) != 5 {
+		t.Fatalf("len(Hours) = %d, want 5", len(resp.Hours))
+	}
+	// First two hours belong to incomplete 12:00–15:00 UTC block -> stay 1h / 2.0mm.
+	for i := 0; i < 2; i++ {
+		pt := resp.Hours[i]
+		if pt.PrecipWindowHours != 1 || pt.PrecipMax == nil || *pt.PrecipMax != 2.0 {
+			t.Fatalf("incomplete hour %d = (win=%d, max=%v), want (1, 2.0)", i, pt.PrecipWindowHours, pt.PrecipMax)
+		}
+	}
+	// Next three hours belong to complete 15:00–18:00 UTC block -> roll up to 3h / 3.0mm / 50%.
+	for i := 2; i < 5; i++ {
+		pt := resp.Hours[i]
+		if pt.PrecipWindowHours != 3 || pt.PrecipMax == nil || *pt.PrecipMax != 3.0 || pt.PrecipChance == nil || *pt.PrecipChance != 50 {
+			t.Fatalf("complete hour %d = (win=%d, max=%v, chance=%v), want (3, 3.0, 50)", i, pt.PrecipWindowHours, pt.PrecipMax, pt.PrecipChance)
+		}
+	}
+}
+
 func TestHourlyPartialEndpoint(t *testing.T) {
 	t.Parallel()
 
