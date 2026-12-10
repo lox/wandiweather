@@ -27,25 +27,26 @@ const (
 
 // HourlyPartialData holds server-rendered chart geometry and summaries for /partials/hourly.
 type HourlyPartialData struct {
-	HasData             bool
-	Stale               bool
-	Title               string
-	SourceMeta          string
-	SummaryReadout      string
-	RainWindowLabel     string
-	RainWindowAriaLabel string
-	ViewBox             string
-	ViewHeight          float64
-	RainBaselineY       float64
-	AxisLabelY          float64
-	TempLinePath        string
-	TempAreaPath        string
-	Points              []HourlyChartPoint
-	RainBlocks          []HourlyRainBlock
-	WetBlocks           []HourlyRainBlock
-	AxisTicks           []HourlyAxisTick
-	Callouts            []HourlyTempCallout
-	MidnightX           *float64
+	HasData         bool
+	Stale           bool
+	Title           string
+	SourceMeta      string
+	AttributionName string
+	AttributionURL  string
+	LicenseURL      string
+	SummaryReadout  string
+	ViewBox         string
+	ViewHeight      float64
+	RainBaselineY   float64
+	AxisLabelY      float64
+	TempLinePath    string
+	TempAreaPath    string
+	Points          []HourlyChartPoint
+	RainBlocks      []HourlyRainBlock
+	WetBlocks       []HourlyRainBlock
+	AxisTicks       []HourlyAxisTick
+	Callouts        []HourlyTempCallout
+	MidnightX       *float64
 }
 
 // HourlyChartPoint represents one hour plotted along the chart X axis.
@@ -142,24 +143,13 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 		return hourlyTempBottomY - ratio*(hourlyTempBottomY-hourlyTempTopY)
 	}
 
-	precipWindowHours := bomPrecipWindowHours
-	if data.Source != "" && data.Source != liveBOMHourlyForecastSource {
-		precipWindowHours = 1
-	}
-	for _, h := range hours {
-		if h.PrecipWindowHours > 0 {
-			precipWindowHours = h.PrecipWindowHours
-			break
-		}
-	}
-
-	// Group contiguous hours sharing one precipitation window (1h for Open-Meteo, 3h for BOM).
-	blocks := make([]HourlyRainBlock, 0, (n/precipWindowHours)+2)
+	// Group contiguous hours sharing one 3-hour precipitation window.
+	blocks := make([]HourlyRainBlock, 0, (n/bomPrecipWindowHours)+2)
 	hourBlockIdx := make([]int, n)
 	for i := 0; i < n; {
-		winKey := hourlyWindowKey(hours[i], precipWindowHours)
+		winKey := hourlyWindowKey(hours[i])
 		j := i + 1
-		for j < n && hourlyWindowKey(hours[j], precipWindowHours) == winKey {
+		for j < n && hourlyWindowKey(hours[j]) == winKey {
 			j++
 		}
 
@@ -199,7 +189,7 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 		barY := hourlyRainBottomY - barH
 
 		label := formatRainWindowLabel(hours[i].Time, hours[i].PrecipWindowEnd, hours[j-1].Time.Add(time.Hour), i == 0)
-		readout := buildRainBlockReadout(label, chance, amountDisplay, hasAmount, precipWindowHours)
+		readout := buildRainBlockReadout(label, chance, amountDisplay, hasAmount)
 
 		blockIdx := len(blocks)
 		for k := i; k < j; k++ {
@@ -271,34 +261,31 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 		}
 	}
 
-	summary := buildHourlySummary(hasAnyTemp, minTemp, maxTemp, len(wetBlocks) > 0, peakChance, peakAmount, precipWindowHours)
+	summary := buildHourlySummary(hasAnyTemp, minTemp, maxTemp, len(wetBlocks) > 0, peakChance, peakAmount)
 	sourceMeta := formatHourlySourceMeta(data.Source, data.FetchedAt, data.Stale)
-	rainWindowLabel := fmt.Sprintf("%dh rain", precipWindowHours)
-	rainWindowAriaLabel := fmt.Sprintf("%d-hour rain windows", precipWindowHours)
-	if precipWindowHours == 1 {
-		rainWindowAriaLabel = "Hourly rain windows"
-	}
+	attrName, attrURL, licenseURL := hourlySourceAttribution(data.Source)
 
 	return HourlyPartialData{
-		HasData:             true,
-		Stale:               data.Stale,
-		Title:               fmt.Sprintf("Next %d Hours", n),
-		SourceMeta:          sourceMeta,
-		SummaryReadout:      summary,
-		RainWindowLabel:     rainWindowLabel,
-		RainWindowAriaLabel: rainWindowAriaLabel,
-		ViewBox:             fmt.Sprintf("0 0 %.0f %.0f", hourlyChartViewWidth, hourlyChartViewHeight),
-		ViewHeight:          hourlyChartViewHeight,
-		RainBaselineY:       hourlyRainBottomY,
-		AxisLabelY:          hourlyAxisLabelY,
-		TempLinePath:        linePath,
-		TempAreaPath:        areaPath,
-		Points:              points,
-		RainBlocks:          blocks,
-		WetBlocks:           wetBlocks,
-		AxisTicks:           axisTicks,
-		Callouts:            callouts,
-		MidnightX:           midnightX,
+		HasData:         true,
+		Stale:           data.Stale,
+		Title:           fmt.Sprintf("Next %d Hours", n),
+		SourceMeta:      sourceMeta,
+		AttributionName: attrName,
+		AttributionURL:  attrURL,
+		LicenseURL:      licenseURL,
+		SummaryReadout:  summary,
+		ViewBox:         fmt.Sprintf("0 0 %.0f %.0f", hourlyChartViewWidth, hourlyChartViewHeight),
+		ViewHeight:      hourlyChartViewHeight,
+		RainBaselineY:   hourlyRainBottomY,
+		AxisLabelY:      hourlyAxisLabelY,
+		TempLinePath:    linePath,
+		TempAreaPath:    areaPath,
+		Points:          points,
+		RainBlocks:      blocks,
+		WetBlocks:       wetBlocks,
+		AxisTicks:       axisTicks,
+		Callouts:        callouts,
+		MidnightX:       midnightX,
 	}
 }
 
@@ -490,12 +477,16 @@ func formatHourlySourceMeta(source string, fetchedAt *time.Time, stale bool) str
 	return fmt.Sprintf("%s · %s", label, fetchedAt.Format("3:04 PM"))
 }
 
-func hourlyWindowKey(h HourlyForecastPoint, windowHours int) string {
+func hourlySourceAttribution(source string) (name, url, licenseURL string) {
+	if strings.HasPrefix(source, "open_meteo_") {
+		return "Open-Meteo", "https://open-meteo.com/", "https://creativecommons.org/licenses/by/4.0/"
+	}
+	return "", "", ""
+}
+
+func hourlyWindowKey(h HourlyForecastPoint) string {
 	if h.PrecipWindowEnd != nil {
 		return h.PrecipWindowEnd.UTC().Format(time.RFC3339)
-	}
-	if windowHours == 1 {
-		return h.Time.Add(time.Hour).UTC().Format(time.RFC3339)
 	}
 	return bomThreeHourWindowEnd(h.Time).UTC().Format(time.RFC3339)
 }
@@ -546,12 +537,9 @@ func formatRainWindowLabel(start time.Time, windowEnd *time.Time, fallbackEnd ti
 	return fmt.Sprintf("%s–%s", start.Format("3 PM"), endStr)
 }
 
-func buildRainBlockReadout(windowLabel string, chance int, amountDisplay string, hasAmount bool, windowHours int) string {
+func buildRainBlockReadout(windowLabel string, chance int, amountDisplay string, hasAmount bool) string {
 	if hasAmount {
-		if windowHours == 1 {
-			return fmt.Sprintf("%s · %d%% rain · %s", windowLabel, chance, amountDisplay)
-		}
-		return fmt.Sprintf("%s · %d%% rain · %s (%dh total)", windowLabel, chance, amountDisplay, windowHours)
+		return fmt.Sprintf("%s · %d%% rain · %s (3h total)", windowLabel, chance, amountDisplay)
 	}
 	return fmt.Sprintf("%s · %d%% chance of rain", windowLabel, chance)
 }
@@ -595,14 +583,14 @@ func buildHourReadout(h HourlyForecastPoint, isNow bool, block HourlyRainBlock) 
 	return strings.Join(parts, " · ")
 }
 
-func buildHourlySummary(hasTemp bool, minTemp, maxTemp float64, hasRain bool, peakChance int, peakAmount string, windowHours int) string {
+func buildHourlySummary(hasTemp bool, minTemp, maxTemp float64, hasRain bool, peakChance int, peakAmount string) string {
 	var parts []string
 	if hasTemp {
 		parts = append(parts, fmt.Sprintf("%.0f°–%.0f°", math.Round(minTemp), math.Round(maxTemp)))
 	}
 	if hasRain {
 		if peakAmount != "" {
-			parts = append(parts, fmt.Sprintf("Rain up to %d%% (%s / %dh)", peakChance, peakAmount, windowHours))
+			parts = append(parts, fmt.Sprintf("Rain up to %d%% (%s / 3h)", peakChance, peakAmount))
 		} else {
 			parts = append(parts, fmt.Sprintf("Rain up to %d%%", peakChance))
 		}

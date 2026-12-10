@@ -4,13 +4,13 @@ import (
 	"time"
 
 	"github.com/lox/wandiweather/internal/models"
+	"github.com/lox/wandiweather/internal/store"
 )
 
 const (
 	liveBOMForecastSource       = "bom_daily_api"
 	liveBOMHourlyForecastSource = "bom_hourly_api"
 	wandiligongBOMLocationID    = "r32wbd"
-	wandiligongBOMLocationName  = "Wandiligong"
 
 	// Open-Meteo ECMWF IFS is the live hourly source while BOM's app API blocks automated requests.
 	liveHourlyForecastSource = "open_meteo_ecmwf_ifs"
@@ -56,4 +56,23 @@ func (s *Server) latestFreshForecasts(now time.Time) (map[string][]models.Foreca
 		forecasts[liveBOMForecastSource] = fresh
 	}
 	return forecasts, nil
+}
+
+type freshPrecipRangeLookup struct {
+	store        *store.Store
+	minFetchedAt time.Time
+}
+
+func (l freshPrecipRangeLookup) GetLastForecastPrecipRange(source string, validDate time.Time) (string, error) {
+	return l.store.GetLastForecastPrecipRangeSince(source, validDate, l.minFetchedAt)
+}
+
+func (s *Server) freshPrecipLookup(now time.Time) precipRangeLookup {
+	if s.store == nil {
+		return nil
+	}
+	return freshPrecipRangeLookup{
+		store:        s.store,
+		minFetchedAt: now.Add(-bomDailyForecastMaxAge),
+	}
 }

@@ -328,11 +328,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 
 			// Build narrative
 			day := &ForecastDay{Date: todayDate, WU: wuForecast, BOM: bomForecast}
-			var precipLookup precipRangeLookup
-			if len(forecasts[liveBOMForecastSource]) > 0 {
-				precipLookup = s.store
-			}
-			tf.PrecipDisplay = buildPrecipDisplay(day, precipLookup)
+			tf.PrecipDisplay = buildPrecipDisplay(day, s.freshPrecipLookup(now))
 			if tempResult.HaveMax {
 				day.DisplayMax = &tf.TempMax
 			}

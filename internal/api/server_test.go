@@ -244,7 +244,7 @@ func TestStaleBOMDailyFallsBackToWU(t *testing.T) {
 		t.Fatalf("insert wu: %v", err)
 	}
 
-	// Stale BOM daily (44h old): 30°/9°, "3 to 8 mm" rain range.
+	// Stale BOM daily for today (44h old): 30°/9°, "3 to 8 mm" rain range.
 	if err := s.InsertForecast(models.Forecast{
 		Source:        "bom_daily_api",
 		FetchedAt:     now.Add(-44 * time.Hour),
@@ -260,10 +260,27 @@ func TestStaleBOMDailyFallsBackToWU(t *testing.T) {
 		t.Fatalf("insert stale bom: %v", err)
 	}
 
+	// Cross-date regression check: a fresh BOM row for tomorrow must NOT allow
+	// today's lookup to pull today's 44h-old "3 to 8 mm" BOM precip_range.
+	tomorrowDate := todayDate.AddDate(0, 0, 1)
+	if err := s.InsertForecast(models.Forecast{
+		Source:        "bom_daily_api",
+		FetchedAt:     now.Add(-1 * time.Hour),
+		ValidDate:     tomorrowDate,
+		DayOfForecast: 1,
+		TempMax:       sql.NullFloat64{Float64: 28, Valid: true},
+		TempMin:       sql.NullFloat64{Float64: 12, Valid: true},
+		PrecipChance:  sql.NullInt64{Int64: 20, Valid: true},
+		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+	}); err != nil {
+		t.Fatalf("insert fresh tomorrow bom: %v", err)
+	}
+
 	srv := api.NewServer(s, "8080", mel, nil, t.TempDir())
 	srv.SetNowFunc(func() time.Time { return now })
 
-	// /api/forecast must drop the stale BOM row and use WU's 27°/10° and 4mm (not BOM's 3–8mm).
+	// /api/forecast must drop today's stale BOM row and use WU's 27°/10° and 4mm (not BOM's 3–8mm),
+	// even though tomorrow has a fresh BOM row.
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/forecast", nil))
 	if w.Code != http.StatusOK {
@@ -286,11 +303,8 @@ func TestStaleBOMDailyFallsBackToWU(t *testing.T) {
 	if day0.PrecipDisplay != "4mm" {
 		t.Fatalf("day0 PrecipDisplay = %q, want \"4mm\" (not stale BOM range)", day0.PrecipDisplay)
 	}
-	if fc.SourceMeta != "WU bias-corrected" {
-		t.Fatalf("SourceMeta = %q, want \"WU bias-corrected\"", fc.SourceMeta)
-	}
 
-	// /api/current must also ignore the stale BOM row.
+	// /api/current must also ignore today's stale BOM row and range even with tomorrow fresh.
 	w = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/current", nil))
 	var cur api.CurrentData
@@ -301,9 +315,17 @@ func TestStaleBOMDailyFallsBackToWU(t *testing.T) {
 		t.Fatalf("/api/current TodayForecast = %+v, want max 27 and precip \"4mm\"", cur.TodayForecast)
 	}
 
+	// When no date has a fresh BOM row (checked on a second store with only stale BOM),
 	// /partials/forecast must label the card "WU bias-corrected".
+	sWU, _ := setupTestStore(t)
+	_ = sWU.UpsertStation(models.Station{StationID: "IWANDI25", Name: "Wandiligong", ElevationTier: "valley_floor", IsPrimary: true, Active: true})
+	insertObservation(t, sWU, "IWANDI25", now.Add(-5*time.Minute), 16)
+	_ = sWU.InsertForecast(models.Forecast{Source: "wu", FetchedAt: now.Add(-1 * time.Hour), ValidDate: todayDate, DayOfForecast: 0, TempMax: sql.NullFloat64{Float64: 27, Valid: true}, TempMin: sql.NullFloat64{Float64: 10, Valid: true}})
+	_ = sWU.InsertForecast(models.Forecast{Source: "bom_daily_api", FetchedAt: now.Add(-44 * time.Hour), ValidDate: todayDate, DayOfForecast: 2, TempMax: sql.NullFloat64{Float64: 30, Valid: true}, LocationID: sql.NullString{String: "r32wbd", Valid: true}})
+	srvWU := api.NewServer(sWU, "8080", mel, nil, t.TempDir())
+	srvWU.SetNowFunc(func() time.Time { return now })
 	w = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/forecast", nil))
+	srvWU.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/forecast", nil))
 	if !strings.Contains(w.Body.String(), "WU bias-corrected") || strings.Contains(w.Body.String(), "BOM + WU") {
 		t.Fatalf("/partials/forecast should show WU-only attribution when BOM is stale:\n%s", w.Body.String())
 	}
@@ -1112,7 +1134,11 @@ func TestAPIHourlyEndpoint(t *testing.T) {
 		}
 	}
 
+	// Align firstHour to a 3-hour UTC boundary so all 3 seeded hours fall in one 3h window.
 	firstHour := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	for firstHour.Hour()%3 != 0 {
+		firstHour = firstHour.Add(time.Hour)
+	}
 	validDate := time.Date(firstHour.Year(), firstHour.Month(), firstHour.Day(), 0, 0, 0, 0, time.UTC)
 
 	insertHourly := func(locationID string, fetchedAt, start time.Time, temp float64, chance float64, rain float64) {
@@ -1150,11 +1176,14 @@ func TestAPIHourlyEndpoint(t *testing.T) {
 		}
 	}
 
-	wandiFetched := firstHour.Add(-75 * time.Minute)
-	insertHourly("-36.794,146.977", wandiFetched, firstHour, 20, 70, 2.4)
-	insertHourly("-36.794,146.977", wandiFetched, firstHour.Add(time.Hour), 21, 70, 1.2)
+	wandiFetched := time.Now().UTC().Add(-75 * time.Minute)
+	// Three 1-hour slices at 2.0mm each (80%/70%/60%) must roll up to 6.0mm / 80% over the 3h window
+	// so Rain Watch's >=5mm/3h threshold and iOS 3h labels stay accurate.
+	insertHourly("-36.794,146.977", wandiFetched, firstHour, 20, 80, 2.0)
+	insertHourly("-36.794,146.977", wandiFetched, firstHour.Add(time.Hour), 21, 70, 2.0)
+	insertHourly("-36.794,146.977", wandiFetched, firstHour.Add(2*time.Hour), 19, 60, 2.0)
 	// Newer different location fetch must not override Wandiligong.
-	insertHourly("-36.420,146.306", firstHour.Add(-65*time.Minute), firstHour, 25, 20, 0.1)
+	insertHourly("-36.420,146.306", time.Now().UTC().Add(-65*time.Minute), firstHour, 25, 20, 0.1)
 
 	req = httptest.NewRequest("GET", "/api/hourly", nil)
 	w = httptest.NewRecorder()
@@ -1176,27 +1205,27 @@ func TestAPIHourlyEndpoint(t *testing.T) {
 	if resp.Stale {
 		t.Fatal("Stale = true for a fetch under 75 minutes old, want false")
 	}
-	if len(resp.Hours) != 2 {
-		t.Fatalf("len(Hours) = %d, want 2", len(resp.Hours))
+	if len(resp.Hours) != 3 {
+		t.Fatalf("len(Hours) = %d, want 3", len(resp.Hours))
 	}
 	first := resp.Hours[0]
 	if first.Temp == nil || *first.Temp != 20 {
 		t.Fatalf("first.Temp = %v, want 20", first.Temp)
 	}
-	if first.PrecipChance == nil || *first.PrecipChance != 70 {
-		t.Fatalf("first.PrecipChance = %v, want 70", first.PrecipChance)
+	if first.PrecipChance == nil || *first.PrecipChance != 80 {
+		t.Fatalf("first.PrecipChance = %v, want 80", first.PrecipChance)
 	}
-	if first.PrecipMin == nil || *first.PrecipMin != 2.4 || first.PrecipMax == nil || *first.PrecipMax != 2.4 {
-		t.Fatalf("first precip = (%v, %v), want (2.4, 2.4)", first.PrecipMin, first.PrecipMax)
+	if first.PrecipMin == nil || *first.PrecipMin != 6.0 || first.PrecipMax == nil || *first.PrecipMax != 6.0 {
+		t.Fatalf("first 3h summed precip = (%v, %v), want (6.0, 6.0)", first.PrecipMin, first.PrecipMax)
 	}
-	if first.PrecipWindowHours != 1 || first.PrecipWindowEnd == nil {
-		t.Fatalf("first precip window = (%d, %v), want 1h window end", first.PrecipWindowHours, first.PrecipWindowEnd)
+	if first.PrecipWindowHours != 3 || first.PrecipWindowEnd == nil {
+		t.Fatalf("first precip window = (%d, %v), want 3h window end", first.PrecipWindowHours, first.PrecipWindowEnd)
 	}
-	if diff := first.PrecipWindowEnd.Sub(first.Time); diff != time.Hour {
-		t.Fatalf("precip window duration = %s, want 1h", diff)
+	if diff := first.PrecipWindowEnd.Sub(first.Time); diff != 3*time.Hour {
+		t.Fatalf("precip window duration = %s, want 3h", diff)
 	}
 
-	// ?hours=1 limits output cleanly.
+	// ?hours=1 still returns the complete 3-hour summed precip for the enclosing window.
 	req = httptest.NewRequest("GET", "/api/hourly?hours=1", nil)
 	w = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -1207,8 +1236,8 @@ func TestAPIHourlyEndpoint(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&limited); err != nil {
 		t.Fatalf("decode /api/hourly?hours=1: %v", err)
 	}
-	if len(limited.Hours) != 1 {
-		t.Fatalf("len(limited.Hours) = %d, want 1", len(limited.Hours))
+	if len(limited.Hours) != 1 || limited.Hours[0].PrecipMax == nil || *limited.Hours[0].PrecipMax != 6.0 {
+		t.Fatalf("/api/hourly?hours=1 = %+v, want 1 hour with 6.0mm 3h total", limited.Hours)
 	}
 }
 
@@ -1244,8 +1273,13 @@ func TestHourlyPartialEndpoint(t *testing.T) {
 		t.Fatalf("empty /partials/hourly body = %q, want empty", w.Body.String())
 	}
 
-	// Seed 6 Open-Meteo ECMWF hours: 2 wet hours, 1 trace-only dry hour (0.04mm), 3 dry hours.
+	// Seed 6 Open-Meteo ECMWF hours spanning two 3-hour UTC windows:
+	// window 1 (hours 0..2): 2.0 + 1.5 + 0.5 = 4.0mm, max chance 70%
+	// window 2 (hours 3..5): dry with a 0.04mm trace (must not show as 0mm chip).
 	baseUTC := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	for baseUTC.Hour()%3 != 0 {
+		baseUTC = baseUTC.Add(time.Hour)
+	}
 	fetchedAt := time.Now().UTC().Add(-10 * time.Minute)
 	for i := 0; i < 6; i++ {
 		hStart := baseUTC.Add(time.Duration(i) * time.Hour)
@@ -1256,10 +1290,12 @@ func TestHourlyPartialEndpoint(t *testing.T) {
 		rain := 0.0
 		switch i {
 		case 0:
-			chance, rain = 70.0, 2.4
+			chance, rain = 70.0, 2.0
 		case 1:
-			chance, rain = 40.0, 0.8
+			chance, rain = 55.0, 1.5
 		case 2:
+			chance, rain = 40.0, 0.5
+		case 3:
 			// Trace below 0.05mm must not show as "0mm" or create a wet chip.
 			chance, rain = 10.0, 0.04
 		}
@@ -1308,18 +1344,20 @@ func TestHourlyPartialEndpoint(t *testing.T) {
 		`class="card hourly-card"`,
 		`Next 6 Hours`,
 		`ECMWF · Open-Meteo · `,
-		`16°–21° · Rain up to 70% (2.4mm / 1h)`,
+		`https://open-meteo.com/`,
+		`https://creativecommons.org/licenses/by/4.0/`,
+		`16°–21° · Rain up to 70% (4mm / 3h)`,
 		`class="hourly-temp-line"`,
-		`2.4mm`,
-		`1h rain`,
+		`4mm`,
+		`3h rain`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/partials/hourly missing %q", want)
 		}
 	}
-	// Two wet hours (excluding the 0.04mm trace hour) should render exactly 2 wet rain chips.
-	if got := strings.Count(body, `class="hourly-rain-chip`); got != 2 {
-		t.Errorf("wet rain chips = %d, want 2", got)
+	// Two 3-hour windows (1 wet, 1 dry with 0.04mm trace) should render exactly 1 wet rain chip.
+	if got := strings.Count(body, `class="hourly-rain-chip`); got != 1 {
+		t.Errorf("wet rain chips = %d, want 1", got)
 	}
 	if strings.Contains(body, `>0mm<`) {
 		t.Errorf("trace rain below 0.05mm rendered as 0mm chip")

@@ -6,7 +6,7 @@
     </div>
     <div class="hourly-readout" aria-live="polite">{{.SummaryReadout}}</div>
     <div class="hourly-chart-wrap">
-        <svg class="hourly-svg" viewBox="{{.ViewBox}}" role="img" aria-label="{{.Title}} temperature and rain forecast" preserveAspectRatio="xMidYMid meet">
+        <svg class="hourly-svg" viewBox="{{.ViewBox}}" role="img" aria-label="{{.Title}} temperature and 3-hour rain forecast" preserveAspectRatio="xMidYMid meet">
             <defs>
                 <linearGradient id="hourly-temp-fill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stop-color="var(--accent-alt)" stop-opacity="0.22"></stop>
@@ -60,8 +60,8 @@
     </div>
 
     {{if .WetBlocks}}
-    <div class="hourly-rain-windows" aria-label="{{.RainWindowAriaLabel}}">
-        <span class="hourly-rain-windows-label">{{.RainWindowLabel}}</span>
+    <div class="hourly-rain-windows" aria-label="3-hour rain windows">
+        <span class="hourly-rain-windows-label">3h rain</span>
         {{range .WetBlocks}}
         <button type="button" class="hourly-rain-chip{{if .HasAmount}} has-amount{{end}}" data-block="{{.Index}}" data-readout="{{.Readout}}">
             <span class="hourly-chip-time">{{.Label}}</span>
@@ -69,6 +69,11 @@
             {{if .HasAmount}}<span class="hourly-chip-mm">{{.AmountDisplay}}</span>{{end}}
         </button>
         {{end}}
+    </div>
+    {{end}}
+    {{if .AttributionURL}}
+    <div style="margin-top: 0.45rem; font-size: 0.68rem; color: var(--text-muted); text-align: right;">
+        Weather data by <a href="{{.AttributionURL}}" target="_blank" rel="noopener" style="color: inherit;">{{.AttributionName}}</a>{{if .LicenseURL}} (<a href="{{.LicenseURL}}" target="_blank" rel="noopener" style="color: inherit;">CC BY 4.0</a>){{end}}
     </div>
     {{end}}
 </div>

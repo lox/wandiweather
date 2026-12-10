@@ -378,7 +378,8 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		t.Fatalf("InsertForecast tomorrow: %v", err)
 	}
 
-	// Live hourly forecast point with UV.
+	// Hourly UV pass-through check: open_meteo_ecmwf_ifs does not currently ingest
+	// hourly UV, but the widget endpoint forwards ForecastMetricUV when stored.
 	hourStart := now.UTC().Truncate(time.Hour)
 	if err := st.InsertForecastPeriod(models.ForecastPeriod{
 		Source:        "open_meteo_ecmwf_ifs",
