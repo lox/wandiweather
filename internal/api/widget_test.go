@@ -360,7 +360,7 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		UVCategory:    sql.NullString{String: "extreme", Valid: true},
 		UVStartTime:   sql.NullTime{Time: uvStart, Valid: true},
 		UVEndTime:     sql.NullTime{Time: uvEnd, Valid: true},
-		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+		LocationID:    sql.NullString{String: wandiligongBOMLocationID, Valid: true},
 	}); err != nil {
 		t.Fatalf("InsertForecast today: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		TempMin:       sql.NullFloat64{Float64: 11, Valid: true},
 		UVMax:         sql.NullFloat64{Float64: 11, Valid: true},
 		UVCategory:    sql.NullString{String: "extreme", Valid: true},
-		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+		LocationID:    sql.NullString{String: wandiligongBOMLocationID, Valid: true},
 	}); err != nil {
 		t.Fatalf("InsertForecast tomorrow: %v", err)
 	}

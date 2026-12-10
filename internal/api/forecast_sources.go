@@ -10,6 +10,8 @@ import (
 const (
 	liveBOMForecastSource       = "bom_daily_api"
 	liveBOMHourlyForecastSource = "bom_hourly_api"
+	// Retained for open consolidation PRs (#48, #50, #54) until step 2 removes duplicate BOM location constants.
+	wandiligongBOMLocationID = "r32wbd"
 
 	// Open-Meteo ECMWF IFS is the live hourly source while BOM's app API blocks automated requests.
 	liveHourlyForecastSource = "open_meteo_ecmwf_ifs"
