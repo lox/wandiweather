@@ -10,6 +10,8 @@ ios/scripts/testflight.sh 11 --export-only  # same, but write an IPA and print b
 
 Use a build number higher than every earlier upload (App Store Connect shows the latest). Apple allows about 20 uploads per app per day, so check changes on the Simulator first.
 
+Once App Review approves a version, App Store Connect closes it to new builds and rejects uploads with *"The train version '1.0' is closed for new build submissions"*. Raise `MARKETING_VERSION` in `project.yml` and `WandiWeather.xcodeproj/project.pbxproj` before the next upload.
+
 After the upload, wait for the build to finish processing (5–30 minutes), then in App Store Connect set What to Test and add the build to the **Internal Testers** group.
 
 ## Why a release (GM) Xcode is required
