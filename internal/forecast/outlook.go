@@ -21,9 +21,11 @@ type Outlook struct {
 	// TodayDate is today's local date at midnight UTC, as forecasts store it.
 	TodayDate time.Time
 	// TodayTemps is today's high and low from ComputeTodayTemps (forecasts
-	// corrected, then bounded by what the station has observed). It is valid
-	// when HaveTodayTemps.
-	TodayTemps     TodayTempResult
+	// corrected, then bounded by what the station has observed). It can hold
+	// an observed low even without forecasts.
+	TodayTemps TodayTempResult
+	// HaveTodayTemps reports whether a source forecasts a temperature today,
+	// which the Today card needs.
 	HaveTodayTemps bool
 }
 
@@ -94,15 +96,12 @@ func BuildOutlook(in OutlookInput) *Outlook {
 	if in.WUIsNightText != nil {
 		today.wuNightText = in.WUIsNightText(today.WU)
 	}
-	if !today.HasTemps() {
-		return o
-	}
 	tin := in.Today
 	tin.WUForecast, tin.BOMForecast = withTemps(today.WU), withTemps(today.BOM)
 	tin.CorrectionStats = in.CorrectionStats
 	tin.Hour = now.Hour()
 	o.TodayTemps = ComputeTodayTemps(tin)
-	o.HaveTodayTemps = true
+	o.HaveTodayTemps = today.HasTemps()
 	if o.TodayTemps.HaveMax {
 		v := o.TodayTemps.TempMax
 		today.DisplayMax = &v
@@ -211,14 +210,13 @@ func (d *Day) PrecipChance() (int64, bool) {
 	return 0, false
 }
 
-// PrecipAmount is today's rain amount in mm from the rows that forecast a
-// temperature: BOM's, then WU's.
+// PrecipAmount is the day's rain amount in mm: BOM's, then WU's.
 func (d *Day) PrecipAmount() float64 {
-	if bom := withTemps(d.BOM); bom != nil && bom.PrecipAmount.Valid {
-		return bom.PrecipAmount.Float64
+	if d.BOM != nil && d.BOM.PrecipAmount.Valid {
+		return d.BOM.PrecipAmount.Float64
 	}
-	if wu := withTemps(d.WU); wu != nil && wu.PrecipAmount.Valid {
-		return wu.PrecipAmount.Float64
+	if d.WU != nil && d.WU.PrecipAmount.Valid {
+		return d.WU.PrecipAmount.Float64
 	}
 	return 0
 }

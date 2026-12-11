@@ -308,3 +308,50 @@ type fakePrecipRangeLookup struct {
 func (f fakePrecipRangeLookup) GetLastForecastPrecipRange(source string, _ time.Time) (string, error) {
 	return f.ranges[source], nil
 }
+
+// Once the morning low has passed, today's outlook shows the observed low
+// even when no source forecasts a temperature for today, but the Today card
+// (HaveTodayTemps) has nothing to show.
+func TestOutlookKeepsObservedLowWithoutForecastTemps(t *testing.T) {
+	loc, _ := time.LoadLocation("Australia/Melbourne")
+	now := time.Date(2026, 12, 12, 14, 0, 0, 0, loc)
+	today := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	o := BuildOutlook(OutlookInput{
+		Forecasts: map[string][]models.Forecast{
+			models.SourceWU: {{Source: models.SourceWU, ValidDate: today,
+				Narrative: sql.NullString{String: "Sunny.", Valid: true}}},
+		},
+		Now: now,
+		Today: TodayTempInput{
+			ObservedMin: 9.4, ObservedMinValid: true, MorningLowPassed: true,
+		},
+	})
+	if o.HaveTodayTemps {
+		t.Error("HaveTodayTemps = true without forecast temps")
+	}
+	d := o.Today()
+	if d == nil || d.DisplayMin == nil || *d.DisplayMin != 9 {
+		t.Fatalf("today's DisplayMin = %v, want observed 9", d)
+	}
+	if got := d.Narrative(); got != "Sunny. Low 9°C." {
+		t.Errorf("Narrative() = %q, want %q", got, "Sunny. Low 9°C.")
+	}
+}
+
+// The rain amount comes from the same row as the rain display, whether or
+// not that row forecasts a temperature.
+func TestDayPrecipAmountMatchesDisplaySource(t *testing.T) {
+	d := &Day{
+		BOM: &models.Forecast{
+			PrecipRange:  sql.NullString{String: "3 to 8 mm", Valid: true},
+			PrecipAmount: sql.NullFloat64{Float64: 5, Valid: true},
+		},
+		WU: &models.Forecast{TempMax: sql.NullFloat64{Float64: 28, Valid: true}},
+	}
+	if got := d.PrecipDisplay(nil); got != "3–8mm" {
+		t.Fatalf("PrecipDisplay = %q, want 3–8mm", got)
+	}
+	if got := d.PrecipAmount(); got != 5 {
+		t.Errorf("PrecipAmount = %v, want BOM's 5", got)
+	}
+}
