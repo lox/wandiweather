@@ -195,7 +195,7 @@ struct AboutSourcesSheet: View {
                 }
 
                 Section("About & Data Sources") {
-                    Text("Observations from local Wandiligong stations (Weather Underground & Ecowitt). Forecasts from Open-Meteo (ECMWF and NOAA GFS, CC BY 4.0) and Weather Underground. Emergency notices & fire danger from VicEmergency (State of Victoria).")
+                    Text("Observations from local Wandiligong stations (Weather Underground & Ecowitt). Forecasts from [Open-Meteo](https://open-meteo.com) (ECMWF and NOAA GFS, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and Weather Underground. Emergency notices & fire danger from VicEmergency (State of Victoria).")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
 

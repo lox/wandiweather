@@ -31,6 +31,7 @@ struct ValleyDashboardView: View {
     @State private var expandedDayID: String?
     @State private var showAllIncidents = false
     @State private var showAboutSheet = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var pendingWebSheetURL: URL?
     @State private var webSheetURL: URL?
     @State private var scrollOffset: CGFloat = 0
@@ -979,9 +980,10 @@ struct ValleyDashboardView: View {
 
     private func atmosphericFooter(w: WidgetResponse, theme: AtmosphericTheme) -> some View {
         HStack(spacing: 8) {
-            Text("Updated \(WandiClock.shortTime(w.updatedAt)) · Open-Meteo & WU")
+            // Open-Meteo's CC BY 4.0 terms ask for a provider link next to its data.
+            Text("Updated \(WandiClock.shortTime(w.updatedAt)) · [Open-Meteo](https://open-meteo.com) & WU")
                 .font(.caption)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 .minimumScaleFactor(0.8)
                 .foregroundStyle(theme.secondaryText)
             Spacer()
