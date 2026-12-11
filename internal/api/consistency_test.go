@@ -15,11 +15,7 @@ import (
 // knownDivergences lists scenario/check pairs that disagree on main today and
 // that a consolidation step fixes. A listed check that passes fails the test,
 // so the entry is removed in the PR that fixes it.
-var knownDivergences = map[string]string{
-	// getForecastData reads the latest observation without the 60-minute
-	// staleness check, so a stale 30° makes the Today row drop BOM's max.
-	"station_offline/today_high": "consolidation step 3: gather observations once",
-}
+var knownDivergences = map[string]string{}
 
 // TestSurfacesAgree checks that every surface showing the same fact shows the
 // same value: today's high and low on the Today card (/api/current), the
@@ -119,6 +115,37 @@ func checkSurfacesAgree(t *testing.T, srv *Server, scenarioName string) {
 			t.Errorf("%s: %s", check, msg)
 		case known:
 			t.Errorf("%s now agrees; remove %q from knownDivergences", check, scenarioName+"/"+check)
+		}
+	}
+}
+
+// A primary reading older than an hour is not "now": IWANDI25 went silent at
+// 11 PM on 30°, which as a current temperature would exceed BOM's max of 25
+// by more than 3° and drop today's high to WU's 23. Every surface keeps 25.
+func TestStaleReadingIsNotNow(t *testing.T) {
+	t.Parallel()
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().In(loc)
+	y, m, d := day.Date()
+	var offline scenario
+	for _, sc := range scenarios {
+		if sc.name == "station_offline" {
+			offline = sc
+		}
+	}
+	srv := seedScenario(t, offline, day, time.Date(y, m, d, 14, 0, 0, 0, loc))
+	current := getJSON(t, srv, "/api/current")
+	widget := getJSON(t, srv, "/api/widget")
+	for name, v := range map[string]any{
+		"Today card":      field(current, "TodayForecast", "TempMax"),
+		"widget today":    field(widget, "today", "forecast_max"),
+		"5-day Today row": field(findItem(field(widget, "daily"), "is_today"), "temp_max"),
+	} {
+		if v != 25.0 {
+			t.Errorf("%s high = %v, want 25 (BOM's max)", name, v)
 		}
 	}
 }

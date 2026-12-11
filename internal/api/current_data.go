@@ -58,37 +58,37 @@ func (s *Server) currentAirQuality(now time.Time) *ecowitt.AirQualityReading {
 
 // getCurrentData aggregates all current weather data for display.
 func (s *Server) getCurrentData() (*CurrentData, error) {
-	stations, err := s.store.GetActiveStations()
+	now := s.nowTime()
+	obs, err := s.gatherObservations(now)
 	if err != nil {
 		return nil, err
 	}
+	return s.buildCurrentData(now, obs)
+}
 
+// buildCurrentData aggregates current weather data from gathered readings.
+func (s *Server) buildCurrentData(now time.Time, observations *stationObservations) (*CurrentData, error) {
 	data := &CurrentData{
 		Stations:    make(map[string]*models.Observation),
 		StationMeta: make(map[string]models.Station),
+		Primary:     observations.Primary,
 	}
 
-	now := s.nowTime()
 	var valleyTemps, valleyElevs, midTemps, upperTemps, upperElevs []float64
-	var primaryStationID string
+	primaryStationID := observations.PrimaryID
 
-	for _, st := range stations {
+	for _, st := range observations.Stations {
 		data.StationMeta[st.StationID] = st
-		if st.IsPrimary {
-			primaryStationID = st.StationID
+		if st.StationID == primaryStationID {
 			data.PrimaryElev = st.Elevation
 		}
 
-		obs, err := s.store.GetLatestObservation(st.StationID)
-		if err != nil {
-			log.Printf("get latest %s: %v", st.StationID, err)
-			continue
-		}
+		obs := observations.Latest[st.StationID]
 		if obs == nil {
 			continue
 		}
 
-		if st.IsPrimary {
+		if st.StationID == primaryStationID {
 			data.LastUpdated = obs.ObservedAt.In(s.loc)
 		}
 
@@ -97,10 +97,6 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		}
 
 		data.Stations[st.StationID] = obs
-
-		if st.IsPrimary {
-			data.Primary = obs
-		}
 
 		reading := StationReading{Station: st, Obs: obs}
 		data.AllStations = append(data.AllStations, reading)
@@ -149,13 +145,9 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		Emoji:        moonEmoji(phase),
 	}
 
-	statsStationID := primaryStationID
-	if statsStationID == "" {
-		statsStationID = "IWANDI25"
-	}
+	statsStationID := observations.StatsStationID()
 
-	todayStats, err := s.store.GetTodayStatsExtended(statsStationID, now)
-	if err == nil {
+	if todayStats := observations.TodayStats; todayStats != nil {
 		ts := &TodayStats{}
 		if todayStats.MinTemp.Valid {
 			ts.MinTemp = todayStats.MinTemp.Float64
@@ -190,7 +182,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		data.TodayStats = ts
 	}
 
-	if rate, err := s.store.GetTempChangeRate(statsStationID); err == nil && rate.Valid {
+	if rate := observations.TempChangeRate; rate.Valid {
 		data.TempChangeRate = &rate.Float64
 	}
 
@@ -252,40 +244,15 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		}
 
 		if wuForecast != nil || bomForecast != nil {
-			// Build input for shared temperature computation
-			var currentTemp float64
-			var hasCurrentTemp bool
-			if data.Primary != nil && data.Primary.Temp.Valid {
-				currentTemp = data.Primary.Temp.Float64
-				hasCurrentTemp = true
-			}
-
-			var observedMin float64
-			var observedMinValid bool
-			if data.TodayStats != nil {
-				observedMin = data.TodayStats.MinTemp
-				observedMinValid = data.TodayStats.MinTempValid
-			}
-			observedMax, observedMaxValid := s.daytimeMax(statsStationID, now)
-
-			tempInput := forecast.TodayTempInput{
-				WUForecast:       wuForecast,
-				BOMForecast:      bomForecast,
-				CorrectionStats:  correctionStats,
-				BiasCorrector:    biasCorrector,
-				Nowcaster:        nowcaster,
-				PrimaryStationID: primaryStationID,
-				CurrentTemp:      currentTemp,
-				HasCurrentTemp:   hasCurrentTemp,
-				ObservedMax:      observedMax,
-				ObservedMaxValid: observedMaxValid,
-				ObservedMin:      observedMin,
-				ObservedMinValid: observedMinValid,
-				MorningLowPassed: s.morningLowObserved(statsStationID, now),
-				Hour:             now.Hour(),
-				TempFalling:      data.TempChangeRate != nil && *data.TempChangeRate < -0.5,
-				LogNowcast:       true, // Log nowcast for the main display
-			}
+			tempInput := observations.withObservations(forecast.TodayTempInput{
+				WUForecast:      wuForecast,
+				BOMForecast:     bomForecast,
+				CorrectionStats: correctionStats,
+				BiasCorrector:   biasCorrector,
+				Nowcaster:       nowcaster,
+				Hour:            now.Hour(),
+				LogNowcast:      true, // Log nowcast for the main display
+			})
 
 			tempResult := forecast.ComputeTodayTemps(tempInput)
 

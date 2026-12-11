@@ -190,7 +190,11 @@ func (s *Server) handleAPIWidget(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 	now := s.nowTime().In(s.loc)
 
-	current, err := s.getCurrentData()
+	observations, err := s.gatherObservations(now)
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.buildCurrentData(now, observations)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +420,7 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 	}
 
 	// Multi-day forecast (up to 5 days)
-	if fc, err := s.getForecastData(); err == nil && fc != nil {
+	if fc, err := s.buildForecastData(now, observations); err == nil && fc != nil {
 		limit := min(5, len(fc.Days))
 		uvOutlook := s.uvOutlook(now)
 		for _, d := range fc.Days[:limit] {

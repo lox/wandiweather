@@ -16,6 +16,15 @@ import (
 // getForecastData assembles the multi-day forecast data.
 func (s *Server) getForecastData() (*ForecastData, error) {
 	now := s.nowTime()
+	observations, err := s.gatherObservations(now)
+	if err != nil {
+		return nil, err
+	}
+	return s.buildForecastData(now, observations)
+}
+
+// buildForecastData assembles the multi-day forecast from gathered readings.
+func (s *Server) buildForecastData(now time.Time, observations *stationObservations) (*ForecastData, error) {
 	forecasts, err := s.latestFreshForecasts(now)
 	if err != nil {
 		return nil, err
@@ -40,40 +49,8 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		day.wuNightText = s.wuIsNightText(day.WU)
 	}
 
-	stations, _ := s.store.GetActiveStations()
-	var primaryStationID string
-	for _, st := range stations {
-		if st.IsPrimary {
-			primaryStationID = st.StationID
-			break
-		}
-	}
-
 	nowcaster := forecast.NewNowcaster(s.store, s.loc)
 	biasCorrector := forecast.NewBiasCorrector(s.store)
-
-	// Get today's observed stats and current temp for the shared helper
-	var observedMax, observedMin float64
-	var observedMaxValid, observedMinValid bool
-	var currentTemp float64
-	var hasCurrentTemp, tempFalling bool
-	if primaryStationID != "" {
-		observedMax, observedMaxValid = s.daytimeMax(primaryStationID, today)
-		if todayStats, err := s.store.GetTodayStatsExtended(primaryStationID, today); err == nil {
-			if todayStats.MinTemp.Valid {
-				observedMin = todayStats.MinTemp.Float64
-				observedMinValid = true
-			}
-		}
-		if rate, err := s.store.GetTempChangeRate(primaryStationID); err == nil && rate.Valid {
-			tempFalling = rate.Float64 < -0.5
-		}
-		// Get current temp from latest observation
-		if obs, err := s.store.GetLatestObservation(primaryStationID); err == nil && obs != nil && obs.Temp.Valid {
-			currentTemp = obs.Temp.Float64
-			hasCurrentTemp = true
-		}
-	}
 
 	precipLookup := s.freshPrecipLookup(now)
 
@@ -82,26 +59,17 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		date := todayDate.AddDate(0, 0, i)
 		key := date.Format("2006-01-02")
 		if day, ok := dayMap[key]; ok {
-			if day.IsToday && primaryStationID != "" {
-				// Use shared helper for consistent temperature computation
-				tempInput := forecast.TodayTempInput{
-					WUForecast:       day.WU,
-					BOMForecast:      day.BOM,
-					CorrectionStats:  correctionStats,
-					BiasCorrector:    biasCorrector,
-					Nowcaster:        nowcaster,
-					PrimaryStationID: primaryStationID,
-					CurrentTemp:      currentTemp,
-					HasCurrentTemp:   hasCurrentTemp,
-					ObservedMax:      observedMax,
-					ObservedMaxValid: observedMaxValid,
-					ObservedMin:      observedMin,
-					ObservedMinValid: observedMinValid,
-					MorningLowPassed: s.morningLowObserved(primaryStationID, today),
-					Hour:             today.Hour(),
-					TempFalling:      tempFalling,
-					LogNowcast:       false, // Don't log again, main display already logged
-				}
+			if day.IsToday && observations.PrimaryID != "" {
+				// Same readings and rule as the Today card (getCurrentData).
+				tempInput := observations.withObservations(forecast.TodayTempInput{
+					WUForecast:      day.WU,
+					BOMForecast:     day.BOM,
+					CorrectionStats: correctionStats,
+					BiasCorrector:   biasCorrector,
+					Nowcaster:       nowcaster,
+					Hour:            today.Hour(),
+					LogNowcast:      false, // Don't log again, main display already logged
+				})
 
 				tempResult := forecast.ComputeTodayTemps(tempInput)
 

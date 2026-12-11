@@ -386,7 +386,13 @@ func (s *Server) getCurrentSmokeLevel(now time.Time) forecast.SmokeLevel {
 // and palette requests match the widget's key.
 func (s *Server) CurrentCondition() forecast.WeatherCondition {
 	now := s.nowTime()
-	return forecast.CurrentCondition(s.currentNowInput(s.freshPrimaryObservation(now), now))
+	var primary *models.Observation
+	if observations, err := s.latestObservations(now); err != nil {
+		log.Printf("current condition: %v", err)
+	} else {
+		primary = observations.Primary
+	}
+	return forecast.CurrentCondition(s.currentNowInput(primary, now))
 }
 
 // currentNowInput gathers the current-condition inputs for both
@@ -422,31 +428,6 @@ func (s *Server) smoothedTemp(primary *models.Observation, now time.Time) sql.Nu
 		return sql.NullFloat64{Float64: sum / float64(n), Valid: true}
 	}
 	return primary.Temp
-}
-
-// freshPrimaryObservation returns the primary station's latest observation,
-// or nil when it is missing or stale.
-func (s *Server) freshPrimaryObservation(now time.Time) *models.Observation {
-	stations, err := s.store.GetActiveStations()
-	if err != nil {
-		log.Printf("current condition: get stations: %v", err)
-		return nil
-	}
-	for _, st := range stations {
-		if !st.IsPrimary {
-			continue
-		}
-		obs, err := s.store.GetLatestObservation(st.StationID)
-		if err != nil {
-			log.Printf("current condition: get latest %s: %v", st.StationID, err)
-			return nil
-		}
-		if observationIsStale(obs, now) {
-			return nil
-		}
-		return obs
-	}
-	return nil
 }
 
 // currentSkyHour returns the hourly forecast for the current hour, from BOM
