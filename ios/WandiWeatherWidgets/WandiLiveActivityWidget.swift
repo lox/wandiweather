@@ -6,11 +6,11 @@ struct WandiLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WandiWeatherActivityAttributes.self) { context in
             // Lock Screen, StandBy, and Apple Watch Smart Stack presentation
-            LiveActivityBannerView(attributes: context.attributes, state: context.state)
+            LiveActivityBannerView(attributes: context.attributes, state: context.state, isStale: context.isStale)
                 .activityBackgroundTint(Color(hex: "#0f172a").opacity(0.92))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
-            let accent = Color(hex: context.state.accentHex)
+            let accent = context.isStale ? Color.gray : Color(hex: context.state.accentHex)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
@@ -58,8 +58,8 @@ struct WandiLiveActivityWidget: Widget {
                             )
                             Spacer(minLength: 4)
                             HStack(spacing: 3) {
-                                Text(context.state.isAPNSLive ? "Live ·" : "Updated")
-                                Text(context.state.updatedDate, style: .relative)
+                                Text(context.isStale ? "Not updating · data from" : (context.state.isAPNSLive ? "Live ·" : "Updated"))
+                                Text(context.state.updatedDate, style: .time)
                             }
                             .font(.system(size: 10, weight: .medium))
                             .monospacedDigit()
@@ -74,7 +74,7 @@ struct WandiLiveActivityWidget: Widget {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(accent)
             } compactTrailing: {
-                Text(context.state.compactTrailingText)
+                Text(context.isStale ? "–" : context.state.compactTrailingText)
                     .font(.caption2.weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(accent)

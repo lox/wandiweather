@@ -1292,3 +1292,57 @@ func TestGetCorrectedAccuracyStatsFiltersByStationID(t *testing.T) {
 		t.Fatalf("stats.MAEMin = %+v, want 0.5", stats.MAEMin)
 	}
 }
+
+func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
+	store := setupTestStore(t)
+	until := time.Date(2026, 12, 7, 13, 30, 0, 0, time.UTC)
+	since := until.Add(-30 * time.Minute)
+	insert := func(at time.Time, total float64) {
+		t.Helper()
+		if err := store.InsertObservation(models.Observation{
+			StationID:   "IWANDI25",
+			ObservedAt:  at,
+			PrecipTotal: sql.NullFloat64{Float64: total, Valid: true},
+		}); err != nil {
+			t.Fatalf("InsertObservation: %v", err)
+		}
+	}
+
+	// Only a reading 20 minutes before the window plus one inside: no usable
+	// baseline, so the window can't be measured.
+	insert(since.Add(-20*time.Minute), 1.0)
+	insert(since.Add(10*time.Minute), 1.4)
+	insert(since.Add(15*time.Minute), 1.4)
+	// The increase between in-window readings is still reported as a lower bound.
+	if mm, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok || mm != 0 {
+		t.Fatalf("RainSince without baseline: mm=%v ok=%v err=%v, want 0, false", mm, ok, err)
+	}
+	insert(since.Add(18*time.Minute), 1.5)
+	if mm, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok || mm < 0.099 || mm > 0.101 {
+		t.Fatalf("RainSince without baseline: mm=%v ok=%v err=%v, want 0.1, false", mm, ok, err)
+	}
+
+	// Baseline 3 minutes before the window, tips at +10 and +20, then the
+	// midnight reset at +25 (falls to 0.2), all on 5-minute readings whose
+	// instantaneous rate would mostly read 0.
+	insert(since.Add(-3*time.Minute), 1.2)
+	insert(since.Add(20*time.Minute), 1.6)
+	insert(since.Add(25*time.Minute), 0.2)
+	// Readings stop 20 minutes before the end: the window isn't complete.
+	if _, _, ok, err := store.RainSince("IWANDI25", since, until.Add(20*time.Minute)); err != nil || ok {
+		t.Fatalf("RainSince with stale endpoint: ok=%v err=%v, want ok=false", ok, err)
+	}
+	insert(until.Add(time.Minute), 9.9) // after the window, ignored
+	mm, last, ok, err := store.RainSince("IWANDI25", since, until)
+	if err != nil || !ok {
+		t.Fatalf("RainSince: ok=%v err=%v", ok, err)
+	}
+	// The last rise is the reset reading at +25 (0.2 mm after midnight).
+	if !last.Equal(since.Add(25 * time.Minute)) {
+		t.Fatalf("lastRainAt = %v, want %v", last, since.Add(25*time.Minute))
+	}
+	// 1.2 -> 1.4 -> 1.6 is 0.4 mm, plus 0.2 mm after the reset.
+	if mm < 0.599 || mm > 0.601 {
+		t.Fatalf("RainSince = %.3f mm, want 0.6", mm)
+	}
+}

@@ -3,6 +3,7 @@ package apns
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -15,9 +16,11 @@ const (
 	defaultCooldown        = 60 * time.Minute
 	defaultClearHysteresis = 15 * time.Minute
 	defaultUpdateInterval  = 4 * time.Minute
-	defaultStartingTimeout = 15 * time.Minute
 	defaultMaxActivityAge  = 8 * time.Hour
 	defaultConcurrency     = 4
+
+	// RecentRainWindow is how far back WeatherSnapshot.RecentRainMM looks.
+	RecentRainWindow = 30 * time.Minute
 )
 
 // Evaluator checks live Wandiligong weather against registered iOS watch rules
@@ -31,7 +34,6 @@ type Evaluator struct {
 	Cooldown        time.Duration
 	ClearHysteresis time.Duration
 	UpdateInterval  time.Duration
-	StartingTimeout time.Duration
 	MaxActivityAge  time.Duration
 }
 
@@ -44,7 +46,6 @@ func NewEvaluator(st *store.Store, sender Sender) *Evaluator {
 		Cooldown:        defaultCooldown,
 		ClearHysteresis: defaultClearHysteresis,
 		UpdateInterval:  defaultUpdateInterval,
-		StartingTimeout: defaultStartingTimeout,
 		MaxActivityAge:  defaultMaxActivityAge,
 	}
 }
@@ -102,17 +103,21 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		return err
 	}
 	byKind := make(map[string]store.LiveActivityRecord, len(records))
-	var activeCount int
+	// live holds the state of each activity still running after step 1.
+	live := make(map[string]string, len(records))
 	for _, r := range records {
 		byKind[r.EventKind] = r
 		if r.State == "active" || r.State == "starting" {
-			activeCount++
+			live[r.EventKind] = r.State
 		}
 	}
 
 	devSnap := snapshotForDevice(dev, snap)
 
-	// 1. Update or end any currently running / starting activities.
+	// 1. Update or end any currently running / starting activities. A
+	// 'starting' row (push-to-start sent, token not yet reported by iOS) follows
+	// the same lifecycle as an active one, so a token that arrives late still
+	// finds a live row and the server can update and end the activity.
 	for kind, rec := range byKind {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -120,38 +125,23 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		if rec.State == "ended" {
 			continue
 		}
-		if rec.State == "starting" && now.Sub(rec.StartedAt) >= e.StartingTimeout {
-			_ = e.store.EndStaleStartingActivity(dev.DeviceID, kind, now.Add(-e.StartingTimeout), now)
-			activeCount--
-			continue
-		}
 		if now.Sub(rec.StartedAt) >= e.MaxActivityAge {
-			if rec.ActivityToken != "" {
-				e.sendEnd(ctx, dev, rec, devSnap, now)
-			} else {
-				_ = e.store.EndStaleStartingActivity(dev.DeviceID, kind, now, now)
-			}
-			activeCount--
-			continue
-		}
-
-		// Can only push updates/ends once iOS has reported the per-activity token.
-		if rec.State != "active" || rec.ActivityToken == "" {
+			e.sendEnd(ctx, dev, rec, devSnap, now)
+			delete(live, kind)
 			continue
 		}
 
 		// Only auto-started activities auto-end when conditions clear; manually
 		// pinned activities keep receiving live updates until dismissed or MaxActivityAge.
 		if rec.Origin != "manual" {
-			triggered := matchesTrigger(dev, kind, devSnap)
-			if !triggered {
+			if !holdsTrigger(dev, kind, devSnap) {
 				if rec.ConditionClearSince == nil {
 					_ = e.store.MarkLiveActivityClearSince(dev.DeviceID, kind, rec.ActivityToken, now)
 					continue
 				}
 				if now.Sub(*rec.ConditionClearSince) >= e.ClearHysteresis {
 					e.sendEnd(ctx, dev, rec, devSnap, now)
-					activeCount--
+					delete(live, kind)
 					continue
 				}
 			} else if rec.ConditionClearSince != nil {
@@ -159,6 +149,10 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 			}
 		}
 
+		// Can only push updates once iOS has reported the per-activity token.
+		if rec.State != "active" || rec.ActivityToken == "" {
+			continue
+		}
 		if rec.LastPushedAt == nil || now.Sub(*rec.LastPushedAt) >= e.UpdateInterval {
 			e.sendUpdate(ctx, dev, rec, devSnap, now)
 		}
@@ -166,13 +160,13 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 
 	// 2. If no Live Activity is currently running on this device, check if a
 	// watched trigger fired (priority: emergency > rain > smoke > inversion).
-	if activeCount > 0 || dev.PushToStartToken == "" {
+	if dev.PushToStartToken == "" {
 		return nil
 	}
 
 	priority := []string{EventKindEmergency, EventKindRain, EventKindSmoke, EventKindInversion}
 	for _, kind := range priority {
-		if !matchesTrigger(dev, kind, devSnap) {
+		if !canStart(live, kind) || !matchesTrigger(dev, kind, devSnap) {
 			continue
 		}
 		if prev, ok := byKind[kind]; ok && prev.EndedAt != nil && now.Sub(*prev.EndedAt) < e.Cooldown {
@@ -201,6 +195,7 @@ func (e *Evaluator) sendStart(ctx context.Context, dev store.PushDevice, kind st
 	}
 	if err := e.sender.SendLiveActivity(ctx, dev.PushToStartToken, dev.Sandbox, payload); err != nil {
 		_ = e.store.RevertStartingLiveActivity(dev.DeviceID, kind, now)
+		e.recordFailure(dev.DeviceID, "start", kind, err, now)
 		if errors.Is(err, ErrInvalidToken) {
 			log.Printf("apns: clearing invalid push-to-start token for %s", dev.DeviceID)
 			_ = e.store.ClearPushToStartToken(dev.DeviceID, dev.PushToStartToken)
@@ -219,6 +214,7 @@ func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec st
 		return
 	}
 	if err := e.sender.SendLiveActivity(ctx, rec.ActivityToken, dev.Sandbox, payload); err != nil {
+		e.recordFailure(dev.DeviceID, "update", rec.EventKind, err, now)
 		if errors.Is(err, ErrInvalidToken) {
 			log.Printf("apns: clearing invalid activity token (%s/%s)", dev.DeviceID, rec.EventKind)
 			_ = e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
@@ -231,14 +227,47 @@ func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec st
 }
 
 func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec store.LiveActivityRecord, snap WeatherSnapshot, now time.Time) {
-	state := BuildContentState(rec.EventKind, snap, now)
-	payload, err := MarshalEndPayload(now, state)
-	if err == nil && rec.ActivityToken != "" {
-		if sendErr := e.sender.SendLiveActivity(ctx, rec.ActivityToken, dev.Sandbox, payload); sendErr != nil && !errors.Is(sendErr, ErrInvalidToken) {
-			log.Printf("apns: send end (%s/%s): %v", dev.DeviceID, rec.EventKind, sendErr)
+	if rec.ActivityToken == "" {
+		// iOS never reported this push-started activity's token, so the phone
+		// keeps showing it until iOS's own 8-hour limit. Record it for diagnosis.
+		e.recordFailure(dev.DeviceID, "end", rec.EventKind, errors.New("no activity token reported by iOS"), now)
+	} else {
+		state := BuildContentState(rec.EventKind, snap, now)
+		payload, err := MarshalEndPayload(now, state)
+		if err == nil {
+			if sendErr := e.sender.SendLiveActivity(ctx, rec.ActivityToken, dev.Sandbox, payload); sendErr != nil {
+				e.recordFailure(dev.DeviceID, "end", rec.EventKind, sendErr, now)
+				if !errors.Is(sendErr, ErrInvalidToken) {
+					log.Printf("apns: send end (%s/%s): %v", dev.DeviceID, rec.EventKind, sendErr)
+				}
+			}
 		}
 	}
 	_ = e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
+}
+
+func (e *Evaluator) recordFailure(deviceID, event, kind string, err error, now time.Time) {
+	if recErr := e.store.RecordAPNsFailure(deviceID, fmt.Sprintf("%s %s: %v", event, kind, err), now); recErr != nil {
+		log.Printf("apns: record failure for %s: %v", deviceID, recErr)
+	}
+}
+
+// canStart reports whether kind may auto-start beside the live activities.
+// Normally one watch runs at a time, but Emergency Watch may start beside
+// watches iOS never confirmed with a token, which can stay pending for hours.
+func canStart(live map[string]string, kind string) bool {
+	if len(live) == 0 {
+		return true
+	}
+	if kind != EventKindEmergency {
+		return false
+	}
+	for k, state := range live {
+		if k == EventKindEmergency || state != "starting" {
+			return false
+		}
+	}
+	return true
 }
 
 // snapshotForDevice filters alerts to the device's configured emergency radius
@@ -258,6 +287,38 @@ func snapshotForDevice(dev store.PushDevice, snap WeatherSnapshot) WeatherSnapsh
 	return out
 }
 
+// rainRateMMH is the rain rate averaged over RecentRainWindow. A tipping-bucket
+// gauge's instantaneous rate reads 0 between tips in light rain, so it only
+// counts when the window is incomplete, such as after a gauge gap.
+func rainRateMMH(snap WeatherSnapshot) float64 {
+	rate := 0.0
+	if snap.RecentRainMM != nil {
+		rate = *snap.RecentRainMM / RecentRainWindow.Hours()
+		if snap.RecentRainComplete {
+			return rate
+		}
+	}
+	if snap.PrecipRate != nil && *snap.PrecipRate > rate {
+		rate = *snap.PrecipRate
+	}
+	return rate
+}
+
+// holdsTrigger reports whether an auto-started activity's condition still
+// holds. Rain Watch stays up while any rain fell in RecentRainWindow, so light
+// rain below the start threshold doesn't end and restart it.
+func holdsTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) bool {
+	if matchesTrigger(dev, kind, snap) {
+		return true
+	}
+	if kind != EventKindRain || !dev.RainEnabled {
+		return false
+	}
+	return (snap.RecentRainMM != nil && *snap.RecentRainMM > 0.05) ||
+		(snap.PrecipRate != nil && *snap.PrecipRate > 0)
+}
+
+// matchesTrigger reports whether a watch's start condition is met.
 func matchesTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) bool {
 	switch kind {
 	case EventKindEmergency:
@@ -280,7 +341,7 @@ func matchesTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) boo
 		if !dev.RainEnabled {
 			return false
 		}
-		if snap.PrecipRate != nil && *snap.PrecipRate >= dev.RainThresholdMMH {
+		if rainRateMMH(snap) >= dev.RainThresholdMMH {
 			return true
 		}
 		if snap.NextHeavyRainChance >= 75 && snap.NextHeavyRainMinMM >= 5.0 {

@@ -97,6 +97,26 @@ func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
 		t.Fatalf("activity-token status = %d, body = %s", rec3.Code, rec3.Body.String())
 	}
 
+	// Status reports each watch's server state, without changing anything.
+	statuses := func() map[string]string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/push/status?device_id=lox-iphone-1", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Activities map[string]string `json:"activities"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode status resp: %v", err)
+		}
+		return resp.Activities
+	}
+	if got := statuses(); got["rain"] != "active" {
+		t.Fatalf("statuses = %v, want rain active", got)
+	}
+
 	// 4. Dismiss clears token and marks ended
 	disBody := `{"device_id":"lox-iphone-1","event_kind":"rain"}`
 	req4 := httptest.NewRequest(http.MethodPost, "/api/push/dismiss", bytes.NewBufferString(disBody))
@@ -108,6 +128,9 @@ func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
 	acts, err := st.ListLiveActivitiesForDevice("lox-iphone-1")
 	if err != nil || len(acts) != 1 || acts[0].State != "ended" || acts[0].ActivityToken != "" {
 		t.Fatalf("expected ended activity with cleared token, got %+v (err=%v)", acts, err)
+	}
+	if got := statuses(); got["rain"] != "ended" {
+		t.Fatalf("statuses after dismiss = %v, want rain ended", got)
 	}
 
 	// 5. Reject malformed hex tokens and unknown event kinds

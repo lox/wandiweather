@@ -142,34 +142,22 @@ final class WeatherStore {
         // Observe existing & future Live Activities to keep activeActivityKind fresh
         // in UI (token uploads for background launches are handled by WandiAppDelegate).
         for existing in Self.liveActivities {
-            observeActivityState(existing, manualOrigin: false)
+            observeActivityState(existing)
         }
         Task {
             for await activity in Activity<WandiWeatherActivityAttributes>.activityUpdates {
                 syncActiveLiveActivityState()
-                observeActivityState(activity, manualOrigin: false)
+                observeActivityState(activity)
             }
         }
     }
 
-    private func observeActivityState(_ activity: Activity<WandiWeatherActivityAttributes>, manualOrigin: Bool) {
+    private func observeActivityState(_ activity: Activity<WandiWeatherActivityAttributes>) {
+        // Token uploads, including manual pins, go through ActivityTokenSync.
+        ActivityTokenSync.shared.observe(activity)
         guard !observedActivityIDs.contains(activity.id) else { return }
         observedActivityIDs.insert(activity.id)
-        let kind = activity.attributes.eventKind
-        let pushUpdates = activity.pushTokenUpdates
         let stateUpdates = activity.activityStateUpdates
-        if manualOrigin {
-            Task { @MainActor in
-                for await tokenData in pushUpdates {
-                    let hex = Self.hexString(from: tokenData)
-                    await WandiAPIClient.shared.registerActivityToken(
-                        eventKind: kind,
-                        activityToken: hex,
-                        origin: "manual"
-                    )
-                }
-            }
-        }
         Task { @MainActor in
             for await state in stateUpdates {
                 if state == .dismissed || state == .ended {
@@ -247,8 +235,9 @@ final class WeatherStore {
             } catch {
                 activity = try Activity.request(attributes: attributes, content: content, pushType: nil)
             }
+            WidgetSharedStore.manualActivityIDs.insert(activity.id)
             activeActivityKind = kind
-            observeActivityState(activity, manualOrigin: true)
+            observeActivityState(activity)
             statusMessage = "Pinned \(kind.title) to Dynamic Island & Lock Screen."
         } catch {
             statusMessage = "Could not start Live Activity: \(error.localizedDescription)"
@@ -256,24 +245,59 @@ final class WeatherStore {
     }
 
     func updateRunningLiveActivities() async {
+        let now = Date()
+        let manualIDs = WidgetSharedStore.manualActivityIDs
+        var staleAutoIDs: Set<String> = []
         for activity in Activity<WandiWeatherActivityAttributes>.activities
             where activity.activityState == .active || activity.activityState == .stale {
-            let (_, state) = weather.liveActivityPayload(for: activity.attributes.eventKind, source: "local")
-            let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
-            await activity.update(content)
+            if manualIDs.contains(activity.id) {
+                let (_, state) = weather.liveActivityPayload(for: activity.attributes.eventKind, source: "local", now: now)
+                await activity.update(ActivityContent(state: state, staleDate: now.addingTimeInterval(3600)))
+            } else if Self.isStale(activity, now: now) {
+                // Auto-started activities belong to the server; it stopped reaching this one.
+                staleAutoIDs.insert(activity.id)
+            }
         }
+
+        // End a stale auto-started activity only when the server reports its watch
+        // ended, so the app never removes a watch whose trigger still holds there.
+        // Only activities found stale before the lookup are considered.
+        if !staleAutoIDs.isEmpty, let states = await WandiAPIClient.shared.liveActivityStatus() {
+            for activity in Activity<WandiWeatherActivityAttributes>.activities
+                where staleAutoIDs.contains(activity.id) && Self.isStale(activity, now: Date()) {
+                let kind = activity.attributes.eventKind
+                guard states[kind.rawValue] == "ended" else { continue }
+                await ActivityTokenSync.shared.finishUploads(for: activity.id)
+                let (_, state) = weather.liveActivityPayload(for: kind, source: "local", now: now)
+                // The server already ended it; only the local card remains.
+                await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
+            }
+        }
+
+        let existingIDs = Activity<WandiWeatherActivityAttributes>.activities.map(\.id)
+        WidgetSharedStore.manualActivityIDs = WidgetSharedStore.manualActivityIDs.intersection(existingIDs)
         syncActiveLiveActivityState()
     }
 
+    nonisolated private static func isStale(_ activity: Activity<WandiWeatherActivityAttributes>, now: Date) -> Bool {
+        activity.activityState == .stale || (activity.content.staleDate.map { $0 <= now } ?? false)
+    }
+
     func endAllLiveActivities(notifyServer: Bool = true) async {
-        let previousKind = activeActivityKind
+        var endedKinds: Set<WandiWeatherActivityAttributes.EventKind> = []
         for activity in Activity<WandiWeatherActivityAttributes>.activities
             where activity.activityState == .active || activity.activityState == .stale {
+            // Let any token registration land before the dismissal, or it would reopen the row.
+            await ActivityTokenSync.shared.finishUploads(for: activity.id)
             await activity.end(nil, dismissalPolicy: .immediate)
+            endedKinds.insert(activity.attributes.eventKind)
         }
         activeActivityKind = nil
         if notifyServer {
-            await WandiAPIClient.shared.dismissLiveActivity(eventKind: previousKind)
+            // Only the kinds this phone ended: another watch may be starting.
+            for kind in endedKinds {
+                await WandiAPIClient.shared.dismissLiveActivity(eventKind: kind)
+            }
         }
     }
 

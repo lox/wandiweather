@@ -366,7 +366,7 @@ final class WandiWeatherTests: XCTestCase {
         )
         XCTAssertEqual(fireTFB.compactTrailingText, "TFB")
 
-        // When 3h BOM window chance is lower than today's overall chance, scale label clarifies daily scope.
+        // Rain expected but not falling: say when, and how likely.
         let rainDiffJSON = """
         {
           "location": "Wandiligong",
@@ -390,10 +390,18 @@ final class WandiWeatherTests: XCTestCase {
         }
         """
         let rainDiff = try WandiAPIClient.makeDecoder().decode(WidgetResponse.self, from: Data(rainDiffJSON.utf8))
-        let (_, rainDiffState) = rainDiff.liveActivityPayload(for: .rain)
-        XCTAssertEqual(rainDiffState.headline, "30% rain window ahead")
-        XCTAssertEqual(rainDiffState.scaleLabel, "Today's rain chance 48%")
-        XCTAssertEqual(rainDiffState.compactTrailingText, "48%")
+        let inWindow = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-29T06:30:00Z")) // 5:30 PM AEDT
+        let (_, rainDiffState) = rainDiff.liveActivityPayload(for: .rain, now: inWindow)
+        // The bar shows the upcoming window's chance, not today's, which counts rain already fallen.
+        XCTAssertEqual(rainDiffState.headline, "Rain likely this hour")
+        XCTAssertEqual(rainDiffState.subtitle, "30% chance · 1 mm forecast")
+        XCTAssertEqual(rainDiffState.scaleLabel, "Rain chance 30%")
+        XCTAssertEqual(rainDiffState.compactTrailingText, "30%")
+        // A cached snapshot whose window has ended no longer says "this hour".
+        let (_, expiredState) = rainDiff.liveActivityPayload(for: .rain, now: inWindow.addingTimeInterval(86_400))
+        XCTAssertEqual(expiredState.headline, "Rain Watch")
+        XCTAssertEqual(expiredState.subtitle, "Waiting for station data")
+        XCTAssertNil(expiredState.scaleLabel)
     }
 
     func testWatchPreferencesCyclesThresholdsAndEncodesSnakeCase() throws {
@@ -566,6 +574,14 @@ final class WandiWeatherTests: XCTestCase {
 
         XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(-60)))
         XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: hours.last!.time.addingTimeInterval(60)))
+    }
+
+    @MainActor
+    func testOnlyRunningActivitiesUploadTokens() {
+        XCTAssertTrue(ActivityTokenSync.acceptsTokenUploads(.active))
+        XCTAssertTrue(ActivityTokenSync.acceptsTokenUploads(.stale))
+        XCTAssertFalse(ActivityTokenSync.acceptsTokenUploads(.ended))
+        XCTAssertFalse(ActivityTokenSync.acceptsTokenUploads(.dismissed))
     }
 }
 

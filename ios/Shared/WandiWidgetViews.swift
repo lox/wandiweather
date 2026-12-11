@@ -440,19 +440,25 @@ public struct LiveActivityBannerView: View {
     public let attributes: WandiWeatherActivityAttributes
     public let state: WandiWeatherActivityAttributes.ContentState
     public var showDismissButton: Bool
+    /// True once the content passed its stale date without a new update, such as
+    /// when the server can no longer reach this activity. The banner then says so
+    /// instead of presenting old conditions as current.
+    public var isStale: Bool
 
     public init(
         attributes: WandiWeatherActivityAttributes,
         state: WandiWeatherActivityAttributes.ContentState,
-        showDismissButton: Bool = true
+        showDismissButton: Bool = true,
+        isStale: Bool = false
     ) {
         self.attributes = attributes
         self.state = state
         self.showDismissButton = showDismissButton
+        self.isStale = isStale
     }
 
     public var body: some View {
-        let accent = Color(hex: state.accentHex)
+        let accent = isStale ? Color.gray : Color(hex: state.accentHex)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: state.sfSymbol)
@@ -462,17 +468,32 @@ public struct LiveActivityBannerView: View {
                     .background(accent.opacity(0.18), in: Circle())
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(attributes.location) · \(attributes.eventKind.title)")
+                    // The update time shows the card is live; a stale card says so below instead.
+                    (Text("\(attributes.location) · \(attributes.eventKind.title)")
+                        + (isStale ? Text("") : Text(" · ") + Text(state.updatedDate, style: .time)))
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(accent)
+                        .lineLimit(1)
                     Text(state.headline)
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white.opacity(isStale ? 0.55 : 1))
                         .lineLimit(1)
-                    Text(state.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.75))
+                    if isStale {
+                        HStack(spacing: 3) {
+                            Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                            Text("Not updating · data from")
+                            Text(state.updatedDate, style: .time)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color(hex: "#fbbf24"))
                         .lineLimit(1)
+                    } else {
+                        Text(state.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer(minLength: 4)
@@ -480,7 +501,7 @@ public struct LiveActivityBannerView: View {
                 Text(state.tempText)
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.white.opacity(isStale ? 0.55 : 1))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }

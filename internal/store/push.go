@@ -416,11 +416,12 @@ func (s *Store) RecordLiveActivityPush(deviceID, eventKind, expectedToken string
 
 // MarkLiveActivityClearSince records the first time a watched condition cleared
 // without overwriting an earlier clear timestamp or a concurrent dismissal.
+// It applies to 'starting' rows (expectedToken "") as well as 'active' ones.
 func (s *Store) MarkLiveActivityClearSince(deviceID, eventKind, expectedToken string, clearSince time.Time) error {
 	_, err := s.db.Exec(`
 		UPDATE live_activities
 		SET condition_clear_since = COALESCE(condition_clear_since, ?)
-		WHERE device_id = ? AND event_kind = ? AND state = 'active' AND activity_token = ?
+		WHERE device_id = ? AND event_kind = ? AND state != 'ended' AND activity_token = ?
 	`, clearSince.UTC(), deviceID, eventKind, expectedToken)
 	return err
 }
@@ -430,7 +431,7 @@ func (s *Store) ClearLiveActivityClearSince(deviceID, eventKind, expectedToken s
 	_, err := s.db.Exec(`
 		UPDATE live_activities
 		SET condition_clear_since = NULL
-		WHERE device_id = ? AND event_kind = ? AND state = 'active' AND activity_token = ?
+		WHERE device_id = ? AND event_kind = ? AND state != 'ended' AND activity_token = ?
 	`, deviceID, eventKind, expectedToken)
 	return err
 }
@@ -446,20 +447,25 @@ func (s *Store) EndLiveActivityIfTokenMatches(deviceID, eventKind, expectedToken
 	return err
 }
 
-// EndStaleStartingActivity marks a 'starting' row ended when iOS never reported
-// an activity token within the starting timeout.
-func (s *Store) EndStaleStartingActivity(deviceID, eventKind string, startedBefore, endedAt time.Time) error {
+// RecordAPNsFailure durably records a failed APNs send for a device so
+// delivery problems remain diagnosable after the in-memory log rotates.
+func (s *Store) RecordAPNsFailure(deviceID, message string, at time.Time) error {
+	if len(message) > 500 {
+		message = message[:500]
+	}
 	_, err := s.db.Exec(`
-		UPDATE live_activities
-		SET state = 'ended', activity_token = '', condition_clear_since = NULL, ended_at = ?
-		WHERE device_id = ? AND event_kind = ? AND state = 'starting' AND started_at <= ?
-	`, endedAt.UTC(), deviceID, eventKind, startedBefore.UTC())
+		UPDATE push_devices
+		SET apns_failures = apns_failures + 1, last_apns_error = ?, last_apns_error_at = ?
+		WHERE device_id = ?
+	`, message, at.UTC(), deviceID)
 	return err
 }
 
 // SetLiveActivityToken records the per-activity push token reported by iOS
 // once a Live Activity is running. Preserves existing origin ('auto' vs 'manual')
 // on token rotations or app relaunches unless explicitOrigin == "manual".
+// A token reported with explicitOrigin "auto" never reopens an ended row: the
+// server already ended that push-started activity, so a late upload is stale.
 func (s *Store) SetLiveActivityToken(deviceID, eventKind, token, explicitOrigin string, sandbox *bool, now time.Time, maxDevices int) error {
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -520,9 +526,10 @@ func (s *Store) SetLiveActivityToken(deviceID, eventKind, token, explicitOrigin 
 			END,
 			state = 'active',
 			started_at = CASE WHEN live_activities.state = 'ended' THEN excluded.started_at ELSE live_activities.started_at END,
-			condition_clear_since = CASE WHEN live_activities.state = 'active' THEN live_activities.condition_clear_since ELSE NULL END,
+			condition_clear_since = CASE WHEN live_activities.state IN ('active', 'starting') THEN live_activities.condition_clear_since ELSE NULL END,
 			ended_at = NULL
-	`, deviceID, eventKind, token, insertOrigin, now.UTC(), now.UTC(), explicitOrigin)
+		WHERE NOT (? = 'auto' AND live_activities.state = 'ended')
+	`, deviceID, eventKind, token, insertOrigin, now.UTC(), now.UTC(), explicitOrigin, explicitOrigin)
 	if err != nil {
 		return fmt.Errorf("set live activity token: %w", err)
 	}

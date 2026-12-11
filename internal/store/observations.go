@@ -680,3 +680,65 @@ func (s *Store) GetRainHistory(stationID string) (*RainHistory, error) {
 	}
 	return result, nil
 }
+
+// RainSince returns the rain a station's cumulative gauge recorded between
+// since and until, using the last reading in the 15 minutes before since as the
+// baseline, and lastRainAt, the last reading in the window where the gauge rose
+// (zero when it didn't). A falling gauge value is treated as a reset
+// (midnight), contributing the new value. ok is false without both a baseline
+// and a reading in the last 15 minutes, such as when the station was offline; mm then
+// holds only the increases between readings inside the window.
+func (s *Store) RainSince(stationID string, since, until time.Time) (mm float64, lastRainAt time.Time, ok bool, err error) {
+	var prev float64
+	var n int
+	var hasBaseline bool
+	err = s.db.QueryRow(`
+		SELECT precip_total FROM observations
+		WHERE station_id = ? AND observed_at <= ? AND observed_at >= ? AND precip_total IS NOT NULL
+		ORDER BY observed_at DESC LIMIT 1
+	`, stationID, since.UTC(), since.Add(-15*time.Minute).UTC()).Scan(&prev)
+	switch {
+	case err == nil:
+		n = 1
+		hasBaseline = true
+	case !errors.Is(err, sql.ErrNoRows):
+		return 0, time.Time{}, false, fmt.Errorf("query rain baseline: %w", err)
+	}
+
+	rows, err := s.db.Query(`
+		SELECT observed_at, precip_total FROM observations
+		WHERE station_id = ? AND observed_at > ? AND observed_at <= ? AND precip_total IS NOT NULL
+		ORDER BY observed_at
+	`, stationID, since.UTC(), until.UTC())
+	if err != nil {
+		return 0, time.Time{}, false, fmt.Errorf("query recent rain: %w", err)
+	}
+	defer rows.Close()
+
+	var lastAt time.Time
+	for rows.Next() {
+		var at time.Time
+		var total float64
+		if err := rows.Scan(&at, &total); err != nil {
+			return 0, time.Time{}, false, err
+		}
+		if n > 0 {
+			rose := total - prev
+			if total < prev {
+				rose = total
+			}
+			if rose > 0 {
+				mm += rose
+				lastRainAt = at
+			}
+		}
+		prev = total
+		lastAt = at
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		return 0, time.Time{}, false, err
+	}
+	fresh := !lastAt.IsZero() && until.Sub(lastAt) <= 15*time.Minute
+	return mm, lastRainAt, hasBaseline && n >= 2 && fresh, nil
+}

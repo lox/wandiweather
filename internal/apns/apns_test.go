@@ -40,6 +40,12 @@ func generateTestP8(t *testing.T) ([]byte, *ecdsa.PrivateKey) {
 
 func openTestStore(t *testing.T) *store.Store {
 	t.Helper()
+	st, _ := openTestStoreDB(t)
+	return st
+}
+
+func openTestStoreDB(t *testing.T) (*store.Store, *sql.DB) {
+	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:?_pragma=foreign_keys(1)")
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -49,7 +55,7 @@ func openTestStore(t *testing.T) *store.Store {
 	if err := st.Migrate(); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	return st
+	return st, db
 }
 
 func TestClientSignsValidES256JWTAndHandlesTokenInvalidation(t *testing.T) {
@@ -200,7 +206,7 @@ func TestEvaluatorLifecycleStartUpdateHysteresisEndAndCooldown(t *testing.T) {
 		PrecipToday:       &total,
 		IsRaining:         true,
 		TodayPrecipChance: 80,
-		RainEasingLabel:   "~10pm",
+		RainEasingLabel:   "10pm",
 	}
 
 	// 1. Trigger crossed -> sends APNs event: "start"
@@ -210,8 +216,8 @@ func TestEvaluatorLifecycleStartUpdateHysteresisEndAndCooldown(t *testing.T) {
 	if len(sender.pushes) != 1 || sender.pushes[0].event != "start" || sender.pushes[0].kind != EventKindRain {
 		t.Fatalf("expected 1 start push for rain, got %+v", sender.pushes)
 	}
-	if !strings.Contains(sender.pushes[0].state.Headline, "easing ~10pm") {
-		t.Fatalf("expected easing headline, got %q", sender.pushes[0].state.Headline)
+	if got := sender.pushes[0].state.Subtitle; got != "Forecast to ease around 10pm" {
+		t.Fatalf("expected easing subtitle, got %q", got)
 	}
 
 	// 2. iOS reports per-activity update token (preserves origin="auto" from starting row)
@@ -351,28 +357,71 @@ func TestBuildContentStateUsesSmokoAndOmitsProgressScaleOnAlertsAndInversion(t *
 		t.Fatalf("expected no scale bar on emergency state, got %v / %v", emState.ScaleLabel, emState.ScaleFraction)
 	}
 
-	// When a 3h BOM rain window has a lower chance than today's overall forecast,
-	// clarify that the scale bar reflects today's chance rather than contradicting the headline.
-	rainSnap := WeatherSnapshot{
-		Location:          "Wandiligong",
-		UpdatedAt:         now,
-		Temp:              &tVal,
-		NextWetChance:     30,
-		NextWetRange:      "1mm",
-		TodayPrecipChance: 48,
+}
+
+// Rain Watch content must describe what's happening now, from the same
+// smoothed gauge signal that keeps the activity running (Dec 7: light rain
+// between tips read "50% rain window ahead" and the ended card "Rain chance 80%").
+func TestRainContentStateDescribesNowFromGaugeHistory(t *testing.T) {
+	now := time.Date(2026, 12, 6, 17, 30, 0, 0, time.UTC)
+	f := func(v float64) *float64 { return &v }
+	at := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
+	base := WeatherSnapshot{UpdatedAt: now, Temp: f(17), PrecipRate: f(0), RecentRainMM: f(0), PrecipToday: f(2.3),
+		TodayPrecipChance: 80, NextWetChance: 50, NextWetRange: "0–1mm", NextWetStartLabel: "8am", RainEasingLabel: "7am"}
+
+	cases := []struct {
+		name                                string
+		mod                                 func(*WeatherSnapshot)
+		headline, subtitle, primary, symbol string
+		scale                               bool
+	}{
+		{"between tips is still raining", func(s *WeatherSnapshot) {
+			s.RecentRainMM, s.LastRainAt = f(0.2), at(10*time.Minute)
+		}, "Light rain · 0.4 mm/h", "Forecast to ease around 7am", "0.4mm/h", "cloud.drizzle.fill", false},
+		{"instant rate above smoothed rate wins", func(s *WeatherSnapshot) {
+			s.PrecipRate, s.RecentRainMM, s.LastRainAt = f(9.1), f(1.0), at(0)
+		}, "Heavy rain · 9.1 mm/h", "Forecast to ease around 7am", "9.1mm/h", "cloud.heavyrain.fill", false},
+		{"no tip for 20 minutes is eased", func(s *WeatherSnapshot) {
+			s.RecentRainMM, s.LastRainAt, s.LastRainLabel = f(0.2), at(20*time.Minute), "4:12am"
+		}, "Rain has eased", "Last rain 4:12am · 2.3 mm today", "Eased", "cloud.fill", false},
+		{"forecast rain says when", func(s *WeatherSnapshot) {
+			s.NextWetMinMM, s.NextWetRange = 5, "5–10mm"
+		}, "Heavy rain from 8am", "50% chance · 5–10 mm forecast", "50%", "cloud.heavyrain.fill", true},
+		{"stopped ignores today's past chance", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.LastRainAt, s.LastRainLabel = 0, at(2*time.Hour), "6:42am"
+		}, "Rain has stopped", "Last rain 6:42am · 2.3 mm today", "Dry", "cloud.fill", false},
+		{"dry day manual pin", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.PrecipToday = 0, f(0)
+		}, "Dry now", "No rain recorded today", "Dry", "cloud.fill", false},
+		{"no station data is not dry", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.PrecipToday, s.PrecipRate, s.RecentRainMM = 0, nil, nil, nil
+		}, "Rain Watch", "Waiting for station data", "–", "cloud.fill", false},
+		{"daily total without fresh readings is not stopped", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.RecentRainMM = 0, nil
+		}, "Rain Watch", "Waiting for station data", "–", "cloud.fill", false},
+		{"later heavy window supplies its own timing and odds", func(s *WeatherSnapshot) {
+			s.NextWetChance, s.NextWetRange, s.NextWetStartLabel = 40, "0–1mm", ""
+			s.NextHeavyRainChance, s.NextHeavyRainMinMM, s.NextHeavyRainRange, s.NextHeavyRainStartLabel = 80, 5, "5–10mm", "3pm"
+		}, "Heavy rain from 3pm", "80% chance · 5–10 mm forecast", "80%", "cloud.heavyrain.fill", true},
+		{"tip without rate data", func(s *WeatherSnapshot) {
+			s.PrecipRate, s.RecentRainMM, s.LastRainAt = nil, nil, at(5*time.Minute)
+		}, "Raining", "Forecast to ease around 7am", "–", "cloud.drizzle.fill", false},
 	}
-	rainState := BuildContentState(EventKindRain, rainSnap, now)
-	if rainState.Headline != "30% rain window ahead" {
-		t.Fatalf("unexpected rain headline: %q", rainState.Headline)
-	}
-	if rainState.ScaleLabel == nil || *rainState.ScaleLabel != "Today's rain chance 48%" {
-		t.Fatalf("expected daily clarification scale label, got %v", rainState.ScaleLabel)
-	}
-	// When the 3h window chance is at least today's chance, keep concise "Rain chance".
-	rainSnap.NextWetChance = 60
-	rainStateHigh := BuildContentState(EventKindRain, rainSnap, now)
-	if rainStateHigh.ScaleLabel == nil || *rainStateHigh.ScaleLabel != "Rain chance 60%" {
-		t.Fatalf("expected concise rain chance label, got %v", rainStateHigh.ScaleLabel)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := base
+			tc.mod(&snap)
+			cs := BuildContentState(EventKindRain, snap, now)
+			if cs.Headline != tc.headline || cs.Subtitle != tc.subtitle || cs.PrimaryMetricValue != tc.primary || cs.SFSymbol != tc.symbol {
+				t.Fatalf("got %q / %q / %q / %q", cs.Headline, cs.Subtitle, cs.PrimaryMetricValue, cs.SFSymbol)
+			}
+			if (cs.ScaleLabel != nil) != tc.scale {
+				t.Fatalf("scale label = %v, want present=%v", cs.ScaleLabel, tc.scale)
+			}
+			if len([]rune(cs.Headline)) > 26 || len([]rune(cs.Subtitle)) > 34 {
+				t.Fatalf("text too long for the Lock Screen: %q / %q", cs.Headline, cs.Subtitle)
+			}
+		})
 	}
 }
 
@@ -434,5 +483,327 @@ func TestFrostTriggerFiresAtZeroDegrees(t *testing.T) {
 	}
 	if matchesTrigger(dev, EventKindInversion, WeatherSnapshot{}) {
 		t.Fatal("expected empty snapshot without readings not to trigger frost watch")
+	}
+}
+
+func registerRainDevice(t *testing.T, st *store.Store, now time.Time) {
+	t.Helper()
+	if err := st.UpsertPushDevice(store.PushDevice{
+		DeviceID:         "lox-iphone",
+		PushToStartToken: "aabbccdd11223344",
+		RainEnabled:      true,
+		RainThresholdMMH: 1.0,
+		UpdatedAt:        now,
+	}); err != nil {
+		t.Fatalf("UpsertPushDevice: %v", err)
+	}
+}
+
+func lightRainSnap(now time.Time, recentMM float64) WeatherSnapshot {
+	temp := 17.0
+	zero := 0.0 // tipping bucket between tips
+	return WeatherSnapshot{Location: "Wandiligong", UpdatedAt: now, Temp: &temp, PrecipRate: &zero, RecentRainMM: &recentMM, RecentRainComplete: true}
+}
+
+// Dec 7: light rain tipped every 10-15 minutes, so the instantaneous rate read 0
+// for 15 minutes at a time and the Rain Watch ended while it was still raining.
+func TestRainWatchUsesRecentRainNotInstantaneousRate(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+
+	// 0.4 mm in 30 minutes is 0.8 mm/h: below the 1.0 mm/h threshold, no start.
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0.4)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 0 {
+		t.Fatalf("expected no start below threshold, got %+v", sender.pushes)
+	}
+
+	// 0.6 mm in 30 minutes (1.2 mm/h) starts it even though the rate reads 0.
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0.6)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].event != "start" || sender.pushes[0].kind != EventKindRain {
+		t.Fatalf("expected rain start from recent rain, got %+v", sender.pushes)
+	}
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// For the next hour light rain keeps falling below the start threshold with
+	// the rate at 0: the activity keeps getting updates and never ends.
+	for i := 0; i < 12; i++ {
+		now = now.Add(5 * time.Minute)
+		if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0.2)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range sender.pushes {
+		if p.event == "end" {
+			t.Fatalf("Rain Watch ended during light rain: %+v", sender.pushes)
+		}
+	}
+	if sender.pushes[len(sender.pushes)-1].event != "update" {
+		t.Fatalf("expected updates during light rain, got %+v", sender.pushes)
+	}
+
+	// Rain stops: nothing in the last 30 minutes. Ends after the hysteresis.
+	n := len(sender.pushes)
+	for i := 0; i < 4; i++ {
+		now = now.Add(5 * time.Minute)
+		if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if last := sender.pushes[len(sender.pushes)-1]; len(sender.pushes) <= n || last.event != "end" {
+		t.Fatalf("expected end after rain stopped, got %+v", sender.pushes[n:])
+	}
+}
+
+// Dec 7: iOS reported the token for push-started activities late or never. The
+// server used to end 'starting' rows after 15 minutes while it was still
+// raining, so a late token was useless and no end push was possible.
+func TestStartingActivityOutlivesSlowTokenAndRecordsFailures(t *testing.T) {
+	st, db := openTestStoreDB(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].event != "start" {
+		t.Fatalf("expected start, got %+v", sender.pushes)
+	}
+
+	// 40 minutes of rain with no token: the row stays 'starting', no repeat start.
+	for i := 0; i < 8; i++ {
+		now = now.Add(5 * time.Minute)
+		if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acts, _ := st.ListLiveActivitiesForDevice("lox-iphone")
+	if len(acts) != 1 || acts[0].State != "starting" || len(sender.pushes) != 1 {
+		t.Fatalf("expected starting row kept without repeat start, got %+v pushes %+v", acts, sender.pushes)
+	}
+
+	// The token finally arrives (next app wake): the server updates the activity.
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	if last := sender.pushes[len(sender.pushes)-1]; last.event != "update" || last.token != "9988776655443322" {
+		t.Fatalf("expected update on late token, got %+v", sender.pushes)
+	}
+	acts, _ = st.ListLiveActivitiesForDevice("lox-iphone")
+	if acts[0].Origin != "auto" {
+		t.Fatalf("origin = %q, want auto", acts[0].Origin)
+	}
+
+	// An update send failure is recorded on the device.
+	sender.err = errors.New("apns: status 500: InternalServerError")
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	var failures int
+	var lastErr string
+	if err := db.QueryRow(`SELECT apns_failures, last_apns_error FROM push_devices WHERE device_id = 'lox-iphone'`).Scan(&failures, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if failures != 1 || !strings.Contains(lastErr, "update rain") || !strings.Contains(lastErr, "InternalServerError") {
+		t.Fatalf("failures=%d last=%q, want one recorded update failure", failures, lastErr)
+	}
+}
+
+func TestStartingActivityWithoutTokenEndsWhenRainClearsAndRecordsIt(t *testing.T) {
+	st, db := openTestStoreDB(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		now = now.Add(5 * time.Minute)
+		if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acts, _ := st.ListLiveActivitiesForDevice("lox-iphone")
+	if len(acts) != 1 || acts[0].State != "ended" {
+		t.Fatalf("expected starting row ended after rain cleared, got %+v", acts)
+	}
+	if len(sender.pushes) != 1 {
+		t.Fatalf("expected no end push without a token, got %+v", sender.pushes)
+	}
+	var lastErr string
+	if err := db.QueryRow(`SELECT last_apns_error FROM push_devices WHERE device_id = 'lox-iphone'`).Scan(&lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(lastErr, "no activity token") {
+		t.Fatalf("last_apns_error = %q, want missing-token record", lastErr)
+	}
+}
+
+func TestStartPayloadRequestsUpdateToken(t *testing.T) {
+	b, err := MarshalStartPayload(time.Unix(0, 0), EventKindRain, "", ContentState{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"input-push-token":1`) {
+		t.Fatalf("start payload missing input-push-token: %s", b)
+	}
+	u, _ := MarshalUpdatePayload(time.Unix(0, 0), ContentState{})
+	if strings.Contains(string(u), "input-push-token") {
+		t.Fatalf("update payload should not carry input-push-token: %s", u)
+	}
+}
+
+// A Rain Watch that iOS never confirmed can stay pending for hours; it must not
+// stop an Emergency Watch from starting.
+func TestEmergencyStartsBesideUnconfirmedRainWatch(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	if err := st.UpsertPushDevice(store.PushDevice{
+		DeviceID: "lox-iphone", PushToStartToken: "aabbccdd11223344",
+		RainEnabled: true, RainThresholdMMH: 1.0, EmergencyEnabled: true, EmergencyRadiusKM: 25, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	tfb := lightRainSnap(now, 1.0)
+	tfb.TotalFireBan = true
+	if err := eval.Evaluate(context.Background(), tfb); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 2 || sender.pushes[1].event != "start" || sender.pushes[1].kind != EventKindEmergency {
+		t.Fatalf("expected emergency start beside pending rain, got %+v", sender.pushes)
+	}
+
+	// Once the rain watch is confirmed, it holds the slot as before.
+	st2 := openTestStore(t)
+	sender2 := &fakeSender{}
+	eval2 := NewEvaluator(st2, sender2)
+	eval2.now = func() time.Time { return now }
+	if err := st2.UpsertPushDevice(store.PushDevice{
+		DeviceID: "lox-iphone", PushToStartToken: "aabbccdd11223344",
+		RainEnabled: true, RainThresholdMMH: 1.0, EmergencyEnabled: true, EmergencyRadiusKM: 25, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st2.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := eval2.Evaluate(context.Background(), tfb); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range sender2.pushes {
+		if p.event == "start" {
+			t.Fatalf("expected no start beside a confirmed watch, got %+v", sender2.pushes)
+		}
+	}
+}
+
+// After a gauge gap the 30-minute total is only a lower bound, so a heavy
+// instantaneous rate must still start Rain Watch.
+func TestRainStartsOnInstantRateWithPartialGaugeHistory(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+	snap := lightRainSnap(now, 0.2)
+	rate := 2.0
+	snap.PrecipRate = &rate
+	// With a complete window the smoothed 0.4 mm/h decides: a spike doesn't start it.
+	if err := eval.Evaluate(context.Background(), snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 0 {
+		t.Fatalf("spike over complete history started a watch: %+v", sender.pushes)
+	}
+	snap.RecentRainComplete = false
+	if err := eval.Evaluate(context.Background(), snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.pushes) != 1 || sender.pushes[0].event != "start" {
+		t.Fatalf("expected start on instantaneous rate, got %+v", sender.pushes)
+	}
+}
+
+// A late token upload from the new app must not reopen a watch the server ended.
+func TestAutoTokenDoesNotReopenEndedActivity(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	registerRainDevice(t, st, now)
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EndLiveActivityIfTokenMatches("lox-iphone", EventKindRain, "9988776655443322", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now.Add(2*time.Hour), 0); err != nil {
+		t.Fatal(err)
+	}
+	acts, _ := st.ListLiveActivitiesForDevice("lox-iphone")
+	if len(acts) != 1 || acts[0].State != "ended" {
+		t.Fatalf("auto token reopened ended row: %+v", acts)
+	}
+	// A manual pin and an origin-less upload from shipped apps still reopen it.
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "1122334455667788", "", nil, now.Add(3*time.Hour), 0); err != nil {
+		t.Fatal(err)
+	}
+	acts, _ = st.ListLiveActivitiesForDevice("lox-iphone")
+	if acts[0].State != "active" {
+		t.Fatalf("origin-less token should reactivate, got %+v", acts)
+	}
+}
+
+// A token arriving during the clear hysteresis keeps the clear timer running.
+func TestLateTokenKeepsClearTimer(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0)); err != nil { // clear timer starts
+		t.Fatal(err)
+	}
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now.Add(time.Minute), 0); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(16 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if last := sender.pushes[len(sender.pushes)-1]; last.event != "end" {
+		t.Fatalf("expected end 16 min after rain cleared, got %+v", sender.pushes)
 	}
 }

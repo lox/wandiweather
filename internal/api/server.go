@@ -123,6 +123,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/push/register", s.handleAPIPushRegister)
 	mux.HandleFunc("/api/push/activity-token", s.handleAPIPushActivityToken)
 	mux.HandleFunc("/api/push/dismiss", s.handleAPIPushDismiss)
+	mux.HandleFunc("/api/push/status", s.handleAPIPushStatus)
 
 	// Image endpoints
 	mux.HandleFunc("/weather-image", s.handleWeatherImage)

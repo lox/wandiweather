@@ -586,6 +586,15 @@ UPDATE displayed_forecasts SET station_id = 'IWANDI23' WHERE station_id IS NULL;
 		Description: "Add BOM daily UV forecast columns to forecasts",
 		Apply:       ensureBOMDailyUVColumns,
 	},
+	{
+		Version:     32,
+		Description: "Record APNs send failures on push_devices",
+		SQL: `
+ALTER TABLE push_devices ADD COLUMN apns_failures INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE push_devices ADD COLUMN last_apns_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE push_devices ADD COLUMN last_apns_error_at DATETIME;
+`,
+	},
 }
 
 func createForecastDataRegime(tx *sql.Tx) error {

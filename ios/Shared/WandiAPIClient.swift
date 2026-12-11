@@ -231,6 +231,7 @@ public actor WandiAPIClient {
         )
     }
 
+    @discardableResult
     public func registerActivityToken(
         deviceID: String = WidgetSharedStore.deviceID,
         eventKind: WandiWeatherActivityAttributes.EventKind,
@@ -238,7 +239,7 @@ public actor WandiAPIClient {
         origin: String? = nil,
         sandbox: Bool = WandiAPIClient.isAPNSSandbox,
         baseURL: URL = WidgetSharedStore.baseURL
-    ) async {
+    ) async -> Bool {
         struct Body: Encodable {
             let device_id: String
             let event_kind: String
@@ -247,7 +248,7 @@ public actor WandiAPIClient {
             let sandbox: Bool
         }
         struct Ack: Decodable { let ok: Bool }
-        _ = await postJSON(
+        return await postJSON(
             url: baseURL.appendingPathComponent("api/push/activity-token"),
             body: Body(
                 device_id: deviceID,
@@ -257,7 +258,22 @@ public actor WandiAPIClient {
                 sandbox: sandbox
             ),
             responseType: Ack.self
-        )
+        )?.ok == true
+    }
+
+    /// The server's state ("starting", "active", "ended") for each of this
+    /// device's watch kinds, or nil when it can't be read (including older servers).
+    public func liveActivityStatus(
+        deviceID: String = WidgetSharedStore.deviceID,
+        baseURL: URL = WidgetSharedStore.baseURL
+    ) async -> [String: String]? {
+        struct Status: Decodable { let activities: [String: String] }
+        var components = URLComponents(url: baseURL.appendingPathComponent("api/push/status"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "device_id", value: deviceID)]
+        guard let url = components.url,
+              let (data, resp) = try? await session.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(Status.self, from: data).activities
     }
 
     public func dismissLiveActivity(

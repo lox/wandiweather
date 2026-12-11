@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -243,6 +244,36 @@ func (s *Server) handleAPIPushActivityToken(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+// handleAPIPushStatus reports the server's state for each of a device's Live
+// Activities ("starting", "active" or "ended"), so the app ends an
+// auto-started activity only once the server has ended it. It changes nothing.
+func (s *Server) handleAPIPushStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.pushLimiter.allow(clientIP(r), s.nowTime()) {
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
+	deviceID := strings.TrimSpace(r.URL.Query().Get("device_id"))
+	if deviceID == "" || len(deviceID) > maxDeviceIDLen {
+		http.Error(w, "invalid device_id", http.StatusBadRequest)
+		return
+	}
+	acts, err := s.store.ListLiveActivitiesForDevice(deviceID)
+	if err != nil {
+		http.Error(w, "failed to load live activities", http.StatusInternalServerError)
+		return
+	}
+	states := make(map[string]string, len(acts))
+	for _, a := range acts {
+		states[a.EventKind] = a.State
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "activities": states})
+}
+
 func (s *Server) handleAPIPushDismiss(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -294,6 +325,22 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 		PrecipToday: w.Current.PrecipToday,
 		IsRaining:   w.Current.IsRaining,
 	}
+	now := s.nowTime()
+	if stations, err := s.store.GetActiveStations(); err == nil && len(stations) > 0 && stations[0].IsPrimary {
+		id := stations[0].StationID
+		if mm, _, ok, err := s.store.RainSince(id, now.Add(-apns.RecentRainWindow), now); err != nil {
+			log.Printf("apns: recent rain: %v", err)
+		} else if ok || mm > 0 {
+			// Without a baseline a positive amount is still a lower bound on
+			// the window's rain; an incomplete zero stays unknown.
+			snap.RecentRainMM = &mm
+			snap.RecentRainComplete = ok
+		}
+		if _, last, _, err := s.store.RainSince(id, now.Add(-3*time.Hour), now); err == nil && !last.IsZero() {
+			snap.LastRainAt = &last
+			snap.LastRainLabel = strings.ToLower(last.In(s.loc).Format("3:04pm"))
+		}
+	}
 	if w.Today != nil {
 		snap.TodayPrecipChance = w.Today.PrecipChance
 		snap.TodayPrecipRange = w.Today.PrecipDisplay
@@ -302,7 +349,27 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 
 	// Track both the first >=35% wet window (display) and the strongest heavy-rain
 	// window (so an early light shower never hides a heavier front 2 hours later).
-	for i, pt := range w.Hourly {
+	// A forecast row's label is empty when it covers the current hour.
+	startLabel := func(t time.Time) string {
+		if t.IsZero() || !t.After(now) {
+			return ""
+		}
+		return strings.ToLower(t.In(s.loc).Format("3pm"))
+	}
+	rangeLabel := func(pt HourlyForecastPoint) string {
+		if pt.PrecipMin == nil || pt.PrecipMax == nil || *pt.PrecipMax <= 0 {
+			return ""
+		}
+		if *pt.PrecipMin == *pt.PrecipMax {
+			// Open-Meteo 3-hour totals are often under 1 mm; don't round them to 0.
+			if *pt.PrecipMax < 1 {
+				return fmt.Sprintf("%.1fmm", *pt.PrecipMax)
+			}
+			return fmt.Sprintf("%.0fmm", *pt.PrecipMax)
+		}
+		return fmt.Sprintf("%.0f–%.0fmm", *pt.PrecipMin, *pt.PrecipMax)
+	}
+	for _, pt := range w.Hourly {
 		chance := 0
 		if pt.PrecipChance != nil {
 			chance = *pt.PrecipChance
@@ -313,21 +380,18 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 		}
 		if snap.NextWetChance == 0 && chance >= 35 {
 			snap.NextWetChance = chance
+			snap.NextWetStartLabel = startLabel(pt.Time)
 			snap.NextWetMinMM = minMM
-			if pt.PrecipMin != nil && pt.PrecipMax != nil && *pt.PrecipMax > 0 {
-				if *pt.PrecipMin == *pt.PrecipMax {
-					snap.NextWetRange = fmt.Sprintf("%.0fmm", *pt.PrecipMax)
-				} else {
-					snap.NextWetRange = fmt.Sprintf("%.0f–%.0fmm", *pt.PrecipMin, *pt.PrecipMax)
-				}
-			}
+			snap.NextWetRange = rangeLabel(pt)
 		}
 		if chance >= 75 && minMM >= 5.0 && (minMM > snap.NextHeavyRainMinMM || (minMM == snap.NextHeavyRainMinMM && chance > snap.NextHeavyRainChance)) {
 			snap.NextHeavyRainChance = chance
 			snap.NextHeavyRainMinMM = minMM
+			snap.NextHeavyRainRange = rangeLabel(pt)
+			snap.NextHeavyRainStartLabel = startLabel(pt.Time)
 		}
-		if snap.IsRaining && snap.RainEasingLabel == "" && i > 0 && chance < 30 && !pt.Time.IsZero() {
-			snap.RainEasingLabel = "~" + strings.ToLower(pt.Time.In(s.loc).Format("3pm"))
+		if snap.RainEasingLabel == "" && chance < 30 && startLabel(pt.Time) != "" {
+			snap.RainEasingLabel = startLabel(pt.Time)
 		}
 	}
 
