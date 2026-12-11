@@ -98,8 +98,11 @@ func (c *OpenMeteoClient) FetchForecastPeriods() ([]models.ForecastPeriod, strin
 		"models":         {c.model},
 		"hourly":         {openMeteoHourlyFields},
 		"forecast_hours": {fmt.Sprint(openMeteoForecastHours)},
-		"timezone":       {"GMT"},
-		"timeformat":     {"unixtime"},
+		// Without past hours a run starts at its fetch hour, so the
+		// current 3-hour UTC rain window would be partial until the next run.
+		"past_hours": {"2"},
+		"timezone":   {"GMT"},
+		"timeformat": {"unixtime"},
 	}
 	body, status, err := c.get("v1/forecast?" + query.Encode())
 	if err != nil {
