@@ -1,6 +1,6 @@
 # Forecast System
 
-> **Last updated**: December 6, 2026
+> **Last updated**: December 7, 2026
 
 ## Sources
 
@@ -26,8 +26,14 @@ The main page (`/`) displays a **hybrid forecast** using the best source for eac
 The same precedence applies to Today and Days 1-4. The preferred source is bias-corrected when it has correction stats and raw otherwise; it still wins over the other source's corrected value, so a source without stats yet (such as `bom_daily_api` after the r32wbd switch) does not hand the high to WU.
 
 Corrections applied:
-1. **Bias correction**: Historical verification stats adjust raw forecasts
-2. **Nowcasting** (day-0 only, currently switched off by `nowcastEnabled` in `nowcast.go`): Morning observations from primary station (IWANDI25) adjust max temp prediction. Today's observed max always acts as a floor on the high.
+1. **Bias correction**: Historical verification stats adjust raw forecasts.
+2. **Observed temperatures** (day 0 only, IWANDI25):
+   - Today's high has the **daytime max** as a floor: the highest reading from 9 AM, when BOM's maximum period starts. A warm reading after midnight ahead of a change (24° at 12:52 AM on 2026-12-07, BOM 22) isn't the day's high. After 3 PM with the temperature falling the high is the daytime max. The Today card, widget and 5-day Today row use the same station trend for that rule.
+   - Today's low is the **observed low** (lowest since midnight) once the morning low has passed: an hour after sunrise, or 9 AM at the latest (the end of BOM's minimum period). This needs a reading in the hour before sunrise, so a station that stopped overnight doesn't turn a midnight reading into the low, and the observed low never goes above today's high (a still-warm morning ahead of a front keeps the forecast low until the 9 AM daytime max catches up). Otherwise the observed min is a ceiling on the forecast low. On 2026-12-07 at 7 AM the card showed Low 5° beside an observed 16°.
+   - The "So far" pill and `/api/widget` `observed_max`/`observed_min` stay calendar-day values.
+3. **Nowcasting** is **not applied**: `nowcastEnabled = false` in `nowcast.go` until it is validated against `nowcast_log`. When enabled it would adjust day 0's max from the 10–11 AM average at IWANDI25.
+
+`/accuracy`'s corrected accuracy prefers the first day-1 forecast shown for each date and falls back to day 0. `displayed_forecasts.corrected_temp_min` logs the forecast low before observations replace or cap it, so an observed low is never graded as a forecast. Graded highs and lows (`daily_summaries`) are still calendar-day values.
 
 **Hidden explanation**: Click "Bias calc" on the Today card to see calculation details.
 
@@ -57,7 +63,7 @@ Used by the web hero, `/api/widget` `condition`, `/api/current`, `/weather-image
 
 | Period | When (local) | Text |
 |--------|--------------|------|
-| `today` | midnight to noon | BOM day-0 text (WU when it names storms), "High X°C, low Y°C." |
+| `today` | midnight to noon | BOM day-0 text (WU when it names storms), "High X°C, low Y°C." (the low is observed once the morning low has passed) |
 | `rest_of_today` | noon to the evening switch | Same text, "High X°C." |
 | `tonight` | earlier of 6 PM and sunset, to midnight | "Tonight: " then sky and rain from the BOM hourly icons and chances until 6 AM, "Low Z°C." (shipped iOS builds show it untitled) |
 
@@ -87,7 +93,8 @@ Live accuracy is on `/accuracy`, which compares WU and BOM (`bom_daily_api`) at 
 - [`internal/ingest/bom.go`](../internal/ingest/bom.go) - BOM daily and hourly forecast fetching via API
 - [`internal/ingest/openmeteo.go`](../internal/ingest/openmeteo.go) - Open-Meteo shadow forecasts
 - [`internal/ingest/daily.go`](../internal/ingest/daily.go) - Daily verification job
-- [`internal/forecast/nowcast.go`](../internal/forecast/nowcast.go) - Nowcasting logic
+- [`internal/forecast/todaytemps.go`](../internal/forecast/todaytemps.go) - Today's high and low
+- [`internal/forecast/nowcast.go`](../internal/forecast/nowcast.go) - Nowcasting logic (disabled)
 - [`internal/forecast/correction.go`](../internal/forecast/correction.go) - Bias correction
 
 ## Data Collection for ML

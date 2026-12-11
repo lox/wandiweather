@@ -260,14 +260,13 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 				hasCurrentTemp = true
 			}
 
-			var observedMax, observedMin float64
-			var observedMaxValid, observedMinValid bool
+			var observedMin float64
+			var observedMinValid bool
 			if data.TodayStats != nil {
-				observedMax = data.TodayStats.MaxTemp
-				observedMaxValid = data.TodayStats.MaxTempValid
 				observedMin = data.TodayStats.MinTemp
 				observedMinValid = data.TodayStats.MinTempValid
 			}
+			observedMax, observedMaxValid := s.daytimeMax(statsStationID, now)
 
 			tempInput := forecast.TodayTempInput{
 				WUForecast:       wuForecast,
@@ -282,6 +281,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 				ObservedMaxValid: observedMaxValid,
 				ObservedMin:      observedMin,
 				ObservedMinValid: observedMinValid,
+				MorningLowPassed: s.morningLowObserved(statsStationID, now),
 				Hour:             now.Hour(),
 				TempFalling:      data.TempChangeRate != nil && *data.TempChangeRate < -0.5,
 				LogNowcast:       true, // Log nowcast for the main display
@@ -354,7 +354,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 				df.RawTempMax = sql.NullFloat64{Float64: exp.MaxRaw, Valid: exp.MaxSource != ""}
 				df.RawTempMin = sql.NullFloat64{Float64: exp.MinRaw, Valid: exp.MinSource != ""}
 				df.CorrectedTempMax = sql.NullFloat64{Float64: exp.MaxFinal, Valid: exp.MaxSource != ""}
-				df.CorrectedTempMin = sql.NullFloat64{Float64: exp.MinFinal, Valid: exp.MinSource != ""}
+				df.CorrectedTempMin = sql.NullFloat64{Float64: exp.MinForecast, Valid: exp.MinSource != ""}
 				df.BiasAppliedMax = sql.NullFloat64{Float64: exp.MaxBiasApplied, Valid: exp.MaxBiasDayUsed >= 0}
 				df.BiasAppliedMin = sql.NullFloat64{Float64: exp.MinBiasApplied, Valid: exp.MinBiasDayUsed >= 0}
 				df.BiasDayUsedMax = sql.NullInt64{Int64: int64(exp.MaxBiasDayUsed), Valid: exp.MaxBiasDayUsed >= 0}

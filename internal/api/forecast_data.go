@@ -56,17 +56,17 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 	var observedMax, observedMin float64
 	var observedMaxValid, observedMinValid bool
 	var currentTemp float64
-	var hasCurrentTemp bool
+	var hasCurrentTemp, tempFalling bool
 	if primaryStationID != "" {
+		observedMax, observedMaxValid = s.daytimeMax(primaryStationID, today)
 		if todayStats, err := s.store.GetTodayStatsExtended(primaryStationID, today); err == nil {
-			if todayStats.MaxTemp.Valid {
-				observedMax = todayStats.MaxTemp.Float64
-				observedMaxValid = true
-			}
 			if todayStats.MinTemp.Valid {
 				observedMin = todayStats.MinTemp.Float64
 				observedMinValid = true
 			}
+		}
+		if rate, err := s.store.GetTempChangeRate(primaryStationID); err == nil && rate.Valid {
+			tempFalling = rate.Float64 < -0.5
 		}
 		// Get current temp from latest observation
 		if obs, err := s.store.GetLatestObservation(primaryStationID); err == nil && obs != nil && obs.Temp.Valid {
@@ -97,8 +97,9 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 					ObservedMaxValid: observedMaxValid,
 					ObservedMin:      observedMin,
 					ObservedMinValid: observedMinValid,
+					MorningLowPassed: s.morningLowObserved(primaryStationID, today),
 					Hour:             today.Hour(),
-					TempFalling:      false, // We don't have temp change rate here, safer to not assume
+					TempFalling:      tempFalling,
 					LogNowcast:       false, // Don't log again, main display already logged
 				}
 
@@ -896,6 +897,37 @@ func (s *Server) latestHours(source, locationID string, now, end time.Time) []mo
 		return nil
 	}
 	return periods
+}
+
+// morningLowObserved reports whether today's low has passed and the station
+// read through it, with a reading in the hour before sunrise, so a station
+// that stopped overnight doesn't turn a midnight reading into the low.
+func (s *Server) morningLowObserved(stationID string, now time.Time) bool {
+	if !forecast.MorningLowPassed(now) {
+		return false
+	}
+	sunrise := forecast.Sunrise(now.In(s.loc))
+	r, err := s.store.GetMaxTemp(stationID, sunrise.Add(-time.Hour), sunrise)
+	if err != nil {
+		log.Printf("readings before sunrise %s: %v", stationID, err)
+		return false
+	}
+	return r.Valid
+}
+
+// daytimeMax returns a station's highest reading today from BOM's 9 AM day
+// start, which ComputeTodayTemps uses as a floor on today's high.
+func (s *Server) daytimeMax(stationID string, now time.Time) (float64, bool) {
+	local := now.In(s.loc)
+	y, m, d := local.Date()
+	start := time.Date(y, m, d, forecast.BOMDayStartHour, 0, 0, 0, s.loc)
+	end := time.Date(y, m, d+1, 0, 0, 0, 0, s.loc)
+	max, err := s.store.GetMaxTemp(stationID, start, end)
+	if err != nil {
+		log.Printf("daytime max %s: %v", stationID, err)
+		return 0, false
+	}
+	return max.Float64, max.Valid
 }
 
 // bomHourlyMaxAge is how old the latest hourly fetch (BOM, then Open-Meteo)

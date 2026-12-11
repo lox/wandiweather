@@ -189,12 +189,17 @@
                 <div class="explain-row">
                     <span class="explain-label">Low:</span>
                     <span class="explain-value">
+                        {{if .TodayForecast.Explanation.MinObserved}}Observed since midnight{{else}}
                         {{printf "%.0f" .TodayForecast.Explanation.MinRaw}}° ({{.TodayForecast.Explanation.MinSource | upper}})
-                        {{if ne .TodayForecast.Explanation.MinBiasApplied 0.0}} → {{printf "%+.1f" (neg .TodayForecast.Explanation.MinBiasApplied)}}° correction{{end}}
+                        {{if ne .TodayForecast.Explanation.MinBiasApplied 0.0}} → {{printf "%+.1f" (neg .TodayForecast.Explanation.MinBiasApplied)}}° correction{{end}}{{end}}
                         = <strong>{{printf "%.0f" .TodayForecast.Explanation.MinFinal}}°</strong>
                     </span>
                 </div>
-                {{if ge .TodayForecast.Explanation.MinBiasDayUsed 0}}
+                {{if .TodayForecast.Explanation.MinObserved}}
+                <div class="explain-detail">
+                    This morning's low has passed, so this is the station's reading
+                </div>
+                {{else if ge .TodayForecast.Explanation.MinBiasDayUsed 0}}
                 <div class="explain-detail">
                     Correction based on {{.TodayForecast.Explanation.MinBiasSamples}} days of local data{{if .TodayForecast.Explanation.MinBiasFallback}} (using day-{{.TodayForecast.Explanation.MinBiasDayUsed}} stats){{end}}
                 </div>

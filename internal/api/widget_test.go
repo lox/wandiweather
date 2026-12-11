@@ -1119,3 +1119,128 @@ func TestTonight_BOMOutageUsesOpenMeteo(t *testing.T) {
 		t.Fatalf("period_precip_chance = %v, want 80", today.PeriodPrecipChance)
 	}
 }
+
+// Regression for 2026-12-07: IWANDI25 read 24° at 12:52 AM ahead of a change
+// and 16° at 6:57 AM under rain, while WU's corrected low said 5°. Through the
+// day the app said "High 24°" and "Low 5°". Today's high now counts readings
+// from 9 AM and today's low is the observed one once the morning has passed.
+func TestTodayTemps_FrontalNight(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name          string
+		hour, minute  int
+		wantMax       float64
+		wantMin       float64
+		wantPeriod    string
+		wantNarrative string
+	}{
+		{"morning", 9, 30, 22, 16, "today", "Sunny afternoon. High 22°C, low 16°C."},
+		{"afternoon", 14, 0, 23, 16, "rest_of_today", "Sunny afternoon. High 23°C."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, loc := newMelbourneStore(t)
+			y, m, d := time.Now().In(loc).Date()
+			now := time.Date(y, m, d, tt.hour, tt.minute, 0, 0, loc)
+			todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+
+			if err := st.UpsertStation(models.Station{
+				StationID: "IWANDI25", Name: "Wandiligong", Elevation: 386,
+				ElevationTier: "valley_floor", IsPrimary: true, Active: true,
+			}); err != nil {
+				t.Fatalf("UpsertStation: %v", err)
+			}
+			for _, obs := range []struct {
+				hour, minute int
+				temp         float64
+			}{
+				{0, 52, 24}, {3, 0, 17}, {4, 0, 17}, {5, 0, 17}, {6, 0, 17}, {6, 57, 16},
+				{7, 30, 17}, {8, 30, 17}, {9, 20, 18}, {13, 53, 23},
+			} {
+				at := time.Date(y, m, d, obs.hour, obs.minute, 0, 0, loc)
+				if at.After(now) {
+					continue
+				}
+				if err := st.InsertObservation(models.Observation{
+					StationID: "IWANDI25", ObservedAt: at.UTC(),
+					Temp: sql.NullFloat64{Float64: obs.temp, Valid: true},
+				}); err != nil {
+					t.Fatalf("InsertObservation: %v", err)
+				}
+			}
+			if err := st.UpsertCorrectionStats(store.CorrectionStats{
+				Source: "wu", Target: "tmin", DayOfForecast: 0, Regime: "all", SampleSize: 30, MeanBias: 2.2, UpdatedAt: now.UTC(),
+			}); err != nil {
+				t.Fatalf("UpsertCorrectionStats: %v", err)
+			}
+			for _, fc := range []models.Forecast{
+				{Source: "wu", ValidDate: todayDate, TempMax: sql.NullFloat64{Float64: 23, Valid: true}, TempMin: sql.NullFloat64{Float64: 7, Valid: true}},
+				{Source: "bom_daily_api", ValidDate: todayDate, TempMax: sql.NullFloat64{Float64: 22, Valid: true}, TempMin: sql.NullFloat64{Float64: 11, Valid: true},
+					Narrative: sql.NullString{String: "Sunny afternoon.", Valid: true}, LocationID: sql.NullString{String: "r32wbd", Valid: true}},
+			} {
+				fc.FetchedAt = now.Add(-time.Hour).UTC()
+				if err := st.InsertForecast(fc); err != nil {
+					t.Fatalf("InsertForecast: %v", err)
+				}
+			}
+
+			srv := NewServer(st, "8080", loc, nil, t.TempDir())
+			srv.now = func() time.Time { return now }
+
+			got := getWidget(t, srv)
+			today := got.Today
+			if today == nil || today.ForecastMax == nil || today.ForecastMin == nil {
+				t.Fatalf("today = %+v, want a high and low", today)
+			}
+			if *today.ForecastMax != tt.wantMax || *today.ForecastMin != tt.wantMin {
+				t.Fatalf("today high/low = %v/%v, want %v/%v", *today.ForecastMax, *today.ForecastMin, tt.wantMax, tt.wantMin)
+			}
+			if today.Period != tt.wantPeriod || today.Narrative != tt.wantNarrative {
+				t.Fatalf("today period/narrative = %q/%q, want %q/%q", today.Period, today.Narrative, tt.wantPeriod, tt.wantNarrative)
+			}
+			// The 5-day Today row agrees.
+			if len(got.Daily) == 0 || got.Daily[0].TempMax == nil || *got.Daily[0].TempMax != tt.wantMax || got.Daily[0].TempMin == nil || *got.Daily[0].TempMin != tt.wantMin {
+				t.Fatalf("5-day today = %+v, want %v/%v", got.Daily, tt.wantMax, tt.wantMin)
+			}
+		})
+	}
+}
+
+// A station that stopped reporting overnight doesn't turn its last reading
+// into today's low: without readings before sunrise the forecast low stays.
+func TestTodayTemps_StationOutageKeepsForecastLow(t *testing.T) {
+	t.Parallel()
+
+	st, loc := newMelbourneStore(t)
+	y, m, d := time.Now().In(loc).Date()
+	now := time.Date(y, m, d, 9, 30, 0, 0, loc)
+	todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	if err := st.UpsertStation(models.Station{
+		StationID: "IWANDI25", Name: "Wandiligong", Elevation: 386,
+		ElevationTier: "valley_floor", IsPrimary: true, Active: true,
+	}); err != nil {
+		t.Fatalf("UpsertStation: %v", err)
+	}
+	if err := st.InsertObservation(models.Observation{
+		StationID: "IWANDI25", ObservedAt: time.Date(y, m, d, 0, 10, 0, 0, loc).UTC(),
+		Temp: sql.NullFloat64{Float64: 20, Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertObservation: %v", err)
+	}
+	for _, fc := range []models.Forecast{
+		{Source: "wu", ValidDate: todayDate, TempMax: sql.NullFloat64{Float64: 23, Valid: true}, TempMin: sql.NullFloat64{Float64: 9, Valid: true}},
+		{Source: "bom_daily_api", ValidDate: todayDate, TempMax: sql.NullFloat64{Float64: 22, Valid: true}, TempMin: sql.NullFloat64{Float64: 10, Valid: true},
+			LocationID: sql.NullString{String: "r32wbd", Valid: true}},
+	} {
+		fc.FetchedAt = now.Add(-time.Hour).UTC()
+		if err := st.InsertForecast(fc); err != nil {
+			t.Fatalf("InsertForecast: %v", err)
+		}
+	}
+	srv := NewServer(st, "8080", loc, nil, t.TempDir())
+	srv.now = func() time.Time { return now }
+	got := getWidget(t, srv)
+	if got.Today == nil || got.Today.ForecastMin == nil || *got.Today.ForecastMin != 9 {
+		t.Fatalf("today = %+v, want the forecast low 9, not the midnight 20", got.Today)
+	}
+}

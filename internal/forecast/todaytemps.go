@@ -3,6 +3,7 @@ package forecast
 import (
 	"log"
 	"math"
+	"time"
 
 	"github.com/lox/wandiweather/internal/models"
 	"github.com/lox/wandiweather/internal/store"
@@ -18,10 +19,16 @@ type TodayTempInput struct {
 	PrimaryStationID string
 	CurrentTemp      float64
 	HasCurrentTemp   bool
+	// ObservedMax is today's daytime max: the highest reading since
+	// BOMDayStartHour, not since midnight.
 	ObservedMax      float64
 	ObservedMaxValid bool
+	// ObservedMin is today's lowest reading since midnight.
 	ObservedMin      float64
 	ObservedMinValid bool
+	// MorningLowPassed replaces the forecast low with ObservedMin: today's
+	// low has passed (MorningLowPassed) and the station read through it.
+	MorningLowPassed bool
 	Hour             int
 	TempFalling      bool // true if temp is falling > 0.5°C/hr
 	LogNowcast       bool // whether to log nowcast to DB
@@ -55,7 +62,11 @@ type TempExplanation struct {
 	MinBiasDayUsed  int  // which day's bias was used (-1 if none)
 	MinBiasSamples  int  // how many samples the bias is based on
 	MinBiasFallback bool // true if fallback day was used
-	MinFinal        float64
+	MinObserved     bool // the morning low has passed: MinFinal is observed
+	// MinForecast is the forecast low before observations replace or cap
+	// it, which accuracy tracking logs.
+	MinForecast float64
+	MinFinal    float64
 }
 
 // BiasLookupResult contains the bias correction and metadata about how it was determined.
@@ -287,11 +298,49 @@ func ComputeTodayTemps(input TodayTempInput) TodayTempResult {
 		exp.MinFinal = result.TempMin
 	}
 
-	// Use observed min as ceiling (can't predict higher than what we've already seen)
-	if result.HaveMin && input.ObservedMinValid && input.ObservedMin < result.TempMin {
-		result.TempMin = math.Round(input.ObservedMin)
+	exp.MinForecast = result.TempMin
+
+	// Once the morning low has passed, today's low is the observed one, warmer
+	// or colder than forecast, unless a still-warm morning would put it above
+	// today's high (a front still to come); the daytime max fixes that from
+	// 9 AM. Otherwise the observed min is a ceiling (can't predict higher
+	// than what we've already seen).
+	observedMin := math.Round(input.ObservedMin)
+	switch {
+	case input.ObservedMinValid && input.MorningLowPassed && (!result.HaveMax || observedMin <= result.TempMax):
+		result.TempMin = observedMin
+		result.HaveMin = true
+		exp.MinFinal = result.TempMin
+		exp.MinObserved = true
+	case result.HaveMin && input.ObservedMinValid && input.ObservedMin < result.TempMin:
+		result.TempMin = observedMin
 		exp.MinFinal = result.TempMin
 	}
 
 	return result
+}
+
+// BOMDayStartHour is the local hour BOM's 24-hour maximum and minimum
+// periods start and end (9 AM). Today's high counts readings from then, as
+// BOM's daily forecast max is the daytime high: a warm reading after
+// midnight ahead of a change (24° at 12:52 AM on 2026-12-07, against a 22°
+// forecast and a 25° afternoon) is not today's high, and pre-dawn readings
+// only set the high on such nights. Today's low counts as passed by then.
+const BOMDayStartHour = 9
+
+// MorningLowPassed reports whether today's low is behind us at local time
+// now: from an hour after sunrise (the low usually comes around sunrise), or
+// from 9 AM at the latest, until midnight.
+func MorningLowPassed(now time.Time) bool {
+	return now.Hour() >= BOMDayStartHour || GetTimeOfDay(now.Add(-time.Hour)) == TimeDay
+}
+
+// Sunrise returns sunrise at Wandiligong on t's local date, to the minute.
+func Sunrise(t time.Time) time.Time {
+	y, m, d := t.Date()
+	at := time.Date(y, m, d, 3, 0, 0, 0, t.Location())
+	for i := 0; i < 8*60 && GetTimeOfDay(at) != TimeDay; i++ {
+		at = at.Add(time.Minute)
+	}
+	return at
 }

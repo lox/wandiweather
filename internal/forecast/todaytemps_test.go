@@ -3,6 +3,7 @@ package forecast
 import (
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/lox/wandiweather/internal/models"
 	"github.com/lox/wandiweather/internal/store"
@@ -449,6 +450,106 @@ func TestLookupBiasWithFallback(t *testing.T) {
 			}
 			if result.IsFallback != tt.wantFallback {
 				t.Errorf("IsFallback = %v, want %v", result.IsFallback, tt.wantFallback)
+			}
+		})
+	}
+}
+
+// melbourne returns local time on a date in Melbourne.
+func melbourne(t *testing.T, y int, m time.Month, d, hour, min int) time.Time {
+	t.Helper()
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatalf("load tz: %v", err)
+	}
+	return time.Date(y, m, d, hour, min, 0, 0, loc)
+}
+
+func TestMorningLowPassed(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		// Sunrise in Wandiligong is about 5:50 AM in December and 7:20 AM in June.
+		{"Dec 7 5:30 AM, before sunrise", melbourne(t, 2026, 12, 7, 5, 30), false},
+		{"Dec 7 6:30 AM, under an hour after sunrise", melbourne(t, 2026, 12, 7, 6, 30), false},
+		{"Dec 7 7 AM, over an hour after sunrise", melbourne(t, 2026, 12, 7, 7, 0), true},
+		{"Jun 21 7:45 AM, under an hour after sunrise", melbourne(t, 2026, 6, 21, 7, 45), false},
+		{"Jun 21 9 AM, BOM's 9 AM", melbourne(t, 2026, 6, 21, 9, 0), true},
+		{"Dec 7 11 PM", melbourne(t, 2026, 12, 7, 23, 0), true},
+		{"Dec 8 12:30 AM, a new night", melbourne(t, 2026, 12, 8, 0, 30), false},
+	} {
+		if got := MorningLowPassed(tt.at); got != tt.want {
+			t.Errorf("%s: MorningLowPassed = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// The Dec 7-8 2026 cases from the forecast review.
+func TestComputeTodayTemps_Dec7(t *testing.T) {
+	// WU's low runs 2.2° warm on (mostly clear) nights.
+	stats := map[string]map[string]map[int]*store.CorrectionStats{
+		"wu": {"tmin": {0: {SampleSize: 30, MeanBias: 2.2}, 1: {SampleSize: 30, MeanBias: 2.2}}},
+	}
+	dec7WU := &models.Forecast{Source: "wu", TempMax: sql.NullFloat64{Float64: 23, Valid: true}, TempMin: sql.NullFloat64{Float64: 7, Valid: true}}
+	dec7BOM := &models.Forecast{Source: "bom_daily_api", TempMax: sql.NullFloat64{Float64: 22, Valid: true}, TempMin: sql.NullFloat64{Float64: 11, Valid: true}}
+	dec8WU := &models.Forecast{Source: "wu", DayOfForecast: 1, TempMin: sql.NullFloat64{Float64: 5, Valid: true}}
+	dec8BOM := &models.Forecast{Source: "bom_daily_api", DayOfForecast: 1, TempMin: sql.NullFloat64{Float64: 6, Valid: true}}
+
+	for _, tt := range []struct {
+		name    string
+		input   TodayTempInput
+		wantMax float64
+		wantMin float64
+	}{
+		{
+			// 24° at 12:52 AM was pre-frontal air, not today's high: the
+			// daytime max so far (from 9 AM) is 22.
+			name: "Dec 7 2 PM: a midnight reading doesn't set the high",
+			input: TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats,
+				ObservedMax: 22, ObservedMaxValid: true, ObservedMin: 16, ObservedMinValid: true,
+				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 7, 14, 0)), Hour: 14},
+			wantMax: 22, wantMin: 16,
+		},
+		{
+			name: "Dec 7 7 AM: the low has happened, show the observed 16",
+			input: TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats,
+				ObservedMin: 16, ObservedMinValid: true,
+				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 7, 7, 0)), Hour: 7},
+			wantMax: 22, wantMin: 16,
+		},
+		{
+			name: "Dec 8 3 AM: before the low, the corrected forecast stays",
+			input: TodayTempInput{WUForecast: dec8WU, BOMForecast: dec8BOM, CorrectionStats: stats,
+				ObservedMin: 7, ObservedMinValid: true,
+				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 8, 3, 0)), Hour: 3},
+			wantMin: 3,
+		},
+		{
+			// A still-warm morning ahead of a front doesn't put the low above
+			// the high before the daytime max starts at 9 AM.
+			name: "8 AM ahead of a front: observed min above the high keeps the forecast low",
+			input: TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats,
+				ObservedMin: 24, ObservedMinValid: true, MorningLowPassed: true, Hour: 8},
+			wantMax: 22, wantMin: 5,
+		},
+		{
+			// After the low, a colder observation than forecast shows too.
+			name: "Dec 8 10 AM control: observed low colder than forecast",
+			input: TodayTempInput{WUForecast: dec8WU, BOMForecast: dec8BOM, CorrectionStats: stats,
+				ObservedMin: 1.6, ObservedMinValid: true,
+				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 8, 10, 0)), Hour: 10},
+			wantMin: 2,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ComputeTodayTemps(tt.input)
+			if tt.wantMax != 0 && (!got.HaveMax || got.TempMax != tt.wantMax) {
+				t.Errorf("TempMax = %v (have %v), want %v", got.TempMax, got.HaveMax, tt.wantMax)
+			}
+			if !got.HaveMin || got.TempMin != tt.wantMin {
+				t.Errorf("TempMin = %v (have %v), want %v; explanation %+v", got.TempMin, got.HaveMin, tt.wantMin, got.Explanation)
 			}
 		})
 	}
