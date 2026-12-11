@@ -381,44 +381,18 @@ var conditionPrompts = map[WeatherCondition]string{
 	ConditionFrost:        "Cold, frost on grass, cold blue tones, bare trees, crisp air.",
 }
 
-// timePrompts adds lighting context for each time of day.
+// timePrompts adds lighting context for each time of day. Night scenes are
+// described in BuildPromptWithTimeAndMoonAndSmoke, with the moon phase.
 var timePrompts = map[TimeOfDay]string{
-	TimeDawn:  "Early dawn, soft pink and orange glow on horizon, cool blue shadows, quiet stillness before sunrise.",
-	TimeDay:   "Midday, bright daylight, full sun high in sky, clear visibility, warm natural lighting.",
-	TimeDusk:  "Sunset, golden hour, warm orange and pink sky, sun setting behind mountains, long shadows, peaceful evening.",
-	TimeNight: "NIGHTTIME SCENE. Dark night sky, no sunlight. Moon visible. Stars scattered across deep blue-black sky. Landscape lit only by soft silvery moonlight. Dark silhouettes of trees and hills. Nocturnal, peaceful, quiet night atmosphere.",
+	TimeDawn: "Early dawn, soft pink and orange glow on horizon, cool blue shadows, quiet stillness before sunrise.",
+	TimeDay:  "Midday, bright daylight, full sun high in sky, clear visibility, warm natural lighting.",
+	TimeDusk: "Sunset, golden hour, warm orange and pink sky, sun setting behind mountains, long shadows, peaceful evening.",
 }
 
 var smokePrompts = map[SmokeLevel]string{
 	SmokeHaze:    "A faint woodsmoke haze lingers in the valley, slightly softening the distant ridgelines.",
 	SmokeVisible: "Visible woodsmoke hangs through the valley, reducing distant visibility and muting contrast.",
 	SmokeDense:   "Heavy woodsmoke fills the valley with a dense brown-grey veil, strongly reducing visibility and muting contrast.",
-}
-
-// BuildPrompt creates the full image generation prompt for a weather condition.
-func BuildPrompt(condition WeatherCondition) string {
-	conditionDesc, ok := conditionPrompts[condition]
-	if !ok {
-		conditionDesc = conditionPrompts[ConditionClearCool]
-	}
-	return fmt.Sprintf("%s\n\nWeather: %s", baseStylePrompt, conditionDesc)
-}
-
-// BuildPromptWithTime creates the full image generation prompt including time of day.
-func BuildPromptWithTime(condition WeatherCondition, tod TimeOfDay) string {
-	conditionDesc, ok := conditionPrompts[condition]
-	if !ok {
-		conditionDesc = conditionPrompts[ConditionClearCool]
-	}
-	timeDesc := timePrompts[tod]
-
-	// Put time of day FIRST and emphasize it strongly
-	return fmt.Sprintf("%s\n\n%s\n\nWeather conditions: %s", timeDesc, baseStylePrompt, conditionDesc)
-}
-
-// BuildPromptWithTimeAndMoon creates prompt including moon phase for night scenes.
-func BuildPromptWithTimeAndMoon(condition WeatherCondition, tod TimeOfDay, moon MoonPhase) string {
-	return BuildPromptWithTimeAndMoonAndSmoke(condition, tod, moon, SmokeClear)
 }
 
 // BuildPromptWithTimeAndMoonAndSmoke creates a prompt including moon phase and smoke haze.

@@ -135,11 +135,6 @@ func LookupBiasWithFallback(stats map[string]map[string]map[int]*store.Correctio
 	return BiasLookupResult{DayUsed: -1}
 }
 
-// LookupBias returns just the bias value for a source/target/day (convenience wrapper).
-func LookupBias(stats map[string]map[string]map[int]*store.CorrectionStats, source, target string, dayOfForecast int) float64 {
-	return LookupBiasWithFallback(stats, source, target, dayOfForecast).Bias
-}
-
 func sourceForBOMCorrection(f *models.Forecast) string {
 	if f != nil && f.Source != "" {
 		return f.Source
