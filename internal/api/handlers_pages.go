@@ -1,9 +1,11 @@
 package api
 
 import (
+	"database/sql"
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/lox/wandiweather/internal/forecast"
@@ -85,20 +87,40 @@ func (s *Server) handleChartPartial(w http.ResponseWriter, r *http.Request) {
 		Series: make([]ChartSeries, 0),
 	}
 
+	// Every station shares one time axis: readings land in 5-minute slots
+	// (the polling interval), and a station with no reading in a slot gets
+	// null there, so a gap in one station doesn't shift the others.
+	const slot = 5 * time.Minute
+	readings := make([]map[time.Time]float64, len(stations))
+	slotSet := map[time.Time]bool{}
 	for i, st := range stations {
 		obs, _ := s.store.GetObservations(st.StationID, start, end)
-		series := ChartSeries{
-			Name:  fmt.Sprintf("%s (%.0fm)", st.Name, st.Elevation),
-			Data:  make([]float64, 0),
-			Color: colors[i%len(colors)],
-		}
-
+		readings[i] = map[time.Time]float64{}
 		for _, o := range obs {
 			if o.Temp.Valid {
-				if i == 0 {
-					chartData.Labels = append(chartData.Labels, o.ObservedAt.In(s.loc).Format("3:04 PM"))
-				}
-				series.Data = append(series.Data, o.Temp.Float64)
+				t := o.ObservedAt.Round(slot)
+				readings[i][t] = o.Temp.Float64 // obs are ascending, so the latest wins
+				slotSet[t] = true
+			}
+		}
+	}
+	slots := make([]time.Time, 0, len(slotSet))
+	for t := range slotSet {
+		slots = append(slots, t)
+	}
+	sort.Slice(slots, func(a, b int) bool { return slots[a].Before(slots[b]) })
+	for _, t := range slots {
+		chartData.Labels = append(chartData.Labels, t.In(s.loc).Format("3:04 PM"))
+	}
+	for i, st := range stations {
+		series := ChartSeries{
+			Name:  fmt.Sprintf("%s (%.0fm)", st.Name, st.Elevation),
+			Data:  make([]*float64, len(slots)),
+			Color: colors[i%len(colors)],
+		}
+		for j, t := range slots {
+			if v, ok := readings[i][t]; ok {
+				series.Data[j] = &v
 			}
 		}
 		chartData.Series = append(chartData.Series, series)
@@ -184,9 +206,10 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build history rows and chart data
+	// A source without a verified bias for a day is nil (null in the chart),
+	// not 0, which would read as a perfect forecast.
 	type chartPoint struct {
-		wuMax, wuMin, bomMax, bomMin float64
-		hasWU, hasBOM                bool
+		wuMax, wuMin, bomMax, bomMin *float64
 	}
 	chartData := make(map[string]*chartPoint)
 	var dates []string
@@ -229,21 +252,9 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		pt := chartData[dateStr]
 		switch h.Source {
 		case models.SourceWU:
-			pt.hasWU = true
-			if h.BiasTempMax.Valid {
-				pt.wuMax = h.BiasTempMax.Float64
-			}
-			if h.BiasTempMin.Valid {
-				pt.wuMin = h.BiasTempMin.Float64
-			}
+			pt.wuMax, pt.wuMin = nullFloatPtr(h.BiasTempMax), nullFloatPtr(h.BiasTempMin)
 		case models.SourceBOMDaily:
-			pt.hasBOM = true
-			if h.BiasTempMax.Valid {
-				pt.bomMax = h.BiasTempMax.Float64
-			}
-			if h.BiasTempMin.Valid {
-				pt.bomMin = h.BiasTempMin.Float64
-			}
+			pt.bomMax, pt.bomMin = nullFloatPtr(h.BiasTempMax), nullFloatPtr(h.BiasTempMin)
 		}
 	}
 
@@ -468,6 +479,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		maxAge time.Duration
 	}{
 		{models.SourceOpenMeteoECMWF, hourlyForecastMaxAge}, // Open-Meteo ECMWF IFS (~6h runs + publish lag)
+		{models.SourceOpenMeteoGFS, hourlyForecastMaxAge},   // Open-Meteo GFS UV (~6h runs); UV blanks without it
 		{models.SourceWU, wuDailyForecastMaxAge},            // WU daily at 5am, 11am, 5pm, 11pm
 	} {
 		fetchedAt, err := s.store.LatestForecastFetch(src.source)
@@ -552,4 +564,12 @@ func regimeColor(regime string) string {
 	default:
 		return "#888"
 	}
+}
+
+func nullFloatPtr(v sql.NullFloat64) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	f := v.Float64
+	return &f
 }

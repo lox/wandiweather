@@ -420,9 +420,9 @@
         const bomColor = styles.getPropertyValue('--accent-alt').trim() || '#c2410c';
 
         const ctx = document.getElementById('biasChart').getContext('2d');
-        const labels = [{{range $i, $l := .ChartLabels}}{{if $i}},{{end}}"{{$l}}"{{end}}];
-        const wuData = [{{range $i, $v := .ChartWUMax}}{{if $i}},{{end}}{{printf "%.1f" $v}}{{end}}];
-        const bomData = [{{range $i, $v := .ChartBOMMax}}{{if $i}},{{end}}{{printf "%.1f" $v}}{{end}}];
+        const labels = {{json .ChartLabels}};
+        const wuData = {{json .ChartWUMax}};
+        const bomData = {{json .ChartBOMMax}};
 
         new Chart(ctx, {
             type: 'bar',
@@ -457,6 +457,7 @@
                     tooltip: {
                         callbacks: {
                             label: function(context) {
+                                if (typeof context.raw !== 'number') return context.dataset.label + ': no data';
                                 return context.dataset.label + ': ' + (context.raw > 0 ? '+' : '') + context.raw.toFixed(1) + '°C';
                             }
                         }
