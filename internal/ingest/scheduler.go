@@ -41,11 +41,13 @@ type Scheduler struct {
 
 func NewScheduler(store *store.Store, pws *PWS, forecast *ForecastClient, stationIDs []string, loc *time.Location) *Scheduler {
 	return &Scheduler{
-		store:        store,
-		pws:          pws,
-		forecast:     forecast,
-		bomDailyAPI:  NewBOMDailyAPIClient(""),
-		bomHourlyAPI: NewBOMHourlyAPIClient(""),
+		store:    store,
+		pws:      pws,
+		forecast: forecast,
+		// BOM's app API (api.weather.bom.gov.au/v1) has blocked automated clients with
+		// HTTP 403 since Dec 9 2026; keep these nil so startup/cron stops logging 403s.
+		bomDailyAPI:  nil,
+		bomHourlyAPI: nil,
 		openMeteo: []*OpenMeteoClient{
 			NewOpenMeteoClient("ecmwf_ifs", "ecmwf_ifs"),
 			NewOpenMeteoClient("ukmo_seamless", "ukmo_global_deterministic_10km"),
@@ -133,10 +135,12 @@ func (s *Scheduler) Run(ctx context.Context) {
 		log.Println("scheduler: 11pm forecast fetch")
 		s.ingestForecasts()
 	})
-	s.addCronJob("5 * * * *", "hourly BOM forecast fetch", func() {
-		log.Println("scheduler: hourly BOM forecast fetch")
-		s.ingestBOMHourlyForecasts()
-	})
+	if s.bomHourlyAPI != nil {
+		s.addCronJob("5 * * * *", "hourly BOM forecast fetch", func() {
+			log.Println("scheduler: hourly BOM forecast fetch")
+			s.ingestBOMHourlyForecasts()
+		})
+	}
 	s.addCronJob("20 * * * *", "Open-Meteo shadow forecast check", func() {
 		s.ingestOpenMeteoForecasts()
 	})
@@ -151,7 +155,11 @@ func (s *Scheduler) Run(ctx context.Context) {
 	})
 
 	s.cron.Start()
-	log.Println("scheduler: cron started (daily forecasts at 5am, 11am, 5pm, 11pm; BOM hourly at :05; Open-Meteo new runs checked at :20 Melbourne time)")
+	if s.bomHourlyAPI != nil {
+		log.Println("scheduler: cron started (daily forecasts at 5am, 11am, 5pm, 11pm; BOM hourly at :05; Open-Meteo new runs checked at :20 Melbourne time)")
+	} else {
+		log.Println("scheduler: cron started (daily forecasts at 5am, 11am, 5pm, 11pm; Open-Meteo new runs checked at :20 Melbourne time)")
+	}
 
 	// Interval-based tickers for frequent polling
 	obsTicker := time.NewTicker(s.obsInterval)

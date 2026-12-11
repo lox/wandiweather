@@ -14,7 +14,8 @@ import (
 
 // getForecastData assembles the multi-day forecast data.
 func (s *Server) getForecastData() (*ForecastData, error) {
-	forecasts, err := s.store.GetLatestForecasts()
+	now := s.nowTime()
+	forecasts, err := s.latestFreshForecasts(now)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +31,7 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 	}
 
 	loc := s.loc
-	today := s.nowTime().In(loc)
+	today := now.In(loc)
 	todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
 	dayMap := make(map[string]*ForecastDay)
@@ -124,6 +125,8 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 		}
 	}
 
+	precipLookup := s.freshPrecipLookup(now)
+
 	var days []ForecastDay
 	for i := 0; i < 5; i++ {
 		date := todayDate.AddDate(0, 0, i)
@@ -158,7 +161,7 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 					day.DisplayMin = &tempResult.TempMin
 				}
 			}
-			day.PrecipDisplay = buildPrecipDisplay(day, s.store)
+			day.PrecipDisplay = buildPrecipDisplay(day, precipLookup)
 			day.GeneratedNarrative = buildGeneratedNarrative(day)
 			days = append(days, *day)
 		}
@@ -166,7 +169,11 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 
 	populateRangeBars(days)
 
-	data := &ForecastData{Days: days}
+	sourceMeta := "WU bias-corrected"
+	if len(forecasts[liveBOMForecastSource]) > 0 {
+		sourceMeta = "BOM + WU bias-corrected"
+	}
+	data := &ForecastData{Days: days, SourceMeta: sourceMeta}
 	if wuStats, ok := stats["wu"]; ok {
 		data.WUStats = &wuStats
 		data.HasStats = true
@@ -431,37 +438,118 @@ const (
 
 func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecastData, error) {
 	start := now.UTC().Truncate(time.Hour)
-	end := start.Add(time.Duration(maxHourlyForecastHours+1) * time.Hour)
+	// Start from the enclosing 3-hour UTC window boundary and fetch up to 2 trailing
+	// hours so both the first and final 3-hour rain blocks have all 3 hours available
+	// before trimming back to [start, start+hours).
+	leadHours := start.Hour() % bomPrecipWindowHours
+	winStart := start.Add(-time.Duration(leadHours) * time.Hour)
+	fetchLimit := hours + leadHours + bomPrecipWindowHours - 1
+	end := start.Add(time.Duration(maxHourlyForecastHours+bomPrecipWindowHours) * time.Hour)
 
 	periods, err := s.store.GetLatestForecastPeriodsForLocation(
-		liveBOMHourlyForecastSource,
-		wandiligongBOMLocationID,
+		liveHourlyForecastSource,
+		liveHourlyLocationID,
 		"hourly",
-		start,
+		winStart,
 		end,
-		hours,
+		fetchLimit,
 	)
 	if err != nil {
 		return nil, err
 	}
 
 	data := &HourlyForecastData{
-		Source:       liveBOMHourlyForecastSource,
-		LocationID:   wandiligongBOMLocationID,
-		LocationName: wandiligongBOMLocationName,
+		Source:       liveHourlyForecastSource,
+		LocationID:   liveHourlyLocationID,
+		LocationName: liveHourlyLocationName,
 		Hours:        make([]HourlyForecastPoint, 0, len(periods)),
 	}
 
-	for i, period := range periods {
-		if i == 0 {
-			fetchedAt := period.FetchedAt.In(s.loc)
+	allPoints := make([]HourlyForecastPoint, 0, len(periods))
+	for _, period := range periods {
+		allPoints = append(allPoints, buildHourlyForecastPoint(period, s.loc))
+	}
+
+	if data.Source != liveBOMHourlyForecastSource {
+		aggregateThreeHourPrecip(allPoints, s.loc)
+	}
+
+	for i, pt := range allPoints {
+		if pt.Time.Before(start) {
+			continue
+		}
+		if data.FetchedAt == nil {
+			fetchedAt := periods[i].FetchedAt.In(s.loc)
 			data.FetchedAt = &fetchedAt
 			data.Stale = now.Sub(fetchedAt) > hourlyForecastMaxAge
 		}
-		data.Hours = append(data.Hours, buildHourlyForecastPoint(period, s.loc))
+		data.Hours = append(data.Hours, pt)
+		if len(data.Hours) >= hours {
+			break
+		}
 	}
 
 	return data, nil
+}
+
+// aggregateThreeHourPrecip rolls complete 3-hour UTC-aligned blocks of 1-hour
+// Open-Meteo precipitation into the same 3-hour windows BOM used (max chance,
+// summed mm). Incomplete edge blocks keep their 1-hour values so partial sums
+// are never published as full 3-hour totals.
+func aggregateThreeHourPrecip(points []HourlyForecastPoint, loc *time.Location) {
+	type windowAgg struct {
+		end         time.Time
+		count       int
+		hasChance   bool
+		maxChance   int
+		hasAmount   bool
+		amountCount int
+		sumMM       float64
+	}
+	aggs := make(map[int64]*windowAgg)
+	for _, pt := range points {
+		winEnd := bomThreeHourWindowEnd(pt.Time)
+		key := winEnd.Unix()
+		agg := aggs[key]
+		if agg == nil {
+			agg = &windowAgg{end: winEnd.In(loc)}
+			aggs[key] = agg
+		}
+		agg.count++
+		if pt.PrecipChance != nil {
+			agg.hasChance = true
+			if *pt.PrecipChance > agg.maxChance {
+				agg.maxChance = *pt.PrecipChance
+			}
+		}
+		if pt.PrecipMax != nil {
+			agg.hasAmount = true
+			agg.amountCount++
+			agg.sumMM += *pt.PrecipMax
+		}
+	}
+	for i := range points {
+		winEnd := bomThreeHourWindowEnd(points[i].Time)
+		agg := aggs[winEnd.Unix()]
+		if agg == nil || agg.count != bomPrecipWindowHours || (!agg.hasChance && !agg.hasAmount) {
+			continue
+		}
+		if agg.hasAmount && agg.amountCount != bomPrecipWindowHours {
+			continue
+		}
+		points[i].PrecipWindowHours = bomPrecipWindowHours
+		we := agg.end
+		points[i].PrecipWindowEnd = &we
+		if agg.hasChance {
+			c := agg.maxChance
+			points[i].PrecipChance = &c
+		}
+		if agg.hasAmount {
+			sum := math.Round(agg.sumMM*10) / 10
+			points[i].PrecipMin = &sum
+			points[i].PrecipMax = &sum
+		}
+	}
 }
 
 func buildHourlyForecastPoint(period models.ForecastPeriod, loc *time.Location) HourlyForecastPoint {
@@ -539,9 +627,15 @@ func buildHourlyForecastPoint(period models.ForecastPeriod, loc *time.Location) 
 	}
 
 	if hasPrecip {
-		point.PrecipWindowHours = bomPrecipWindowHours
-		windowEnd := bomThreeHourWindowEnd(period.PeriodStart).In(loc)
-		point.PrecipWindowEnd = &windowEnd
+		if period.Source == liveBOMHourlyForecastSource {
+			point.PrecipWindowHours = bomPrecipWindowHours
+			windowEnd := bomThreeHourWindowEnd(period.PeriodStart).In(loc)
+			point.PrecipWindowEnd = &windowEnd
+		} else {
+			point.PrecipWindowHours = 1
+			windowEnd := period.PeriodStart.Add(time.Hour).In(loc)
+			point.PrecipWindowEnd = &windowEnd
+		}
 	}
 
 	return point

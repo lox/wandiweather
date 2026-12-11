@@ -125,18 +125,18 @@ func TestAPIWidget_ReturnsFlatPayload(t *testing.T) {
 		t.Fatalf("UpsertAlert: %v", err)
 	}
 
-	// Seed 2 BOM hourly forecast points.
+	// Seed 2 Open-Meteo ECMWF hourly forecast points.
 	for i := range 2 {
 		start := now.UTC().Truncate(time.Hour).Add(time.Duration(i) * time.Hour)
 		if err := st.InsertForecastPeriod(models.ForecastPeriod{
-			Source:        "bom_hourly_api",
+			Source:        "open_meteo_ecmwf_ifs",
 			FetchedAt:     now.Add(-15 * time.Minute).UTC(),
 			ValidDate:     time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC),
 			DayOfForecast: 0,
 			Period:        "hourly",
 			PeriodStart:   start,
 			PeriodEnd:     start.Add(time.Hour),
-			LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+			LocationID:    sql.NullString{String: "-36.794,146.977", Valid: true},
 			RawPeriodKey:  start.Format(time.RFC3339),
 			Components: []models.ForecastComponent{
 				{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: 6.0 + float64(i), Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
@@ -360,7 +360,7 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		UVCategory:    sql.NullString{String: "extreme", Valid: true},
 		UVStartTime:   sql.NullTime{Time: uvStart, Valid: true},
 		UVEndTime:     sql.NullTime{Time: uvEnd, Valid: true},
-		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+		LocationID:    sql.NullString{String: wandiligongBOMLocationID, Valid: true},
 	}); err != nil {
 		t.Fatalf("InsertForecast today: %v", err)
 	}
@@ -373,26 +373,25 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		TempMin:       sql.NullFloat64{Float64: 11, Valid: true},
 		UVMax:         sql.NullFloat64{Float64: 11, Valid: true},
 		UVCategory:    sql.NullString{String: "extreme", Valid: true},
-		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+		LocationID:    sql.NullString{String: wandiligongBOMLocationID, Valid: true},
 	}); err != nil {
 		t.Fatalf("InsertForecast tomorrow: %v", err)
 	}
 
-	// BOM hourly forecast point with UV.
+	// Realistic open_meteo_ecmwf_ifs hourly period (no hourly UV ingested yet).
 	hourStart := now.UTC().Truncate(time.Hour)
 	if err := st.InsertForecastPeriod(models.ForecastPeriod{
-		Source:        "bom_hourly_api",
+		Source:        "open_meteo_ecmwf_ifs",
 		FetchedAt:     now.Add(-15 * time.Minute).UTC(),
 		ValidDate:     todayDate,
 		DayOfForecast: 0,
 		Period:        "hourly",
 		PeriodStart:   hourStart,
 		PeriodEnd:     hourStart.Add(time.Hour),
-		LocationID:    sql.NullString{String: "r32wbd", Valid: true},
+		LocationID:    sql.NullString{String: "-36.794,146.977", Valid: true},
 		RawPeriodKey:  hourStart.Format(time.RFC3339),
 		Components: []models.ForecastComponent{
 			{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: 23.0, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
-			{Metric: models.ForecastMetricUV, Value: sql.NullFloat64{Float64: 7.0, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitIndex, Valid: true}},
 		},
 	}); err != nil {
 		t.Fatalf("InsertForecastPeriod: %v", err)
@@ -436,8 +435,8 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 	if got.Today.UVEndTime == nil || !got.Today.UVEndTime.Equal(uvEnd) {
 		t.Fatalf("today.uv_end_time = %v, want %v", got.Today.UVEndTime, uvEnd)
 	}
-	if len(got.Hourly) != 1 || got.Hourly[0].UV == nil || *got.Hourly[0].UV != 7.0 {
-		t.Fatalf("hourly[0].uv = %+v, want 7.0", got.Hourly)
+	if len(got.Hourly) != 1 || got.Hourly[0].UV != nil {
+		t.Fatalf("hourly[0].uv = %+v, want nil (ECMWF does not ingest hourly UV yet)", got.Hourly)
 	}
 	if len(got.Daily) < 2 || got.Daily[0].UVMax == nil || *got.Daily[0].UVMax != 12 || got.Daily[1].UVMax == nil || *got.Daily[1].UVMax != 11 {
 		t.Fatalf("daily UV = %+v, want today=12 tomorrow=11", got.Daily)

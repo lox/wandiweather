@@ -165,20 +165,33 @@ func (s *Store) GetVerificationForecasts(validDate time.Time) ([]models.Forecast
 // GetLastForecastPrecipRange returns the most recent precip_range for a source/date.
 // Used as fallback when the current live forecast has dropped the range.
 func (s *Store) GetLastForecastPrecipRange(source string, validDate time.Time) (string, error) {
+	return s.GetLastForecastPrecipRangeSince(source, validDate, time.Time{})
+}
+
+// GetLastForecastPrecipRangeSince returns the most recent precip_range for a source/date
+// fetched at or after minFetchedAt (or any age when minFetchedAt is zero).
+func (s *Store) GetLastForecastPrecipRangeSince(source string, validDate, minFetchedAt time.Time) (string, error) {
 	dateStr := validDate.Format("2006-01-02")
 	var result sql.NullString
+	var fetchedAt time.Time
 	err := s.db.QueryRow(`
-		SELECT precip_range FROM forecasts
+		SELECT precip_range, fetched_at FROM forecasts
 		WHERE source = ?
 		  AND SUBSTR(valid_date, 1, 10) = ?
 		  AND precip_range IS NOT NULL AND precip_range != ''
 		ORDER BY fetched_at DESC
 		LIMIT 1
-	`, source, dateStr).Scan(&result)
+	`, source, dateStr).Scan(&result, &fetchedAt)
 	if err == sql.ErrNoRows || !result.Valid {
 		return "", nil
 	}
-	return result.String, err
+	if err != nil {
+		return "", err
+	}
+	if !minFetchedAt.IsZero() && fetchedAt.Before(minFetchedAt) {
+		return "", nil
+	}
+	return result.String, nil
 }
 
 func (s *Store) GetLatestForecasts() (map[string][]models.Forecast, error) {

@@ -71,5 +71,10 @@
         {{end}}
     </div>
     {{end}}
+    {{if .AttributionURL}}
+    <div style="margin-top: 0.45rem; font-size: 0.68rem; color: var(--text-muted); text-align: right;">
+        Weather data by <a href="{{.AttributionURL}}" target="_blank" rel="noopener" style="color: inherit;">{{.AttributionName}}</a>{{if .LicenseURL}} (<a href="{{.LicenseURL}}" target="_blank" rel="noopener" style="color: inherit;">CC BY 4.0</a>){{end}}
+    </div>
+    {{end}}
 </div>
 {{end}}

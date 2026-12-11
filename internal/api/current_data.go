@@ -224,7 +224,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 	}
 
 	data.BaseCondition = forecast.ConditionClearCool
-	forecasts, err := s.store.GetLatestForecasts()
+	forecasts, err := s.latestFreshForecasts(now)
 	if err == nil {
 		data.BaseCondition = s.currentConditionFrom(forecasts, now)
 		correctionStats, _ := s.store.GetAllCorrectionStats()
@@ -328,7 +328,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 
 			// Build narrative
 			day := &ForecastDay{Date: todayDate, WU: wuForecast, BOM: bomForecast}
-			tf.PrecipDisplay = buildPrecipDisplay(day, s.store)
+			tf.PrecipDisplay = buildPrecipDisplay(day, s.freshPrecipLookup(now))
 			if tempResult.HaveMax {
 				day.DisplayMax = &tf.TempMax
 			}

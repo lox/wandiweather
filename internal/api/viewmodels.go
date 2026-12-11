@@ -110,10 +110,11 @@ type InversionStatus struct {
 
 // ForecastData contains multi-day forecast information.
 type ForecastData struct {
-	Days     []ForecastDay
-	WUStats  *models.VerificationStats
-	BOMStats *models.VerificationStats
-	HasStats bool
+	Days       []ForecastDay
+	SourceMeta string
+	WUStats    *models.VerificationStats
+	BOMStats   *models.VerificationStats
+	HasStats   bool
 }
 
 // HourlyForecastData contains upcoming hourly forecast points for Wandiligong.

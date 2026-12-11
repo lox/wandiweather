@@ -1,7 +1,7 @@
 <div class="card forecast-card">
     <div class="card-head">
         <span class="card-title">5-Day Outlook</span>
-        <span class="card-meta">BOM + WU bias-corrected</span>
+        <span class="card-meta">{{if .SourceMeta}}{{.SourceMeta}}{{else}}BOM + WU bias-corrected{{end}}</span>
     </div>
     <div class="week-list">
         {{range .Days}}

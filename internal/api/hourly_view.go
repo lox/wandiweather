@@ -18,30 +18,35 @@ const (
 	hourlyRainMaxH        = 36.0
 	hourlyAxisLabelY      = 152.0
 
-	// hourlyForecastMaxAge is how old the BOM hourly fetch may get before the
-	// card and /api/hourly mark it stale. It normally refreshes every hour.
-	hourlyForecastMaxAge = 3 * time.Hour
+	// hourlyForecastMaxAge is how old the live hourly fetch may get before the
+	// card, /api/hourly, and /health mark it stale. Open-Meteo ECMWF IFS runs
+	// every 6 hours with up to an 8-hour gap between published runs, so 14 hours
+	// avoids false alarms while catching a missed pair of cycles.
+	hourlyForecastMaxAge = 14 * time.Hour
 )
 
 // HourlyPartialData holds server-rendered chart geometry and summaries for /partials/hourly.
 type HourlyPartialData struct {
-	HasData        bool
-	Stale          bool
-	Title          string
-	SourceMeta     string
-	SummaryReadout string
-	ViewBox        string
-	ViewHeight     float64
-	RainBaselineY  float64
-	AxisLabelY     float64
-	TempLinePath   string
-	TempAreaPath   string
-	Points         []HourlyChartPoint
-	RainBlocks     []HourlyRainBlock
-	WetBlocks      []HourlyRainBlock
-	AxisTicks      []HourlyAxisTick
-	Callouts       []HourlyTempCallout
-	MidnightX      *float64
+	HasData         bool
+	Stale           bool
+	Title           string
+	SourceMeta      string
+	AttributionName string
+	AttributionURL  string
+	LicenseURL      string
+	SummaryReadout  string
+	ViewBox         string
+	ViewHeight      float64
+	RainBaselineY   float64
+	AxisLabelY      float64
+	TempLinePath    string
+	TempAreaPath    string
+	Points          []HourlyChartPoint
+	RainBlocks      []HourlyRainBlock
+	WetBlocks       []HourlyRainBlock
+	AxisTicks       []HourlyAxisTick
+	Callouts        []HourlyTempCallout
+	MidnightX       *float64
 }
 
 // HourlyChartPoint represents one hour plotted along the chart X axis.
@@ -138,8 +143,8 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 		return hourlyTempBottomY - ratio*(hourlyTempBottomY-hourlyTempTopY)
 	}
 
-	// Group contiguous hours sharing BOM's 3-hour rain window.
-	blocks := make([]HourlyRainBlock, 0, (n/3)+2)
+	// Group contiguous hours sharing one 3-hour precipitation window.
+	blocks := make([]HourlyRainBlock, 0, (n/bomPrecipWindowHours)+2)
 	hourBlockIdx := make([]int, n)
 	for i := 0; i < n; {
 		winKey := hourlyWindowKey(hours[i])
@@ -257,32 +262,30 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 	}
 
 	summary := buildHourlySummary(hasAnyTemp, minTemp, maxTemp, len(wetBlocks) > 0, peakChance, peakAmount)
-	sourceMeta := "BOM Wandiligong"
-	if data.FetchedAt != nil {
-		sourceMeta = fmt.Sprintf("BOM · %s", data.FetchedAt.Format("3:04 PM"))
-		if data.Stale {
-			sourceMeta = fmt.Sprintf("BOM · not updated since %s", data.FetchedAt.Format("Mon 3:04 PM"))
-		}
-	}
+	sourceMeta := formatHourlySourceMeta(data.Source, data.FetchedAt, data.Stale)
+	attrName, attrURL, licenseURL := hourlySourceAttribution(data.Source)
 
 	return HourlyPartialData{
-		HasData:        true,
-		Stale:          data.Stale,
-		Title:          fmt.Sprintf("Next %d Hours", n),
-		SourceMeta:     sourceMeta,
-		SummaryReadout: summary,
-		ViewBox:        fmt.Sprintf("0 0 %.0f %.0f", hourlyChartViewWidth, hourlyChartViewHeight),
-		ViewHeight:     hourlyChartViewHeight,
-		RainBaselineY:  hourlyRainBottomY,
-		AxisLabelY:     hourlyAxisLabelY,
-		TempLinePath:   linePath,
-		TempAreaPath:   areaPath,
-		Points:         points,
-		RainBlocks:     blocks,
-		WetBlocks:      wetBlocks,
-		AxisTicks:      axisTicks,
-		Callouts:       callouts,
-		MidnightX:      midnightX,
+		HasData:         true,
+		Stale:           data.Stale,
+		Title:           fmt.Sprintf("Next %d Hours", n),
+		SourceMeta:      sourceMeta,
+		AttributionName: attrName,
+		AttributionURL:  attrURL,
+		LicenseURL:      licenseURL,
+		SummaryReadout:  summary,
+		ViewBox:         fmt.Sprintf("0 0 %.0f %.0f", hourlyChartViewWidth, hourlyChartViewHeight),
+		ViewHeight:      hourlyChartViewHeight,
+		RainBaselineY:   hourlyRainBottomY,
+		AxisLabelY:      hourlyAxisLabelY,
+		TempLinePath:    linePath,
+		TempAreaPath:    areaPath,
+		Points:          points,
+		RainBlocks:      blocks,
+		WetBlocks:       wetBlocks,
+		AxisTicks:       axisTicks,
+		Callouts:        callouts,
+		MidnightX:       midnightX,
 	}
 }
 
@@ -454,6 +457,33 @@ func buildHourlyAxisTicks(points []HourlyChartPoint, hours []HourlyForecastPoint
 	return ticks
 }
 
+func formatHourlySourceMeta(source string, fetchedAt *time.Time, stale bool) string {
+	label := "BOM"
+	fallback := "BOM Wandiligong"
+	switch source {
+	case "open_meteo_ecmwf_ifs":
+		label = "ECMWF · Open-Meteo"
+		fallback = label
+	case "open_meteo_ukmo_seamless":
+		label = "UKMO · Open-Meteo"
+		fallback = label
+	}
+	if fetchedAt == nil {
+		return fallback
+	}
+	if stale {
+		return fmt.Sprintf("%s · not updated since %s", label, fetchedAt.Format("Mon 3:04 PM"))
+	}
+	return fmt.Sprintf("%s · %s", label, fetchedAt.Format("3:04 PM"))
+}
+
+func hourlySourceAttribution(source string) (name, url, licenseURL string) {
+	if strings.HasPrefix(source, "open_meteo_") {
+		return "Open-Meteo", "https://open-meteo.com/", "https://creativecommons.org/licenses/by/4.0/"
+	}
+	return "", "", ""
+}
+
 func hourlyWindowKey(h HourlyForecastPoint) string {
 	if h.PrecipWindowEnd != nil {
 		return h.PrecipWindowEnd.UTC().Format(time.RFC3339)
@@ -462,8 +492,8 @@ func hourlyWindowKey(h HourlyForecastPoint) string {
 }
 
 func formatHourlyRainRange(minVal, maxVal *float64) (string, bool) {
-	hasMin := minVal != nil && *minVal > 0
-	hasMax := maxVal != nil && *maxVal > 0
+	hasMin := minVal != nil && *minVal >= 0.05
+	hasMax := maxVal != nil && *maxVal >= 0.05
 	if !hasMin && !hasMax {
 		return "", false
 	}
