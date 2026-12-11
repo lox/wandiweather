@@ -747,18 +747,42 @@ func nightSkyFromBOMIcon(icon string) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	switch sky {
-	case forecast.ConditionPartlyCloudy:
-		return 2, true
-	case forecast.ConditionMostlyCloudy:
-		return 3, true
-	case forecast.ConditionFog:
-		return 4, true
-	}
-	return 0, true
+	return nightSkyIndex(sky), true
 }
 
-// tonightSummary describes tonight from BOM hourly periods running from now
+// nightSkyIndex returns the index in nightSkies for a sky condition.
+func nightSkyIndex(sky forecast.WeatherCondition) int {
+	switch sky {
+	case forecast.ConditionPartlyCloudy:
+		return 2
+	case forecast.ConditionMostlyCloudy:
+		return 3
+	case forecast.ConditionFog:
+		return 4
+	}
+	return 0
+}
+
+// periodSky returns the sky an hourly period describes: from BOM's
+// icon_descriptor, or from Open-Meteo's cloud_cover (see
+// forecast.SkyFromCloudCover). ok is false when it has neither, or an
+// unknown icon.
+func periodSky(p models.ForecastPeriod) (sky forecast.WeatherCondition, ok bool) {
+	if c, has := p.Component(models.ForecastMetricIcon); has {
+		sky, ok = forecast.SkyFromBOMIcon(c.TextValue.String)
+		if !ok {
+			log.Printf("unknown BOM icon_descriptor %q, treating the sky as clear", c.TextValue.String)
+		}
+		return sky, ok
+	}
+	if c, has := p.Component(models.ForecastMetricCloudCover); has && c.Value.Valid {
+		return forecast.SkyFromCloudCover(c.Value.Float64), true
+	}
+	return "", false
+}
+
+// tonightSummary describes tonight from hourly periods (BOM, or Open-Meteo
+// during a BOM outage) running from now
 // to tomorrow morning: the most common sky, then showers or storms when an
 // hour's rain chance reaches 30%, with their timing when they start more
 // than two hours from now. maxChance is the highest hourly rain chance, or
@@ -776,6 +800,8 @@ func tonightSummary(hours []models.ForecastPeriod, now time.Time, loc *time.Loca
 			if strings.Contains(strings.ToLower(c.TextValue.String), "storm") {
 				storm = true
 			}
+		} else if sky, ok := periodSky(h); ok {
+			counts[nightSkyIndex(sky)]++
 		}
 		if c, ok := h.Component(models.ForecastMetricPrecipChance); ok && c.Value.Valid {
 			chance := int(math.Round(c.Value.Float64))
@@ -838,22 +864,32 @@ func tonightNarrative(summary string, low *float64) string {
 	return "Tonight: " + strings.ToLower(text[:1]) + text[1:]
 }
 
-// tonightHours returns the latest BOM hourly periods from the current hour
-// to tomorrow morning, or nil when the latest fetch is stale.
+// tonightHours returns the hourly sky periods from the current hour to
+// tomorrow morning (see skyHours).
 func (s *Server) tonightHours(now time.Time) []models.ForecastPeriod {
 	local := now.In(s.loc)
 	end := time.Date(local.Year(), local.Month(), local.Day()+1, tonightEndHour, 0, 0, 0, s.loc)
-	return s.latestBOMHours(now, end)
+	return s.skyHours(now, end)
 }
 
-// latestBOMHours returns the latest BOM hourly periods from the current hour
+// skyHours returns hourly periods from the current hour until end that
+// describe the sky: BOM hourly (icon_descriptor) when its latest fetch is
+// usable, otherwise Open-Meteo ECMWF (cloud_cover), or nil without either.
+func (s *Server) skyHours(now, end time.Time) []models.ForecastPeriod {
+	if hours := s.latestHours(liveBOMHourlyForecastSource, wandiligongBOMLocationID, now, end); hours != nil {
+		return hours
+	}
+	return s.latestHours(liveHourlyForecastSource, liveHourlyLocationID, now, end)
+}
+
+// latestHours returns a source's latest hourly periods from the current hour
 // until end, or nil when that fetch is older than bomHourlyMaxAge.
-func (s *Server) latestBOMHours(now, end time.Time) []models.ForecastPeriod {
+func (s *Server) latestHours(source, locationID string, now, end time.Time) []models.ForecastPeriod {
 	start := now.UTC().Truncate(time.Hour)
 	periods, err := s.store.GetLatestForecastPeriodsForLocation(
-		liveBOMHourlyForecastSource, wandiligongBOMLocationID, "hourly", start, end.UTC(), maxHourlyForecastHours)
+		source, locationID, "hourly", start, end.UTC(), maxHourlyForecastHours)
 	if err != nil {
-		log.Printf("bom hourly: %v", err)
+		log.Printf("%s hourly: %v", source, err)
 		return nil
 	}
 	if len(periods) == 0 || now.Sub(periods[0].FetchedAt) > bomHourlyMaxAge {
@@ -862,8 +898,8 @@ func (s *Server) latestBOMHours(now, end time.Time) []models.ForecastPeriod {
 	return periods
 }
 
-// bomHourlyMaxAge is how old the latest BOM hourly fetch may be before the
-// current sky and tonight's summary stop using it. It is fetched hourly and
-// covers about three days, so an older fetch's forecast for this hour still
+// bomHourlyMaxAge is how old the latest hourly fetch (BOM, then Open-Meteo)
+// may be before the current sky and tonight's summary stop using it. Each
+// fetch covers days ahead, so an older fetch's forecast for this hour still
 // beats assuming a clear sky during an outage.
 const bomHourlyMaxAge = 24 * time.Hour

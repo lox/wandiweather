@@ -300,6 +300,25 @@ func SkyFromBOMIcon(icon string) (sky WeatherCondition, ok bool) {
 	return "", false
 }
 
+// Cloud cover (%) thresholds for SkyFromCloudCover.
+const (
+	MostlyCloudyCoverPct = 70.0
+	PartlyCloudyCoverPct = 30.0
+)
+
+// SkyFromCloudCover maps a model's hourly cloud cover (%) to a sky:
+// ConditionMostlyCloudy from 70%, ConditionPartlyCloudy from 30%, else ""
+// for clear. Cloud cover can't indicate fog.
+func SkyFromCloudCover(pct float64) WeatherCondition {
+	switch {
+	case pct >= MostlyCloudyCoverPct:
+		return ConditionMostlyCloudy
+	case pct >= PartlyCloudyCoverPct:
+		return ConditionPartlyCloudy
+	}
+	return ""
+}
+
 // ConditionWithTime combines a weather condition with time of day for cache keys.
 func ConditionWithTime(condition WeatherCondition, tod TimeOfDay) WeatherCondition {
 	return WeatherCondition(fmt.Sprintf("%s_%s", condition, tod))

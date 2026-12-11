@@ -392,7 +392,7 @@ func (s *Server) CurrentCondition() forecast.WeatherCondition {
 // currentNowInput gathers the current-condition inputs for both
 // getCurrentData and CurrentCondition.
 func (s *Server) currentNowInput(primary *models.Observation, now time.Time) forecast.NowInput {
-	return nowInput(primary, s.smoothedTemp(primary, now), s.currentBOMHour(now))
+	return nowInput(primary, s.smoothedTemp(primary, now), s.currentSkyHour(now))
 }
 
 // tempSmoothingWindow is how far back smoothedTemp averages the primary
@@ -449,11 +449,11 @@ func (s *Server) freshPrimaryObservation(now time.Time) *models.Observation {
 	return nil
 }
 
-// currentBOMHour returns the BOM hourly forecast for the current hour from
-// the latest fetch, or nil when there is none within bomHourlyMaxAge.
-func (s *Server) currentBOMHour(now time.Time) *models.ForecastPeriod {
+// currentSkyHour returns the hourly forecast for the current hour, from BOM
+// or, when no BOM fetch is usable, Open-Meteo (see skyHours), or nil.
+func (s *Server) currentSkyHour(now time.Time) *models.ForecastPeriod {
 	hourStart := now.UTC().Truncate(time.Hour)
-	hours := s.latestBOMHours(now, hourStart.Add(time.Hour))
+	hours := s.skyHours(now, hourStart.Add(time.Hour))
 	if len(hours) == 0 || !hours[0].PeriodStart.Equal(hourStart) {
 		return nil
 	}
@@ -461,9 +461,9 @@ func (s *Server) currentBOMHour(now time.Time) *models.ForecastPeriod {
 }
 
 // nowInput builds the current-condition inputs from current data only: the
-// primary station's rain rate, its smoothed temperature, and the current BOM
-// hour's sky (and its temperature when the station has none). Forecast
-// narratives and the day's extremes are deliberately not inputs.
+// primary station's rain rate, its smoothed temperature, and the current
+// forecast hour's sky (and its temperature when the station has none).
+// Forecast narratives and the day's extremes are deliberately not inputs.
 func nowInput(primary *models.Observation, temp sql.NullFloat64, hour *models.ForecastPeriod) forecast.NowInput {
 	var in forecast.NowInput
 	if primary != nil && primary.PrecipRate.Valid && primary.PrecipRate.Float64 > 0 {
@@ -476,13 +476,7 @@ func nowInput(primary *models.Observation, temp sql.NullFloat64, hour *models.Fo
 		if c, ok := hour.Component(models.ForecastMetricTemperature); ok && c.Value.Valid && !in.HasTemp {
 			in.Temp, in.HasTemp = c.Value.Float64, true
 		}
-		if c, ok := hour.Component(models.ForecastMetricIcon); ok {
-			sky, known := forecast.SkyFromBOMIcon(c.TextValue.String)
-			if !known {
-				log.Printf("current condition: unknown BOM icon_descriptor %q, treating the sky as clear", c.TextValue.String)
-			}
-			in.Sky = sky
-		}
+		in.Sky, _ = periodSky(*hour)
 	}
 	return in
 }

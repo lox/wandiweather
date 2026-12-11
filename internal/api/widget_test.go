@@ -984,3 +984,138 @@ func TestTodayNarrative_WUNightTextFromMissingDayPart(t *testing.T) {
 		})
 	}
 }
+
+type omHour struct {
+	cloud, chance, temp float64
+}
+
+// insertOpenMeteoHours stores an Open-Meteo ECMWF fetch made at fetchedAt,
+// one hour per entry starting at fetchedAt's hour.
+func insertOpenMeteoHours(t *testing.T, st *store.Store, fetchedAt time.Time, hours []omHour) {
+	t.Helper()
+	start := fetchedAt.UTC().Truncate(time.Hour)
+	for i, h := range hours {
+		periodStart := start.Add(time.Duration(i) * time.Hour)
+		if err := st.InsertForecastPeriod(models.ForecastPeriod{
+			Source:       liveHourlyForecastSource,
+			FetchedAt:    fetchedAt.UTC(),
+			ValidDate:    time.Date(periodStart.Year(), periodStart.Month(), periodStart.Day(), 0, 0, 0, 0, time.UTC),
+			Period:       "hourly",
+			PeriodStart:  periodStart,
+			PeriodEnd:    periodStart.Add(time.Hour),
+			LocationID:   sql.NullString{String: liveHourlyLocationID, Valid: true},
+			RawPeriodKey: periodStart.Format(time.RFC3339),
+			Components: []models.ForecastComponent{
+				{Metric: models.ForecastMetricCloudCover, Value: sql.NullFloat64{Float64: h.cloud, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitPercent, Valid: true}},
+				{Metric: models.ForecastMetricPrecipChance, Value: sql.NullFloat64{Float64: h.chance, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitPercent, Valid: true}},
+				{Metric: models.ForecastMetricTemperature, Value: sql.NullFloat64{Float64: h.temp, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
+			},
+		}); err != nil {
+			t.Fatalf("InsertForecastPeriod: %v", err)
+		}
+	}
+}
+
+// Regression (BOM outage, Dec 9 on): with every BOM hourly fetch over 24 h
+// old, the current sky comes from Open-Meteo's cloud cover instead of
+// defaulting to clear under a cloudy, showery forecast.
+func TestCurrentCondition_BOMOutageUsesOpenMeteoCloud(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name      string
+		cloud     float64
+		wantBase  forecast.WeatherCondition
+		wantLabel string
+	}{
+		{"overcast", 85, forecast.ConditionMostlyCloudy, "Mostly Cloudy"},
+		{"broken cloud", 45, forecast.ConditionPartlyCloudy, "Partly Cloudy"},
+		{"few clouds", 10, forecast.ConditionClearCool, "Clear & Cool"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, loc := newMelbourneStore(t)
+			y, m, d := time.Now().In(loc).Date()
+			now := time.Date(y, m, d, 14, 0, 0, 0, loc)
+			if err := st.UpsertStation(models.Station{
+				StationID: "IWANDI25", Name: "Wandiligong", Elevation: 386,
+				ElevationTier: "valley_floor", IsPrimary: true, Active: true,
+			}); err != nil {
+				t.Fatalf("UpsertStation: %v", err)
+			}
+			if err := st.InsertObservation(models.Observation{
+				StationID: "IWANDI25", ObservedAt: now.Add(-5 * time.Minute).UTC(),
+				Temp:       sql.NullFloat64{Float64: 18, Valid: true},
+				PrecipRate: sql.NullFloat64{Float64: 0, Valid: true},
+			}); err != nil {
+				t.Fatalf("InsertObservation: %v", err)
+			}
+			if err := st.InsertForecast(models.Forecast{
+				Source: "wu", ValidDate: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), FetchedAt: now.Add(-time.Hour).UTC(),
+				TempMax:   sql.NullFloat64{Float64: 20, Valid: true},
+				TempMin:   sql.NullFloat64{Float64: 9, Valid: true},
+				Narrative: sql.NullString{String: "Mostly cloudy with showers. Rain 80%.", Valid: true},
+			}); err != nil {
+				t.Fatalf("InsertForecast: %v", err)
+			}
+			// BOM's last fetch is 30 h old (sunny); Open-Meteo is fresh.
+			stale := now.Add(-30 * time.Hour)
+			var bom []bomHour
+			for h := stale.UTC().Truncate(time.Hour); !h.After(now.UTC()); h = h.Add(time.Hour) {
+				bom = append(bom, bomHour{"sunny", 0, 18})
+			}
+			insertBOMHours(t, st, stale, bom)
+			insertOpenMeteoHours(t, st, now.Add(-2*time.Hour), []omHour{{tt.cloud, 20, 17}, {tt.cloud, 20, 17}, {tt.cloud, 20, 18}, {tt.cloud, 20, 18}})
+
+			srv := NewServer(st, "8080", loc, nil, t.TempDir())
+			srv.now = func() time.Time { return now }
+			got := getWidget(t, srv)
+			if got.Condition.Base != string(tt.wantBase) || got.Condition.Label != tt.wantLabel {
+				t.Fatalf("condition = %+v, want %s / %s", got.Condition, tt.wantBase, tt.wantLabel)
+			}
+			if c := srv.CurrentCondition(); c != tt.wantBase {
+				t.Fatalf("banner condition = %q, want %q", c, tt.wantBase)
+			}
+		})
+	}
+}
+
+// Regression (BOM outage): tonight's text takes its sky and rain from
+// Open-Meteo when no BOM fetch is usable, instead of just the low.
+func TestTonight_BOMOutageUsesOpenMeteo(t *testing.T) {
+	t.Parallel()
+
+	st, loc := newMelbourneStore(t)
+	y, m, d := time.Now().In(loc).Date()
+	now := time.Date(y, m, d, 21, 30, 0, 0, loc)
+	todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	for _, fc := range []models.Forecast{
+		{Source: "wu", ValidDate: todayDate, DayOfForecast: 0, TempMax: sql.NullFloat64{Float64: 22, Valid: true}, TempMin: sql.NullFloat64{Float64: 10, Valid: true},
+			Narrative: sql.NullString{String: "Showers. Low 9°C.", Valid: true}},
+		{Source: "wu", ValidDate: todayDate.AddDate(0, 0, 1), DayOfForecast: 1, TempMax: sql.NullFloat64{Float64: 19, Valid: true}, TempMin: sql.NullFloat64{Float64: 9, Valid: true},
+			Narrative: sql.NullString{String: "Showers.", Valid: true}},
+	} {
+		fc.FetchedAt = now.Add(-time.Hour).UTC()
+		if err := st.InsertForecast(fc); err != nil {
+			t.Fatalf("InsertForecast: %v", err)
+		}
+	}
+	stale := now.Add(-30 * time.Hour)
+	insertBOMHours(t, st, stale, []bomHour{{"sunny", 0, 15}})
+	// Fresh Open-Meteo from 9 PM: overcast, an 80% shower hour at 11 PM.
+	insertOpenMeteoHours(t, st, now.Add(-30*time.Minute), []omHour{
+		{90, 20, 14}, {90, 30, 13}, {95, 80, 12}, {95, 70, 11}, {80, 40, 10}, {60, 10, 10},
+	})
+
+	srv := NewServer(st, "8080", loc, nil, t.TempDir())
+	srv.now = func() time.Time { return now }
+	today := getWidget(t, srv).Today
+	if today == nil || today.Period != "tonight" {
+		t.Fatalf("today = %+v, want the tonight period", today)
+	}
+	if today.Narrative != "Tonight: cloudy. Showers likely. Low 9°C." {
+		t.Fatalf("today.narrative = %q", today.Narrative)
+	}
+	if today.PeriodPrecipChance == nil || *today.PeriodPrecipChance != 80 {
+		t.Fatalf("period_precip_chance = %v, want 80", today.PeriodPrecipChance)
+	}
+}

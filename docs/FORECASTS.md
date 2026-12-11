@@ -8,8 +8,8 @@
 |--------|----------|-------|
 | `wu` | Weather Underground | 5-day daily forecast (`Fetch5Day()`) |
 | `bom_daily_api` | Bureau of Meteorology API | 7-day daily forecast for Wandiligong (`r32wbd`); shown as `BOM` |
-| `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the current sky and tonight's text. Stores each hour's `icon_descriptor`. Paused since BOM's API started returning 403 (Dec 9), so both fall back (see below) |
-| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | ECMWF IFS feeds the hourly card and `/api/hourly`; UKMO is stored for comparison. Includes hourly `cloud_cover` (%), collected to evaluate an hourly sky condition |
+| `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the current sky and tonight's text. Stores each hour's `icon_descriptor`. Paused since BOM's API started returning 403 (Dec 9), so both fall back to Open-Meteo (see below) |
+| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | ECMWF IFS feeds the hourly card and `/api/hourly`, and its `cloud_cover` is the fallback current sky and tonight sky; UKMO is stored for comparison. Includes hourly `cloud_cover` (%), collected to evaluate an hourly sky condition |
 
 The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical rows remain in SQLite.
 
@@ -49,7 +49,7 @@ Used by the web hero, `/api/widget` `condition`, `/api/current`, `/weather-image
 | Clear sky | Current temperature 25° or more | `clear_warm`, else `clear_cool` |
 
 - Current temperature is the mean of IWANDI25's readings over the last 30 minutes (so keys don't flap at 35°, 25° and 2°), falling back to its latest reading, then the BOM hourly temperature for this hour; never the day's max or min.
-- The latest BOM hourly fetch is used when it is under 24 hours old (each fetch covers about 3 days). Without it, or with an unknown icon (logged), the sky counts as clear. Open-Meteo `cloud_cover` is not used yet; it can become the fallback (or primary) sky after its evaluation.
+- The latest BOM hourly fetch is used when it is under 24 hours old (each fetch covers about 3 days). Without one (as during the BOM outage since Dec 9), the current hour's `open_meteo_ecmwf_ifs` `cloud_cover` sets the sky: 70% or more is `mostly_cloudy`, 30–70% `partly_cloudy`. Cloud cover can't show fog. With neither, or with an unknown BOM icon (logged), the sky counts as clear.
 - Time of day is astronomical (solar elevation). While the sun is down a clear sky is labelled "Clear", without the warm/cool wording.
 - Keys stay within `{condition}_{dawn|day|dusk|night}_{smoke}` for the existing conditions, so no new banners or palettes are needed. `storm` is only reachable through the `?weather=` override.
 
@@ -61,7 +61,7 @@ Used by the web hero, `/api/widget` `condition`, `/api/current`, `/weather-image
 | `rest_of_today` | noon to the evening switch | Same text, "High X°C." |
 | `tonight` | earlier of 6 PM and sunset, to midnight | "Tonight: " then sky and rain from the BOM hourly icons and chances until 6 AM, "Low Z°C." (shipped iOS builds show it untitled) |
 
-- Tonight's low and tomorrow's high are tomorrow's values from the 5-day outlook, so the card and the outlook agree. Tonight's rain chance is the highest BOM hourly chance until 6 AM; the text says "Chance of showers" from 30% and "Showers likely" from 60% ("storms" with a storm icon), with "later tonight" or "after midnight" when they start more than 2 hours away.
+- Tonight's low and tomorrow's high are tomorrow's values from the 5-day outlook, so the card and the outlook agree. Tonight's sky and rain chance come from the same hourly source as the current sky (BOM, else Open-Meteo cloud cover and rain chance); the rain chance is the highest hourly chance until 6 AM; the text says "Chance of showers" from 30% and "Showers likely" from 60% ("storms" with a storm icon), with "later tonight" or "after midnight" when they start more than 2 hours away.
 - From mid-afternoon WU drops day 0's day part and returns its night text as the narrative. A WU row stored with a `night` period but no `day` period is treated as night text and ignored for today's text (Today card and the 5-day Today row).
 - Tonight's text drops whichever of the hourly summary or tomorrow's low is missing, and falls back to the rest-of-today text only when both are.
 - `/api/widget` `today` adds `period`, `period_label`, `tonight_low`, `tomorrow_high` and `period_precip_chance`; `forecast_min`/`forecast_max` stay today's. Shipped iOS builds show `today.narrative` verbatim (hourly card header, Live Activity rain subtitle fallback), so they switch to tonight's text without an update.
