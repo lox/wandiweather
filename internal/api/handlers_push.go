@@ -326,8 +326,8 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 		IsRaining:   w.Current.IsRaining,
 	}
 	now := s.nowTime()
-	if stations, err := s.store.GetActiveStations(); err == nil && len(stations) > 0 && stations[0].IsPrimary {
-		id := stations[0].StationID
+	if observations, err := s.latestObservations(now); err == nil && observations.PrimaryID != "" {
+		id := observations.PrimaryID
 		if mm, _, ok, err := s.store.RainSince(id, now.Add(-apns.RecentRainWindow), now); err != nil {
 			log.Printf("apns: recent rain: %v", err)
 		} else if ok || mm > 0 {

@@ -30,10 +30,9 @@ func (s *Server) handleAPICurrent(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAPIHistory(w http.ResponseWriter, r *http.Request) {
 	stationID := r.URL.Query().Get("station")
 	if stationID == "" {
+		stationID = fallbackStatsStationID
 		if primary, err := s.store.GetPrimaryStation(); err == nil && primary != nil {
 			stationID = primary.StationID
-		} else {
-			stationID = "IWANDI25"
 		}
 	}
 
