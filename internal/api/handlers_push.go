@@ -361,6 +361,10 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 			return ""
 		}
 		if *pt.PrecipMin == *pt.PrecipMax {
+			// Open-Meteo 3-hour totals are often under 1 mm; don't round them to 0.
+			if *pt.PrecipMax < 1 {
+				return fmt.Sprintf("%.1fmm", *pt.PrecipMax)
+			}
 			return fmt.Sprintf("%.0fmm", *pt.PrecipMax)
 		}
 		return fmt.Sprintf("%.0f–%.0fmm", *pt.PrecipMin, *pt.PrecipMax)
