@@ -486,45 +486,12 @@ func TestMorningLowPassed(t *testing.T) {
 	}
 }
 
-// nightHours builds BOM hourly periods from midnight on at's date, one per
-// icon, with the given rain chances.
-func nightHours(at time.Time, icons []string, chances []int) []models.ForecastPeriod {
-	y, m, d := at.Date()
-	var hours []models.ForecastPeriod
-	for i, icon := range icons {
-		start := time.Date(y, m, d, i, 0, 0, 0, at.Location()).UTC()
-		hours = append(hours, models.ForecastPeriod{
-			PeriodStart: start,
-			Components: []models.ForecastComponent{
-				{Metric: models.ForecastMetricIcon, TextValue: sql.NullString{String: icon, Valid: true}},
-				{Metric: models.ForecastMetricPrecipChance, Value: sql.NullFloat64{Float64: float64(chances[i]), Valid: true}},
-			},
-		})
-	}
-	return hours
-}
-
-// The Dec 6-7 2026 cases from the forecast review, and a clear-night control.
+// The Dec 7-8 2026 cases from the forecast review.
 func TestComputeTodayTemps_Dec7(t *testing.T) {
 	// WU's low runs 2.2° warm on (mostly clear) nights.
 	stats := map[string]map[string]map[int]*store.CorrectionStats{
 		"wu": {"tmin": {0: {SampleSize: 30, MeanBias: 2.2}, 1: {SampleSize: 30, MeanBias: 2.2}}},
 	}
-	dec7 := melbourne(t, 2026, 12, 7, 0, 0)
-	dec8 := melbourne(t, 2026, 12, 8, 0, 0)
-	// BOM's hourly forecast for the night of Dec 6-7: cloud, then showers
-	// at 60% from 2 to 5 AM and 50% to 8 AM.
-	showery := nightHours(dec7,
-		[]string{"cloudy", "cloudy", "shower", "shower", "shower", "shower", "shower", "shower", "mostly_sunny"},
-		[]int{10, 10, 60, 60, 60, 50, 50, 50, 20})
-	// The night of Dec 7-8: clear and calm after the change.
-	clear := nightHours(dec8,
-		[]string{"clear", "clear", "clear", "clear", "clear", "clear", "mostly_sunny", "sunny", "sunny"},
-		[]int{0, 0, 0, 0, 0, 0, 0, 0, 0})
-	// A clear night with one passing shower hour.
-	oneShower := nightHours(dec8,
-		[]string{"clear", "clear", "shower", "clear", "clear", "clear", "mostly_sunny", "sunny", "sunny"},
-		[]int{0, 0, 30, 0, 0, 0, 0, 0, 0})
 	dec7WU := &models.Forecast{Source: "wu", TempMax: sql.NullFloat64{Float64: 23, Valid: true}, TempMin: sql.NullFloat64{Float64: 7, Valid: true}}
 	dec7BOM := &models.Forecast{Source: "bom_daily_api", TempMax: sql.NullFloat64{Float64: 22, Valid: true}, TempMin: sql.NullFloat64{Float64: 11, Valid: true}}
 	dec8WU := &models.Forecast{Source: "wu", DayOfForecast: 1, TempMin: sql.NullFloat64{Float64: 5, Valid: true}}
@@ -542,41 +509,21 @@ func TestComputeTodayTemps_Dec7(t *testing.T) {
 			name: "Dec 7 2 PM: a midnight reading doesn't set the high",
 			input: TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats,
 				ObservedMax: 22, ObservedMaxValid: true, ObservedMin: 16, ObservedMinValid: true,
-				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 7, 14, 0)), NightHours: NightHoursFor(showery, dec7), Hour: 14},
+				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 7, 14, 0)), Hour: 14},
 			wantMax: 22, wantMin: 16,
 		},
 		{
 			name: "Dec 7 7 AM: the low has happened, show the observed 16",
 			input: TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats,
 				ObservedMin: 16, ObservedMinValid: true,
-				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 7, 7, 0)), NightHours: NightHoursFor(showery, dec7), Hour: 7},
+				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 7, 7, 0)), Hour: 7},
 			wantMax: 22, wantMin: 16,
 		},
 		{
-			// Before dawn, a showery night keeps BOM's 11, not WU 7 − 2.2.
-			name: "Dec 7 3 AM: cloudy night isn't dragged down by the clear-night correction",
-			input: TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats,
-				ObservedMin: 17, ObservedMinValid: true,
-				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 7, 3, 0)), NightHours: NightHoursFor(showery, dec7), Hour: 3},
-			wantMax: 22, wantMin: 11,
-		},
-		{
-			// Without hourly data, BOM 4° warmer than WU marks the night.
-			name:    "Dec 7 cloudy night without hourly data: BOM well above WU",
-			input:   TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats, Hour: 3},
-			wantMax: 22, wantMin: 11,
-		},
-		{
-			name: "Dec 8 3 AM control: a clear night keeps the correction",
+			name: "Dec 8 3 AM: before the low, the corrected forecast stays",
 			input: TodayTempInput{WUForecast: dec8WU, BOMForecast: dec8BOM, CorrectionStats: stats,
 				ObservedMin: 7, ObservedMinValid: true,
-				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 8, 3, 0)), NightHours: NightHoursFor(clear, dec8), Hour: 3},
-			wantMin: 3,
-		},
-		{
-			name: "Dec 8 3 AM control: one passing shower doesn't make it cloudy",
-			input: TodayTempInput{WUForecast: dec8WU, BOMForecast: dec8BOM, CorrectionStats: stats,
-				NightHours: NightHoursFor(oneShower, dec8), Hour: 3},
+				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 8, 3, 0)), Hour: 3},
 			wantMin: 3,
 		},
 		{
@@ -585,14 +532,14 @@ func TestComputeTodayTemps_Dec7(t *testing.T) {
 			name: "8 AM ahead of a front: observed min above the high keeps the forecast low",
 			input: TodayTempInput{WUForecast: dec7WU, BOMForecast: dec7BOM, CorrectionStats: stats,
 				ObservedMin: 24, ObservedMinValid: true, MorningLowPassed: true, Hour: 8},
-			wantMax: 22, wantMin: 11,
+			wantMax: 22, wantMin: 5,
 		},
 		{
 			// After the low, a colder observation than forecast shows too.
 			name: "Dec 8 10 AM control: observed low colder than forecast",
 			input: TodayTempInput{WUForecast: dec8WU, BOMForecast: dec8BOM, CorrectionStats: stats,
 				ObservedMin: 1.6, ObservedMinValid: true,
-				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 8, 10, 0)), NightHours: NightHoursFor(clear, dec8), Hour: 10},
+				MorningLowPassed: MorningLowPassed(melbourne(t, 2026, 12, 8, 10, 0)), Hour: 10},
 			wantMin: 2,
 		},
 	} {

@@ -29,12 +29,9 @@ type TodayTempInput struct {
 	// MorningLowPassed replaces the forecast low with ObservedMin: today's
 	// low has passed (MorningLowPassed) and the station read through it.
 	MorningLowPassed bool
-	// NightHours are the BOM hourly periods for the night before today's
-	// low, from NightHoursFor.
-	NightHours  []models.ForecastPeriod
-	Hour        int
-	TempFalling bool // true if temp is falling > 0.5°C/hr
-	LogNowcast  bool // whether to log nowcast to DB
+	Hour             int
+	TempFalling      bool // true if temp is falling > 0.5°C/hr
+	LogNowcast       bool // whether to log nowcast to DB
 }
 
 // TodayTempResult contains the computed display temperatures and explanation.
@@ -65,7 +62,6 @@ type TempExplanation struct {
 	MinBiasDayUsed  int  // which day's bias was used (-1 if none)
 	MinBiasSamples  int  // how many samples the bias is based on
 	MinBiasFallback bool // true if fallback day was used
-	MinCloudyNight  bool // cloudy or wet night: the warmer raw low, uncorrected
 	MinObserved     bool // the morning low has passed: MinFinal is observed
 	// MinForecast is the forecast low before observations replace or cap
 	// it, which accuracy tracking logs.
@@ -262,17 +258,8 @@ func ComputeTodayTemps(input TodayTempInput) TodayTempResult {
 		}
 	}
 
-	// MIN TEMP: on a cloudy or wet night the warmer raw low; otherwise prefer
-	// WU (better accuracy on clear nights), bias-corrected.
-	if low, source, ok := CloudyNightMin(wuForecast, bomForecast, input.NightHours); ok {
-		exp.MinSource = source
-		exp.MinRaw = low
-		exp.MinBiasDayUsed = -1
-		exp.MinCloudyNight = true
-		result.TempMin = math.Round(low)
-		result.HaveMin = true
-		exp.MinFinal = result.TempMin
-	} else if wuForecast != nil && wuForecast.TempMin.Valid {
+	// MIN TEMP: prefer WU (better accuracy)
+	if wuForecast != nil && wuForecast.TempMin.Valid {
 		exp.MinSource = "wu"
 		exp.MinRaw = wuForecast.TempMin.Float64
 		result.TempMin = wuForecast.TempMin.Float64
@@ -338,8 +325,7 @@ func ComputeTodayTemps(input TodayTempInput) TodayTempResult {
 // BOM's daily forecast max is the daytime high: a warm reading after
 // midnight ahead of a change (24° at 12:52 AM on 2026-12-07, against a 22°
 // forecast and a 25° afternoon) is not today's high, and pre-dawn readings
-// only set the high on such nights. The night before a calendar-day low
-// runs from midnight to then, and the low counts as passed by then.
+// only set the high on such nights. Today's low counts as passed by then.
 const BOMDayStartHour = 9
 
 // MorningLowPassed reports whether today's low is behind us at local time
@@ -357,69 +343,4 @@ func Sunrise(t time.Time) time.Time {
 		at = at.Add(time.Minute)
 	}
 	return at
-}
-
-// NightHoursFor returns the hours from local midnight to 9 AM on day's
-// local date (in day's location), when that date's low happens.
-func NightHoursFor(hours []models.ForecastPeriod, day time.Time) []models.ForecastPeriod {
-	y, m, d := day.Date()
-	start := time.Date(y, m, d, 0, 0, 0, 0, day.Location())
-	end := time.Date(y, m, d, BOMDayStartHour, 0, 0, 0, day.Location())
-	var night []models.ForecastPeriod
-	for _, h := range hours {
-		if !h.PeriodStart.Before(start) && h.PeriodStart.Before(end) {
-			night = append(night, h)
-		}
-	}
-	return night
-}
-
-const (
-	// cloudyNightBOMLead is how much warmer BOM's low must be than WU's for
-	// the night to count as cloudy.
-	cloudyNightBOMLead = 3.0
-	// cloudyNightRainChance is the hourly rain chance that makes a night wet.
-	cloudyNightRainChance = 50
-)
-
-// CloudyNightMin returns the low for a night forecast cloudy or wet, and
-// whether the night is one: the warmer of the raw WU and BOM lows, with no
-// bias correction. WU's low correction (about −2°) comes from clear, calm
-// nights that cool more than forecast; under cloud and rain they cool less,
-// and on 2026-12-07 the corrected 5° missed an actual 16°, BOM's 11° being
-// the closest source. A night is cloudy or wet when an hour of nightHours
-// has a rain chance of 50% or more, when at least half its BOM icons are
-// cloudy, rain or storm, or when BOM's low is more than 3° above WU's (BOM
-// expecting a mild night the WU low doesn't).
-func CloudyNightMin(wu, bom *models.Forecast, nightHours []models.ForecastPeriod) (low float64, source string, ok bool) {
-	wuOK := wu != nil && wu.TempMin.Valid
-	bomOK := bom != nil && bom.TempMin.Valid
-	if !wuOK && !bomOK {
-		return 0, "", false
-	}
-	if !cloudyNight(nightHours) && !(wuOK && bomOK && bom.TempMin.Float64-wu.TempMin.Float64 > cloudyNightBOMLead) {
-		return 0, "", false
-	}
-	if bomOK && (!wuOK || bom.TempMin.Float64 > wu.TempMin.Float64) {
-		return bom.TempMin.Float64, "bom", true
-	}
-	return wu.TempMin.Float64, "wu", true
-}
-
-func cloudyNight(hours []models.ForecastPeriod) bool {
-	cloudy, known := 0, 0
-	for _, h := range hours {
-		if c, ok := h.Component(models.ForecastMetricPrecipChance); ok && c.Value.Valid && c.Value.Float64 >= cloudyNightRainChance {
-			return true
-		}
-		if c, ok := h.Component(models.ForecastMetricIcon); ok {
-			if sky, ok := SkyFromBOMIcon(c.TextValue.String); ok {
-				known++
-				if sky == ConditionMostlyCloudy {
-					cloudy++
-				}
-			}
-		}
-	}
-	return known > 0 && cloudy*2 >= known
 }

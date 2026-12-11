@@ -35,8 +35,7 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 	today := now.In(loc)
 	todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
-	bomHours := s.nightBOMHours(today)
-	dayMap := buildForecastDayMap(forecasts, correctionStats, bomHours, today)
+	dayMap := buildForecastDayMap(forecasts, correctionStats, today)
 	if day, ok := dayMap[todayDate.Format("2006-01-02")]; ok {
 		day.wuNightText = s.wuIsNightText(day.WU)
 	}
@@ -99,7 +98,6 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 					ObservedMin:      observedMin,
 					ObservedMinValid: observedMinValid,
 					MorningLowPassed: s.morningLowObserved(primaryStationID, today),
-					NightHours:       forecast.NightHoursFor(bomHours, today),
 					Hour:             today.Hour(),
 					TempFalling:      tempFalling,
 					LogNowcast:       false, // Don't log again, main display already logged
@@ -141,9 +139,8 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 
 // buildForecastDayMap groups the latest WU and BOM daily forecasts by date
 // (YYYY-MM-DD) with their bias-corrected temperatures, as the 5-day outlook
-// shows them. bomHours, the upcoming BOM hourly forecast, marks the lows of
-// cloudy or wet nights.
-func buildForecastDayMap(forecasts map[string][]models.Forecast, correctionStats map[string]map[string]map[int]*store.CorrectionStats, bomHours []models.ForecastPeriod, now time.Time) map[string]*ForecastDay {
+// shows them.
+func buildForecastDayMap(forecasts map[string][]models.Forecast, correctionStats map[string]map[string]map[int]*store.CorrectionStats, now time.Time) map[string]*ForecastDay {
 	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	dayMap := make(map[string]*ForecastDay)
 
@@ -198,13 +195,6 @@ func buildForecastDayMap(forecasts map[string][]models.Forecast, correctionStats
 				corrected := fc.TempMin.Float64 - bias.Bias
 				dayMap[key].BOMCorrectedMin = &corrected
 			}
-		}
-	}
-
-	for _, day := range dayMap {
-		local := time.Date(day.Date.Year(), day.Date.Month(), day.Date.Day(), 0, 0, 0, 0, now.Location())
-		if low, _, ok := forecast.CloudyNightMin(day.WU, day.BOM, forecast.NightHoursFor(bomHours, local)); ok {
-			day.CloudyNightMin = &low
 		}
 	}
 
@@ -340,9 +330,9 @@ func chooseCondition(day *ForecastDay) string {
 }
 
 // chooseTemps returns the best available temps, matching ComputeTodayTemps:
-// display temps first, then a cloudy night's low, then the preferred source
-// (BOM for max, WU for min), bias-corrected when stats exist and raw
-// otherwise, then the other source the same way.
+// display temps first, then the preferred source (BOM for max, WU for min),
+// bias-corrected when stats exist and raw otherwise, then the other source
+// the same way.
 func chooseTemps(day *ForecastDay) (hi, lo float64, haveHi, haveLo bool) {
 	switch {
 	case day.DisplayMax != nil:
@@ -360,8 +350,6 @@ func chooseTemps(day *ForecastDay) (hi, lo float64, haveHi, haveLo bool) {
 	switch {
 	case day.DisplayMin != nil:
 		lo, haveLo = *day.DisplayMin, true
-	case day.CloudyNightMin != nil:
-		lo, haveLo = *day.CloudyNightMin, true
 	case day.WUCorrectedMin != nil:
 		lo, haveLo = *day.WUCorrectedMin, true
 	case day.WU != nil && day.WU.TempMin.Valid:
@@ -909,34 +897,6 @@ func (s *Server) latestHours(source, locationID string, now, end time.Time) []mo
 		return nil
 	}
 	return periods
-}
-
-// nightBOMHours returns BOM hourly periods for telling cloudy nights: today's
-// midnight to 9 AM from the last fetch made by midnight, so today's night
-// doesn't change as its hours pass, then the latest fetch from 9 AM today,
-// about three days of it.
-func (s *Server) nightBOMHours(now time.Time) []models.ForecastPeriod {
-	local := now.In(s.loc)
-	y, m, d := local.Date()
-	midnight := time.Date(y, m, d, 0, 0, 0, 0, s.loc)
-	dayStart := time.Date(y, m, d, forecast.BOMDayStartHour, 0, 0, 0, s.loc)
-
-	night, err := s.store.GetForecastPeriodsFetchedBy(liveBOMHourlyForecastSource, wandiligongBOMLocationID, "hourly",
-		midnight.UTC(), dayStart.UTC(), midnight, maxHourlyForecastHours)
-	if err != nil {
-		log.Printf("bom hourly for today's night: %v", err)
-		night = nil
-	}
-	if len(night) > 0 && midnight.Sub(night[0].FetchedAt) > bomHourlyMaxAge {
-		night = nil
-	}
-	hours := night
-	for _, h := range s.latestHours(liveBOMHourlyForecastSource, wandiligongBOMLocationID, now, now.Add(maxHourlyForecastHours*time.Hour)) {
-		if !h.PeriodStart.Before(dayStart) {
-			hours = append(hours, h)
-		}
-	}
-	return hours
 }
 
 // morningLowObserved reports whether today's low has passed and the station

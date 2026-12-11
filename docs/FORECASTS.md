@@ -20,19 +20,18 @@ The main page (`/`) displays a **hybrid forecast** using the best source for eac
 | Variable | Source | Reason |
 |----------|--------|--------|
 | Max temp | BOM | More accurate for highs (WU runs cold) |
-| Min temp | WU, except on cloudy or wet nights | More accurate for clear-night lows |
+| Min temp | WU | More accurate for overnight lows |
 | Rain chance and amount | BOM, falling back to WU | BOM gives amount ranges; dry days omit `0 mm` |
 
-The same precedence applies to Today, Tonight's low and Days 1-4. The preferred source is bias-corrected when it has correction stats and raw otherwise; it still wins over the other source's corrected value, so a source without stats yet (such as `bom_daily_api` after the r32wbd switch) does not hand the high to WU.
+The same precedence applies to Today and Days 1-4. The preferred source is bias-corrected when it has correction stats and raw otherwise; it still wins over the other source's corrected value, so a source without stats yet (such as `bom_daily_api` after the r32wbd switch) does not hand the high to WU.
 
 Corrections applied:
 1. **Bias correction**: Historical verification stats adjust raw forecasts.
-2. **Cloudy-night lows**: WU's low correction (about −2°) is learnt mostly on clear, calm nights, which cool more than forecast. A night is cloudy or wet when, from midnight to 9 AM on the low's date, a BOM hourly rain chance reaches 50%, at least half the BOM hourly icons are cloudy, rain or storm (fog doesn't count; it forms on clear nights), or BOM's low is more than 3° above WU's. Its low is the warmer of raw WU and raw BOM, uncorrected (`forecast.CloudyNightMin`). Today's night is judged from the last BOM hourly run made by midnight, so the low doesn't flip back to WU's corrected value as the wet hours pass; later nights use the latest run. On 2026-12-07 the corrected low was 5° against an actual 16° (BOM 11, WU 7); the rule gives 11. Beyond the BOM hourly's ~3 days only the BOM-vs-WU rule applies.
-3. **Observed temperatures** (day 0 only, IWANDI25):
+2. **Observed temperatures** (day 0 only, IWANDI25):
    - Today's high has the **daytime max** as a floor: the highest reading from 9 AM, when BOM's maximum period starts. A warm reading after midnight ahead of a change (24° at 12:52 AM on 2026-12-07, BOM 22) isn't the day's high. After 3 PM with the temperature falling the high is the daytime max. The Today card, widget and 5-day Today row use the same station trend for that rule.
    - Today's low is the **observed low** (lowest since midnight) once the morning low has passed: an hour after sunrise, or 9 AM at the latest (the end of BOM's minimum period). This needs a reading in the hour before sunrise, so a station that stopped overnight doesn't turn a midnight reading into the low, and the observed low never goes above today's high (a still-warm morning ahead of a front keeps the forecast low until the 9 AM daytime max catches up). Otherwise the observed min is a ceiling on the forecast low. On 2026-12-07 at 7 AM the card showed Low 5° beside an observed 16°.
    - The "So far" pill and `/api/widget` `observed_max`/`observed_min` stay calendar-day values.
-4. **Nowcasting** is **not applied**: `nowcastEnabled = false` in `nowcast.go` until it is validated against `nowcast_log`. When enabled it would adjust day 0's max from the 10–11 AM average at IWANDI25.
+3. **Nowcasting** is **not applied**: `nowcastEnabled = false` in `nowcast.go` until it is validated against `nowcast_log`. When enabled it would adjust day 0's max from the 10–11 AM average at IWANDI25.
 
 `/accuracy`'s corrected accuracy prefers the first day-1 forecast shown for each date and falls back to day 0. `displayed_forecasts.corrected_temp_min` logs the forecast low before observations replace or cap it, so an observed low is never graded as a forecast. Graded highs and lows (`daily_summaries`) are still calendar-day values.
 
@@ -68,7 +67,7 @@ Used by the web hero, `/api/widget` `condition`, `/api/current`, `/weather-image
 | `rest_of_today` | noon to the evening switch | Same text, "High X°C." |
 | `tonight` | earlier of 6 PM and sunset, to midnight | "Tonight: " then sky and rain from the BOM hourly icons and chances until 6 AM, "Low Z°C." (shipped iOS builds show it untitled) |
 
-- Tonight's low and tomorrow's high are tomorrow's values from the 5-day outlook, so the card and the outlook agree; a cloudy or wet tonight uses the cloudy-night low. Tonight's sky and rain chance come from the same hourly source as the current sky (BOM, else Open-Meteo cloud cover and rain chance); the rain chance is the highest hourly chance until 6 AM; the text says "Chance of showers" from 30% and "Showers likely" from 60% ("storms" with a storm icon), with "later tonight" or "after midnight" when they start more than 2 hours away.
+- Tonight's low and tomorrow's high are tomorrow's values from the 5-day outlook, so the card and the outlook agree. Tonight's sky and rain chance come from the same hourly source as the current sky (BOM, else Open-Meteo cloud cover and rain chance); the rain chance is the highest hourly chance until 6 AM; the text says "Chance of showers" from 30% and "Showers likely" from 60% ("storms" with a storm icon), with "later tonight" or "after midnight" when they start more than 2 hours away.
 - From mid-afternoon WU drops day 0's day part and returns its night text as the narrative. A WU row stored with a `night` period but no `day` period is treated as night text and ignored for today's text (Today card and the 5-day Today row).
 - Tonight's text drops whichever of the hourly summary or tomorrow's low is missing, and falls back to the rest-of-today text only when both are.
 - `/api/widget` `today` adds `period`, `period_label`, `tonight_low`, `tomorrow_high` and `period_precip_chance`; `forecast_min`/`forecast_max` stay today's. Shipped iOS builds show `today.narrative` verbatim (hourly card header, Live Activity rain subtitle fallback), so they switch to tonight's text without an update.
@@ -94,7 +93,7 @@ Live accuracy is on `/accuracy`, which compares WU and BOM (`bom_daily_api`) at 
 - [`internal/ingest/bom.go`](../internal/ingest/bom.go) - BOM daily and hourly forecast fetching via API
 - [`internal/ingest/openmeteo.go`](../internal/ingest/openmeteo.go) - Open-Meteo shadow forecasts
 - [`internal/ingest/daily.go`](../internal/ingest/daily.go) - Daily verification job
-- [`internal/forecast/todaytemps.go`](../internal/forecast/todaytemps.go) - Today's high and low, cloudy-night lows
+- [`internal/forecast/todaytemps.go`](../internal/forecast/todaytemps.go) - Today's high and low
 - [`internal/forecast/nowcast.go`](../internal/forecast/nowcast.go) - Nowcasting logic (disabled)
 - [`internal/forecast/correction.go`](../internal/forecast/correction.go) - Bias correction
 

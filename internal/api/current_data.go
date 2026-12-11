@@ -252,8 +252,6 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		}
 
 		if wuForecast != nil || bomForecast != nil {
-			bomHours := s.nightBOMHours(now)
-
 			// Build input for shared temperature computation
 			var currentTemp float64
 			var hasCurrentTemp bool
@@ -284,7 +282,6 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 				ObservedMin:      observedMin,
 				ObservedMinValid: observedMinValid,
 				MorningLowPassed: s.morningLowObserved(statsStationID, now),
-				NightHours:       forecast.NightHoursFor(bomHours, now),
 				Hour:             now.Hour(),
 				TempFalling:      data.TempChangeRate != nil && *data.TempChangeRate < -0.5,
 				LogNowcast:       true, // Log nowcast for the main display
@@ -338,7 +335,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			if tempResult.HaveMin {
 				day.DisplayMin = &tf.TempMin
 			}
-			s.setTodayPeriodNarrative(tf, day, forecasts, correctionStats, bomHours, now)
+			s.setTodayPeriodNarrative(tf, day, forecasts, correctionStats, now)
 
 			data.TodayForecast = tf
 
@@ -406,7 +403,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 // forecast in the morning, the rest of today in the afternoon, and tonight
 // (sky and rain from the BOM hourly forecast, tonight's low and tomorrow's
 // high from the 5-day outlook) in the evening.
-func (s *Server) setTodayPeriodNarrative(tf *TodayForecast, day *ForecastDay, forecasts map[string][]models.Forecast, correctionStats map[string]map[string]map[int]*store.CorrectionStats, bomHours []models.ForecastPeriod, now time.Time) {
+func (s *Server) setTodayPeriodNarrative(tf *TodayForecast, day *ForecastDay, forecasts map[string][]models.Forecast, correctionStats map[string]map[string]map[int]*store.CorrectionStats, now time.Time) {
 	tf.Period = todayPeriod(now)
 	switch tf.Period {
 	case periodToday:
@@ -414,7 +411,7 @@ func (s *Server) setTodayPeriodNarrative(tf *TodayForecast, day *ForecastDay, fo
 	case periodRestOfToday:
 		tf.Narrative = restOfTodayNarrative(day)
 	case periodTonight:
-		if tomorrow := buildForecastDayMap(forecasts, correctionStats, bomHours, now)[now.AddDate(0, 0, 1).Format("2006-01-02")]; tomorrow != nil {
+		if tomorrow := buildForecastDayMap(forecasts, correctionStats, now)[now.AddDate(0, 0, 1).Format("2006-01-02")]; tomorrow != nil {
 			hi, lo, haveHi, haveLo := chooseTemps(tomorrow)
 			if haveLo {
 				tf.TonightLow = &lo

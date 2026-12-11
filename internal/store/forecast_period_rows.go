@@ -313,18 +313,6 @@ func (s *Store) GetLatestForecastPeriods(source, period string, start, end time.
 }
 
 func (s *Store) GetLatestForecastPeriodsForLocation(source, locationID, period string, start, end time.Time, limit int) ([]models.ForecastPeriod, error) {
-	return s.latestForecastPeriods(source, locationID, period, start, end, time.Time{}, limit)
-}
-
-// GetForecastPeriodsFetchedBy returns the periods in [start, end) from the
-// latest fetch made at or before fetchedBy.
-func (s *Store) GetForecastPeriodsFetchedBy(source, locationID, period string, start, end, fetchedBy time.Time, limit int) ([]models.ForecastPeriod, error) {
-	return s.latestForecastPeriods(source, locationID, period, start, end, fetchedBy, limit)
-}
-
-// latestForecastPeriods returns the periods in [start, end) from the latest
-// fetch, or the latest fetch at or before fetchedBy when it is set.
-func (s *Store) latestForecastPeriods(source, locationID, period string, start, end, fetchedBy time.Time, limit int) ([]models.ForecastPeriod, error) {
 	locationID = strings.TrimSpace(locationID)
 
 	locationFilter := ""
@@ -338,11 +326,6 @@ func (s *Store) latestForecastPeriods(source, locationID, period string, start, 
 	if locationID != "" {
 		args = append(args, locationID)
 	}
-	fetchedFilter := ""
-	if !fetchedBy.IsZero() {
-		fetchedFilter = " AND fetched_at <= ?"
-		args = append(args, fetchedBy.UTC())
-	}
 	args = append(args, start, end, limit)
 
 	rows, err := s.db.Query(`
@@ -353,7 +336,7 @@ func (s *Store) latestForecastPeriods(source, locationID, period string, start, 
 			  AND fetched_at = (
 				SELECT MAX(fetched_at)
 				FROM forecast_periods
-				WHERE source = ? AND period = ?`+locationFilter+fetchedFilter+`
+				WHERE source = ? AND period = ?`+locationFilter+`
 			  )
 			  AND period_start >= ? AND period_start < ?
 			ORDER BY period_start

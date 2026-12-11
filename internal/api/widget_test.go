@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"html"
 	"image"
 	"image/color"
@@ -676,8 +675,7 @@ func TestCurrentConditionLabel_StationRainRate(t *testing.T) {
 // Regression: at 9:33 PM on 2026-12-06 the label read "Hot" (hot_night) at
 // 19° because the day's 36° max picked the warmth all evening, and the Today
 // card still said "High 33°". Now warmth comes from the current temperature,
-// a clear night reads "Clear", and the card describes tonight. Tonight is
-// showery, so its low is BOM's 12°, not WU's 8° (the actual low was 16°).
+// a clear night reads "Clear", and the card describes tonight.
 func TestCurrentCondition_EveningAfterHotDay(t *testing.T) {
 	t.Parallel()
 
@@ -744,7 +742,7 @@ func TestCurrentCondition_EveningAfterHotDay(t *testing.T) {
 	if today == nil || today.Period != "tonight" || today.PeriodLabel != "Tonight" {
 		t.Fatalf("today = %+v, want the tonight period", today)
 	}
-	if today.Narrative != "Tonight: cloudy. Showers likely after midnight. Low 12°C." {
+	if today.Narrative != "Tonight: cloudy. Showers likely after midnight. Low 8°C." {
 		t.Fatalf("today.narrative = %q", today.Narrative)
 	}
 	// Tonight's low and tomorrow's high match tomorrow in the 5-day outlook.
@@ -778,8 +776,8 @@ func TestCurrentCondition_EveningAfterHotDay(t *testing.T) {
 	for _, want := range []string{
 		`<div class="hero-cond-main">Clear</div>`,
 		`<span class="card-title">Tonight</span>`,
-		`Tonight: cloudy. Showers likely after midnight. Low 12°C.`,
-		`<span class="range-value low">12°</span>`,
+		`Tonight: cloudy. Showers likely after midnight. Low 8°C.`,
+		`<span class="range-value low">8°</span>`,
 		`<span class="range-label">Low tonight</span>`,
 		`<span class="range-value high">22°</span>`,
 		`<span class="range-label">High tomorrow</span>`,
@@ -1244,50 +1242,5 @@ func TestTodayTemps_StationOutageKeepsForecastLow(t *testing.T) {
 	got := getWidget(t, srv)
 	if got.Today == nil || got.Today.ForecastMin == nil || *got.Today.ForecastMin != 9 {
 		t.Fatalf("today = %+v, want the forecast low 9, not the midnight 20", got.Today)
-	}
-}
-
-// Today's night is told from the BOM run made by midnight, so the low doesn't
-// switch back to WU's corrected value once the wet hours are behind us.
-func TestTodayTemps_WetNightStableAcrossHours(t *testing.T) {
-	t.Parallel()
-
-	for _, at := range []struct{ hour, minute int }{{1, 50}, {2, 0}, {4, 30}} {
-		t.Run(fmt.Sprintf("%02d:%02d", at.hour, at.minute), func(t *testing.T) {
-			st, loc := newMelbourneStore(t)
-			y, m, d := time.Now().In(loc).Date()
-			now := time.Date(y, m, d, at.hour, at.minute, 0, 0, loc)
-			todayDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-			if err := st.UpsertCorrectionStats(store.CorrectionStats{
-				Source: "wu", Target: "tmin", DayOfForecast: 0, Regime: "all", SampleSize: 30, MeanBias: 2.2, UpdatedAt: now.UTC(),
-			}); err != nil {
-				t.Fatalf("UpsertCorrectionStats: %v", err)
-			}
-			for _, fc := range []models.Forecast{
-				{Source: "wu", ValidDate: todayDate, TempMax: sql.NullFloat64{Float64: 23, Valid: true}, TempMin: sql.NullFloat64{Float64: 7, Valid: true}},
-				{Source: "bom_daily_api", ValidDate: todayDate, TempMax: sql.NullFloat64{Float64: 22, Valid: true}, TempMin: sql.NullFloat64{Float64: 9, Valid: true},
-					LocationID: sql.NullString{String: "r32wbd", Valid: true}},
-			} {
-				fc.FetchedAt = time.Date(y, m, d, 0, 0, 0, 0, loc).Add(-time.Hour).UTC()
-				if err := st.InsertForecast(fc); err != nil {
-					t.Fatalf("InsertForecast: %v", err)
-				}
-			}
-			// 11 PM run: only 1 AM is wet.
-			insertBOMHours(t, st, time.Date(y, m, d, 0, 0, 0, 0, loc).Add(-time.Hour), []bomHour{
-				{"clear", 0, 15}, {"clear", 0, 14}, {"shower", 60, 14}, {"clear", 10, 13}, {"clear", 0, 12},
-				{"clear", 0, 11}, {"clear", 0, 10}, {"sunny", 0, 12}, {"sunny", 0, 14}, {"sunny", 0, 16},
-			})
-			// A later, all-clear run from 1 AM doesn't reclassify today's night.
-			insertBOMHours(t, st, time.Date(y, m, d, 1, 5, 0, 0, loc), []bomHour{
-				{"clear", 0, 14}, {"clear", 0, 13}, {"clear", 0, 12}, {"clear", 0, 11},
-			})
-			srv := NewServer(st, "8080", loc, nil, t.TempDir())
-			srv.now = func() time.Time { return now }
-			got := getWidget(t, srv)
-			if got.Today == nil || got.Today.ForecastMin == nil || *got.Today.ForecastMin != 9 {
-				t.Fatalf("today = %+v, want the wet-night low 9 (BOM), not WU 7 - 2.2", got.Today)
-			}
-		})
 	}
 }

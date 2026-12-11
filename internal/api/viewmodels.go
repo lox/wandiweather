@@ -167,21 +167,18 @@ type HourlyForecastPoint struct {
 
 // ForecastDay represents a single day's forecast.
 type ForecastDay struct {
-	Date            time.Time
-	DayName         string
-	DateStr         string
-	IsToday         bool
-	WU              *models.Forecast
-	BOM             *models.Forecast
-	WUCorrectedMax  *float64 `json:"wu_corrected_max,omitempty"`
-	WUCorrectedMin  *float64 `json:"wu_corrected_min,omitempty"`
-	BOMCorrectedMax *float64 `json:"bom_corrected_max,omitempty"`
-	BOMCorrectedMin *float64 `json:"bom_corrected_min,omitempty"`
-	DisplayMax      *float64 `json:"display_max,omitempty"`
-	DisplayMin      *float64 `json:"display_min,omitempty"`
-	// CloudyNightMin is the low of a night forecast cloudy or wet (the
-	// warmer raw low), which skips WU's clear-night correction.
-	CloudyNightMin     *float64 `json:"cloudy_night_min,omitempty"`
+	Date               time.Time
+	DayName            string
+	DateStr            string
+	IsToday            bool
+	WU                 *models.Forecast
+	BOM                *models.Forecast
+	WUCorrectedMax     *float64 `json:"wu_corrected_max,omitempty"`
+	WUCorrectedMin     *float64 `json:"wu_corrected_min,omitempty"`
+	BOMCorrectedMax    *float64 `json:"bom_corrected_max,omitempty"`
+	BOMCorrectedMin    *float64 `json:"bom_corrected_min,omitempty"`
+	DisplayMax         *float64 `json:"display_max,omitempty"`
+	DisplayMin         *float64 `json:"display_min,omitempty"`
 	GeneratedNarrative string   `json:"generated_narrative"`
 	PrecipDisplay      string   `json:"precip_display,omitempty"`
 	BarLeftPct         float64  `json:"-"`
