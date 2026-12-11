@@ -1,0 +1,123 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lox/wandiweather/internal/forecast"
+)
+
+// knownDivergences lists scenario/check pairs that disagree on main today and
+// that a consolidation step fixes. A listed check that passes fails the test,
+// so the entry is removed in the PR that fixes it.
+var knownDivergences = map[string]string{
+	// getForecastData reads the latest observation without the 60-minute
+	// staleness check, so a stale 30° makes the Today row drop BOM's max.
+	"station_offline/today_high": "consolidation step 3: gather observations once",
+}
+
+// TestSurfacesAgree checks that every surface showing the same fact shows the
+// same value: today's high and low on the Today card (/api/current), the
+// widget's today and its 5-day Today row; the condition key, label and banner
+// key; and, once the Today card switches to tonight, tonight's low against
+// tomorrow's low in the outlook.
+func TestSurfacesAgree(t *testing.T) {
+	t.Parallel()
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().In(loc)
+	y, m, d := day.Date()
+
+	for _, sc := range scenarios {
+		for _, hm := range [][2]int{{7, 0}, {9, 30}, {14, 0}, {17, 0}, {21, 30}} {
+			now := time.Date(y, m, d, hm[0], hm[1], 0, 0, loc)
+			name := fmt.Sprintf("%s/%02d%02d", sc.name, hm[0], hm[1])
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				srv := seedScenario(t, sc, day, now)
+				checkSurfacesAgree(t, srv, sc.name)
+			})
+		}
+	}
+}
+
+func checkSurfacesAgree(t *testing.T, srv *Server, scenarioName string) {
+	t.Helper()
+	current := getJSON(t, srv, "/api/current")
+	widget := getJSON(t, srv, "/api/widget")
+
+	failures := map[string]string{}
+	fail := func(check, format string, args ...any) {
+		failures[check] = fmt.Sprintf(format, args...)
+	}
+
+	// Today's high and low.
+	card := field(current, "TodayForecast")
+	today := field(widget, "today")
+	row := findItem(field(widget, "daily"), "is_today")
+	if card != nil {
+		for _, c := range []struct{ name, cardKey, todayKey, rowKey string }{
+			{"today_high", "TempMax", "forecast_max", "temp_max"},
+			{"today_low", "TempMin", "forecast_min", "temp_min"},
+		} {
+			cv, tv, rv := field(card, c.cardKey), field(today, c.todayKey), field(row, c.rowKey)
+			if cv != tv || cv != rv {
+				fail(c.name, "Today card %v, widget today %v, 5-day Today row %v", cv, tv, rv)
+			}
+		}
+	}
+
+	// Tonight's low is tomorrow's low in the outlook.
+	if low := field(today, "tonight_low"); low != nil {
+		days, _ := field(widget, "daily").([]any)
+		var tomorrow any
+		for i, dd := range days {
+			if b, _ := field(dd, "is_today").(bool); b && i+1 < len(days) {
+				tomorrow = field(days[i+1], "temp_min")
+			}
+		}
+		if low != tomorrow {
+			fail("tonight_low", "tonight_low %v, tomorrow's outlook low %v", low, tomorrow)
+		}
+	}
+
+	// The condition: one key for the widget, banner image and hero label.
+	cond := field(widget, "condition")
+	key, _ := field(cond, "key").(string)
+	label, _ := field(cond, "label").(string)
+	if err := srv.imageCache.Set(forecast.WeatherCondition(key), []byte("png")); err != nil {
+		t.Fatalf("seed image cache: %v", err)
+	}
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/weather-image?k="+key, nil))
+	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=3600" {
+		fail("banner_key", "widget key %q is not the banner's condition (Cache-Control %q)", key, cc)
+	}
+	if got := forecast.WeatherCondition(key); srv.CurrentCondition() != forecast.WeatherCondition(field(cond, "base").(string)) {
+		fail("scheduler_key", "scheduler pre-generates %q, widget key %q", srv.CurrentCondition(), got)
+	}
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/partials/current", nil))
+	if label != "" && !strings.Contains(w.Body.String(), `<div class="hero-cond-main">`+label+`</div>`) {
+		fail("hero_label", "hero doesn't show the widget label %q", label)
+	}
+
+	for _, check := range []string{"today_high", "today_low", "tonight_low", "banner_key", "scheduler_key", "hero_label"} {
+		why, known := knownDivergences[scenarioName+"/"+check]
+		msg, failed := failures[check]
+		switch {
+		case failed && known:
+			t.Logf("known divergence %s (%s): %s", check, why, msg)
+		case failed:
+			t.Errorf("%s: %s", check, msg)
+		case known:
+			t.Errorf("%s now agrees; remove %q from knownDivergences", check, scenarioName+"/"+check)
+		}
+	}
+}
