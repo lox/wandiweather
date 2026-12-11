@@ -7,11 +7,6 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
-const (
-	bomDailyAPISource        = "bom_daily_api"
-	wandiligongBOMLocationID = "r32wbd"
-)
-
 type DayActuals struct {
 	TempMax   sql.NullFloat64
 	TempMin   sql.NullFloat64
@@ -175,9 +170,9 @@ func (s *Store) GetBiasStatsFromVerification(windowDays int) ([]BiasRow, error) 
 		JOIN forecasts f ON v.forecast_id = f.id
 		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 		  AND (v.bias_temp_max IS NOT NULL OR v.bias_temp_min IS NOT NULL)
-		  AND (f.source != '`+bomDailyAPISource+`' OR f.location_id IS NULL OR f.location_id = '' OR f.location_id = ?)
+		  AND (f.source != '`+models.SourceBOMDaily+`' OR f.location_id IS NULL OR f.location_id = '' OR f.location_id = ?)
 		GROUP BY f.source, f.day_of_forecast
-	`, cutoff, wandiligongBOMLocationID)
+	`, cutoff, models.LocationBOMWandiligong)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +327,7 @@ func (s *Store) GetBestLeadVerificationWithRegime(limit int) ([]VerificationWith
 		LEFT JOIN daily_summaries ds ON SUBSTR(v.valid_date, 1, 10) = SUBSTR(ds.date, 1, 10)
 		LEFT JOIN stations st ON ds.station_id = st.station_id AND st.is_primary = 1
 		WHERE v.bias_temp_max IS NOT NULL 
-		  AND f.source IN ('wu', '` + bomDailyAPISource + `')
+		  AND f.source IN ('wu', '`+models.SourceBOMDaily+`')
 		  AND f.day_of_forecast = 1
 		  AND (ds.station_id IS NULL OR st.station_id IS NOT NULL)
 		ORDER BY v.valid_date DESC, f.source
@@ -409,7 +404,7 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 		LEFT JOIN stations st ON ds.station_id = st.station_id AND st.is_primary = 1
 		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 		  AND v.bias_temp_max IS NOT NULL
-		  AND f.source IN ('wu', '` + bomDailyAPISource + `')
+		  AND f.source IN ('wu', '`+models.SourceBOMDaily+`')
 		  AND f.day_of_forecast = 1
 		  AND (ds.station_id IS NULL OR st.station_id IS NOT NULL)
 		GROUP BY regime, f.source
@@ -443,11 +438,11 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 		}
 		rs := regimeMap[regime]
 		switch source {
-		case "wu":
+		case models.SourceWU:
 			rs.WUMAEMax = maeMax
 			rs.WUMAEMin = maeMin
 			rs.WUDays = count
-		case bomDailyAPISource:
+		case models.SourceBOMDaily:
 			rs.BOMMAEMax = maeMax
 			rs.BOMMAEMin = maeMin
 			rs.BOMDays = count
@@ -481,7 +476,7 @@ func (s *Store) GetRainVerificationStats(windowDays int) ([]RainVerificationStat
 			WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 			  AND v.forecast_precip IS NOT NULL
 			  AND v.actual_precip IS NOT NULL
-			  AND f.source IN ('wu', '`+bomDailyAPISource+`')
+			  AND f.source IN ('wu', '`+models.SourceBOMDaily+`')
 			  AND f.day_of_forecast = 1
 		)
 		SELECT

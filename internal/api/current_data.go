@@ -236,14 +236,14 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		// Find today's forecasts from both sources
 		// Prefer forecasts that have valid temp data (skip day-0 entries with NULL temps)
 		var wuForecast, bomForecast *models.Forecast
-		for _, fc := range forecasts["wu"] {
+		for _, fc := range forecasts[models.SourceWU] {
 			if fc.ValidDate.Format("2006-01-02") == todayStr && (fc.TempMax.Valid || fc.TempMin.Valid) {
 				f := fc
 				wuForecast = &f
 				break
 			}
 		}
-		for _, fc := range forecasts[liveBOMForecastSource] {
+		for _, fc := range forecasts[models.SourceBOMDaily] {
 			if fc.ValidDate.Format("2006-01-02") == todayStr && (fc.TempMax.Valid || fc.TempMin.Valid) {
 				f := fc
 				bomForecast = &f

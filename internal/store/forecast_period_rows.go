@@ -32,7 +32,7 @@ func forecastPeriodBase(forecast models.Forecast, forecastID int64, loc *time.Lo
 func forecastPeriodsForForecast(forecast models.Forecast, forecastID int64, loc *time.Location) []models.ForecastPeriod {
 	base, validLocal := forecastPeriodBase(forecast, forecastID, loc)
 
-	if forecast.Source == "wu" {
+	if forecast.Source == models.SourceWU {
 		day := base
 		day.Period = "day"
 		day.PeriodStart = time.Date(validLocal.Year(), validLocal.Month(), validLocal.Day(), 6, 0, 0, 0, loc).UTC()

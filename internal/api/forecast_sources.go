@@ -8,15 +8,7 @@ import (
 )
 
 const (
-	liveBOMForecastSource       = "bom_daily_api"
-	liveBOMHourlyForecastSource = "bom_hourly_api"
-	// Retained for open consolidation PRs (#48, #50, #54) until step 2 removes duplicate BOM location constants.
-	wandiligongBOMLocationID = "r32wbd"
-
-	// Open-Meteo ECMWF IFS is the live hourly source while BOM's app API blocks automated requests.
-	liveHourlyForecastSource = "open_meteo_ecmwf_ifs"
-	liveHourlyLocationID     = "-36.794,146.977"
-	liveHourlyLocationName   = "Wandiligong"
+	liveHourlyLocationName = "Wandiligong"
 
 	// bomDailyForecastMaxAge prevents stale BOM daily rows (e.g. during an API outage)
 	// from overriding fresher WU forecasts or getting fresh-trained bias added on top.
@@ -28,8 +20,8 @@ const (
 )
 
 func accuracySourceLabel(source string) string {
-	if source == liveBOMForecastSource {
-		return "bom"
+	if source == models.SourceBOMDaily {
+		return models.SourceBOMLegacy
 	}
 	return source
 }
@@ -41,7 +33,7 @@ func (s *Server) latestFreshForecasts(now time.Time) (map[string][]models.Foreca
 	if err != nil {
 		return nil, err
 	}
-	bomRows := forecasts[liveBOMForecastSource]
+	bomRows := forecasts[models.SourceBOMDaily]
 	if len(bomRows) == 0 {
 		return forecasts, nil
 	}
@@ -52,9 +44,9 @@ func (s *Server) latestFreshForecasts(now time.Time) (map[string][]models.Foreca
 		}
 	}
 	if len(fresh) == 0 {
-		delete(forecasts, liveBOMForecastSource)
+		delete(forecasts, models.SourceBOMDaily)
 	} else {
-		forecasts[liveBOMForecastSource] = fresh
+		forecasts[models.SourceBOMDaily] = fresh
 	}
 	return forecasts, nil
 }

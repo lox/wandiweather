@@ -26,8 +26,13 @@ type scenario struct {
 	offlineFrom *time.Duration
 	// wu and bom are {min, max} for today and the next four days.
 	wu, bom [5][2]float64
-	// rainChance is the BOM hourly rain chance at a local time.
+	// rainChance is the hourly rain chance at a local time, and rainMM the
+	// hourly rain amount (none when nil).
 	rainChance func(local time.Time) float64
+	rainMM     func(local time.Time) float64
+	// cloudCover is the hourly cloud cover (%) at a local time, which sets
+	// the "now" and tonight sky while BOM hourly is unavailable.
+	cloudCover func(local time.Time) float64
 }
 
 func hours(h float64) *time.Duration {
@@ -51,6 +56,7 @@ var scenarios = []scenario{
 		wu:         [5][2]float64{{8, 27}, {9, 28}, {11, 30}, {12, 24}, {7, 20}},
 		bom:        [5][2]float64{{9, 26}, {10, 27}, {12, 29}, {13, 23}, {8, 21}},
 		rainChance: func(time.Time) float64 { return 5 },
+		cloudCover: func(time.Time) float64 { return 10 },
 	},
 	{
 		// BOM and WU disagree on the low, and showers arrive overnight.
@@ -64,6 +70,18 @@ var scenarios = []scenario{
 			}
 			return 20
 		},
+		rainMM: func(t time.Time) float64 {
+			if t.Hour() >= 20 || t.Hour() < 6 {
+				return 1.2
+			}
+			return 0
+		},
+		cloudCover: func(t time.Time) float64 {
+			if t.Hour() >= 18 || t.Hour() < 6 {
+				return 90
+			}
+			return 50
+		},
 	},
 	{
 		// IWANDI25 went quiet at 11 PM last night on 30°, above BOM's
@@ -75,6 +93,7 @@ var scenarios = []scenario{
 		wu:          [5][2]float64{{14, 23}, {13, 24}, {12, 22}, {11, 21}, {10, 20}},
 		bom:         [5][2]float64{{15, 25}, {14, 25}, {13, 23}, {12, 22}, {11, 21}},
 		rainChance:  func(time.Time) float64 { return 10 },
+		cloudCover:  func(time.Time) float64 { return 40 },
 	},
 }
 
@@ -132,9 +151,9 @@ func seedScenario(t testing.TB, sc scenario, day, now time.Time) *Server {
 		for _, f := range []models.Forecast{
 			{Source: "wu", TempMin: nullF(sc.wu[i][0]), TempMax: nullF(sc.wu[i][1]),
 				Narrative: sql.NullString{String: "Partly cloudy.", Valid: true}},
-			{Source: liveBOMForecastSource, TempMin: nullF(sc.bom[i][0]), TempMax: nullF(sc.bom[i][1]),
+			{Source: "bom_daily_api", TempMin: nullF(sc.bom[i][0]), TempMax: nullF(sc.bom[i][1]),
 				Narrative:    sql.NullString{String: "Partly cloudy", Valid: true},
-				LocationID:   sql.NullString{String: wandiligongBOMLocationID, Valid: true},
+				LocationID:   sql.NullString{String: "r32wbd", Valid: true},
 				PrecipChance: sql.NullInt64{Int64: int64(sc.rainChance(midnight.AddDate(0, 0, i).Add(21 * time.Hour))), Valid: true}},
 		} {
 			f.FetchedAt = fetched.UTC()
@@ -146,23 +165,34 @@ func seedScenario(t testing.TB, sc scenario, day, now time.Time) *Server {
 		}
 	}
 
+	// Hourly forecasts come from Open-Meteo ECMWF, the live hourly source
+	// since BOM blocked automated requests (Dec 2026).
 	for h := 0; h < 96; h++ {
 		start := midnight.Add(time.Duration(h) * time.Hour)
+		components := []models.ForecastComponent{
+			{Metric: models.ForecastMetricTemperature, Value: nullF(sc.temp(start)),
+				Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
+			{Metric: models.ForecastMetricPrecipChance, Value: nullF(sc.rainChance(start)),
+				Unit: sql.NullString{String: models.ForecastUnitPercent, Valid: true}},
+			{Metric: models.ForecastMetricCloudCover, Value: nullF(sc.cloudCover(start)),
+				Unit: sql.NullString{String: models.ForecastUnitPercent, Valid: true}},
+		}
+		if sc.rainMM != nil {
+			components = append(components, models.ForecastComponent{
+				Metric: models.ForecastMetricPrecipAmount, Value: nullF(sc.rainMM(start)),
+				Unit: sql.NullString{String: models.ForecastUnitMillimetres, Valid: true}})
+		}
 		if err := st.InsertForecastPeriod(models.ForecastPeriod{
-			Source:       liveBOMHourlyForecastSource,
+			Source:       "open_meteo_ecmwf_ifs",
 			FetchedAt:    fetched.UTC(),
 			ValidDate:    time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC),
 			Period:       "hourly",
 			PeriodStart:  start.UTC(),
 			PeriodEnd:    start.Add(time.Hour).UTC(),
-			LocationID:   sql.NullString{String: wandiligongBOMLocationID, Valid: true},
+			IsNight:      start.Hour() >= 20 || start.Hour() < 6,
+			LocationID:   sql.NullString{String: "-36.794,146.977", Valid: true},
 			RawPeriodKey: start.UTC().Format(time.RFC3339),
-			Components: []models.ForecastComponent{
-				{Metric: models.ForecastMetricTemperature, Value: nullF(sc.temp(start)),
-					Unit: sql.NullString{String: models.ForecastUnitCelsius, Valid: true}},
-				{Metric: models.ForecastMetricPrecipChance, Value: nullF(sc.rainChance(start)),
-					Unit: sql.NullString{String: models.ForecastUnitPercent, Valid: true}},
-			},
+			Components:   components,
 		}); err != nil {
 			t.Fatalf("InsertForecastPeriod: %v", err)
 		}

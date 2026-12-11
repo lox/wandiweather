@@ -278,7 +278,7 @@ func (d *DailyJobs) ComputeDailySummaries(forDate time.Time) error {
 	forecasts, _ := d.store.GetForecastsForDate(forDate)
 	var todayForecast *models.Forecast
 	for _, fc := range forecasts {
-		if fc.Source == "wu" {
+		if fc.Source == models.SourceWU {
 			todayForecast = &fc
 			break
 		}

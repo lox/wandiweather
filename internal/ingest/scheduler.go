@@ -18,20 +18,20 @@ import (
 )
 
 type Scheduler struct {
-	store            *store.Store
-	pws              *PWS
-	forecast         *ForecastClient
-	bomDailyAPI      *BOMDailyAPIClient
-	bomHourlyAPI     *BOMHourlyAPIClient
-	openMeteo        []*OpenMeteoClient
-	daily            *DailyJobs
-	stationIDs       []string
-	loc              *time.Location
-	obsInterval      time.Duration
-	imageGen         *imagegen.Generator
-	imageCache       *imagegen.Cache
-	imageGenMu       *sync.Mutex // Shared with server to prevent duplicate API calls
-	currentCondition func() forecast.WeatherCondition
+	store                *store.Store
+	pws                  *PWS
+	forecast             *ForecastClient
+	bomDailyAPI          *BOMDailyAPIClient
+	bomHourlyAPI         *BOMHourlyAPIClient
+	openMeteo            []*OpenMeteoClient
+	daily                *DailyJobs
+	stationIDs           []string
+	loc                  *time.Location
+	obsInterval          time.Duration
+	imageGen             *imagegen.Generator
+	imageCache           *imagegen.Cache
+	imageGenMu           *sync.Mutex // Shared with server to prevent duplicate API calls
+	currentCondition     func() forecast.WeatherCondition
 	airQualityClient     *ecowitt.Client
 	emergencyClient      *emergency.Client
 	lastLoggedFireDanger string
@@ -277,9 +277,9 @@ func (s *Scheduler) ingestForecasts() {
 	geocode := fmt.Sprintf("%.4f,%.4f", s.forecast.lat, s.forecast.lon)
 
 	log.Println("scheduler: ingesting WU forecasts")
-	run, _ := s.store.StartIngestRun("wu", "forecast/daily/5day", nil, &geocode)
+	run, _ := s.store.StartIngestRun(models.SourceWU, "forecast/daily/5day", nil, &geocode)
 	forecasts, rawBody, fetchResult, err := s.forecast.Fetch5Day()
-	s.recordForecastIngest(run, "WU", "wu", "forecast/daily/5day", geocode, forecasts, rawBody, fetchResult, err)
+	s.recordForecastIngest(run, "WU", models.SourceWU, "forecast/daily/5day", geocode, forecasts, rawBody, fetchResult, err)
 
 	s.ingestBOMDailyForecasts()
 
@@ -490,11 +490,11 @@ func (s *Scheduler) ingestEmergency() {
 func (s *Scheduler) ingestObservations() {
 	log.Println("scheduler: ingesting observations")
 	for _, stationID := range s.stationIDs {
-		run, _ := s.store.StartIngestRun("wu", "pws/observations/current", &stationID, nil)
+		run, _ := s.store.StartIngestRun(models.SourceWU, "pws/observations/current", &stationID, nil)
 
 		obs, rawJSON, fetchResult, err := s.pws.FetchCurrent(stationID)
 		applyFetchOutcome(run, fetchResult, err, false, "PWS "+stationID)
-		s.storeRawPayload(run, "wu", "pws/observations/current", &stationID, nil, rawJSON, "PWS "+stationID)
+		s.storeRawPayload(run, models.SourceWU, "pws/observations/current", &stationID, nil, rawJSON, "PWS "+stationID)
 
 		if err != nil {
 			log.Printf("scheduler: fetch %s: %v", stationID, err)

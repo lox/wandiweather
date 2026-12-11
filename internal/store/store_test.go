@@ -1033,7 +1033,7 @@ func TestGetRainVerificationStats_UsesBOMMidpointAndChance(t *testing.T) {
 
 	for _, fc := range []models.Forecast{
 		{
-			Source:        bomDailyAPISource,
+			Source:        models.SourceBOMDaily,
 			FetchedAt:     day1.Add(-24 * time.Hour),
 			ValidDate:     day1,
 			DayOfForecast: 1,
@@ -1043,7 +1043,7 @@ func TestGetRainVerificationStats_UsesBOMMidpointAndChance(t *testing.T) {
 			PrecipAmount:  sql.NullFloat64{Float64: 1, Valid: true},
 		},
 		{
-			Source:        bomDailyAPISource,
+			Source:        models.SourceBOMDaily,
 			FetchedAt:     day2.Add(-24 * time.Hour),
 			ValidDate:     day2,
 			DayOfForecast: 1,

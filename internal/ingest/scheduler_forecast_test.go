@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/lox/wandiweather/internal/models"
 )
 
 func TestIngestBOMHourlyForecastsMarksStorageFailuresUnsuccessful(t *testing.T) {
@@ -39,7 +41,7 @@ func TestIngestBOMHourlyForecastsMarksStorageFailuresUnsuccessful(t *testing.T) 
 	if len(runs) != 1 {
 		t.Fatalf("failed ingest runs = %d, want 1", len(runs))
 	}
-	if runs[0].Source != bomHourlyAPISource || !runs[0].ErrorMessage.Valid {
+	if runs[0].Source != models.SourceBOMHourly || !runs[0].ErrorMessage.Valid {
 		t.Fatalf("failed ingest run = %+v", runs[0])
 	}
 }
@@ -93,8 +95,8 @@ func TestIngestBOMDailyForecastsStoresDailyAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetLatestForecasts: %v", err)
 	}
-	if len(latest[bomDailyAPISource]) != 1 {
-		t.Fatalf("bom_daily_api forecasts = %d, want 1", len(latest[bomDailyAPISource]))
+	if len(latest[models.SourceBOMDaily]) != 1 {
+		t.Fatalf("bom_daily_api forecasts = %d, want 1", len(latest[models.SourceBOMDaily]))
 	}
 	if len(latest["bom"]) != 0 {
 		t.Fatalf("legacy bom forecasts = %d, want 0", len(latest["bom"]))

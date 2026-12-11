@@ -31,10 +31,7 @@ func melbourneLocation() (*time.Location, error) {
 }
 
 const (
-	bomAPIBaseURL       = "https://api.weather.bom.gov.au/v1"
-	wandiligongGeohash6 = "r32wbd"
-	bomDailyAPISource   = "bom_daily_api"
-	bomHourlyAPISource  = "bom_hourly_api"
+	bomAPIBaseURL = "https://api.weather.bom.gov.au/v1"
 )
 
 type BOMDailyAPIClient struct {
@@ -52,7 +49,7 @@ type BOMHourlyAPIClient struct {
 func NewBOMDailyAPIClient(locationID string) *BOMDailyAPIClient {
 	locationID = strings.ToLower(strings.TrimSpace(locationID))
 	if locationID == "" {
-		locationID = wandiligongGeohash6
+		locationID = models.LocationBOMWandiligong
 	}
 
 	return &BOMDailyAPIClient{
@@ -65,7 +62,7 @@ func NewBOMDailyAPIClient(locationID string) *BOMDailyAPIClient {
 func NewBOMHourlyAPIClient(locationID string) *BOMHourlyAPIClient {
 	locationID = strings.ToLower(strings.TrimSpace(locationID))
 	if locationID == "" {
-		locationID = wandiligongGeohash6
+		locationID = models.LocationBOMWandiligong
 	}
 	return &BOMHourlyAPIClient{
 		locationID: locationID,
@@ -92,7 +89,7 @@ func newIPv4HTTPClient(dialContext func(context.Context, string, string) (net.Co
 }
 
 func (b *BOMDailyAPIClient) Source() string {
-	return bomDailyAPISource
+	return models.SourceBOMDaily
 }
 
 func (b *BOMDailyAPIClient) Endpoint() string {
@@ -104,7 +101,7 @@ func (b *BOMDailyAPIClient) LocationID() string {
 }
 
 func (b *BOMHourlyAPIClient) Source() string {
-	return bomHourlyAPISource
+	return models.SourceBOMHourly
 }
 
 func (b *BOMHourlyAPIClient) Endpoint() string {
@@ -263,7 +260,7 @@ func parseBOMDailyAPIForecasts(body []byte, locationID string, fetchedAt time.Ti
 		validDate := time.Date(localDate.Year(), localDate.Month(), localDate.Day(), 0, 0, 0, 0, time.UTC)
 
 		fc := models.Forecast{
-			Source:        bomDailyAPISource,
+			Source:        models.SourceBOMDaily,
 			FetchedAt:     fetchedAt,
 			ValidDate:     validDate,
 			DayOfForecast: i,
@@ -371,7 +368,7 @@ func parseBOMHourlyAPIForecasts(body []byte, locationID string, fetchedAt time.T
 			continue
 		}
 		period := models.ForecastPeriod{
-			Source:        bomHourlyAPISource,
+			Source:        models.SourceBOMHourly,
 			FetchedAt:     fetchedAt,
 			ValidDate:     validDate,
 			DayOfForecast: dayOfForecast,
