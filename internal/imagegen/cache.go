@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lox/wandiweather/internal/forecast"
@@ -105,7 +106,7 @@ func writeFileAtomic(finalPath string, data []byte) error {
 	return nil
 }
 
-// GetAny returns any non-stale cached image as a fallback.
+// GetAny returns any non-stale cached landscape image as a fallback.
 // Useful when the desired condition is not yet generated.
 func (c *Cache) GetAny() ([]byte, bool) {
 	if c.disabled {
@@ -118,7 +119,7 @@ func (c *Cache) GetAny() ([]byte, bool) {
 	}
 
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".png" {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".png" || strings.HasSuffix(entry.Name(), "_portrait.png") {
 			continue
 		}
 

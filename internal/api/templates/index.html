@@ -933,7 +933,8 @@
             bannerLoaded: false
         };
 
-        var weatherImageUrl = '/weather-image{{if .WeatherOverride}}?weather={{.WeatherOverride}}{{end}}';
+        var weatherImageBase = '/weather-image?format=jpg{{if .WeatherOverride}}&weather={{.WeatherOverride}}{{end}}';
+        var weatherImageUrl = weatherImageBase + '&w=1024'; // replaced by the size the browser picks
 
         function applyWeatherBanner() {
             if (!window.wwState.bannerLoaded) return;
@@ -948,9 +949,14 @@
             var img = new Image();
             img.onload = function() {
                 window.wwState.bannerLoaded = true;
+                weatherImageUrl = img.currentSrc || img.src;
                 applyWeatherBanner();
             };
-            img.src = weatherImageUrl;
+            img.sizes = '(min-width: 780px) 480px, calc(100vw - 2rem)';
+            img.srcset = [640, 1024, 1536].map(function(w) {
+                return weatherImageBase + '&w=' + w + ' ' + w + 'w';
+            }).join(', ');
+            img.src = weatherImageBase + '&w=1024';
         })();
 
         function selectTelemetryTab(tab) {

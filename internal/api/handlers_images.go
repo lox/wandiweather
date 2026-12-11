@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"log"
@@ -15,13 +16,22 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
-var allowedBannerWidths = []int{320, 480, 640, 800, 1024}
+var allowedBannerWidths = []int{320, 480, 640, 800, 1024, 1536}
 
-func parseBannerOptions(r *http.Request) (width int, asJPEG bool, err error) {
+func parseBannerOptions(r *http.Request) (width int, asJPEG bool, shape imagegen.Shape, err error) {
+	shape = imagegen.Landscape
+	switch r.URL.Query().Get("shape") {
+	case "", string(imagegen.Landscape):
+	case string(imagegen.Portrait):
+		shape = imagegen.Portrait
+	default:
+		return 0, false, "", http.ErrNotSupported
+	}
+
 	if rawW := r.URL.Query().Get("w"); rawW != "" {
 		parsed, err := strconv.Atoi(rawW)
 		if err != nil || parsed < 160 || parsed > 1536 {
-			return 0, false, http.ErrNotSupported
+			return 0, false, "", http.ErrNotSupported
 		}
 		// Snap to nearest preset width so disk cache stays bounded.
 		best := allowedBannerWidths[0]
@@ -42,11 +52,11 @@ func parseBannerOptions(r *http.Request) (width int, asJPEG bool, err error) {
 		case "png":
 			asJPEG = false
 		default:
-			return 0, false, http.ErrNotSupported
+			return 0, false, "", http.ErrNotSupported
 		}
 	}
 
-	return width, asJPEG, nil
+	return width, asJPEG, shape, nil
 }
 
 func absInt(v int) int {
@@ -61,7 +71,7 @@ func absInt(v int) int {
 // Supports ?weather=condition_time and ?smoke=level overrides for testing
 // (e.g., ?weather=storm_night&smoke=smoke).
 func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
-	reqWidth, asJPEG, optErr := parseBannerOptions(r)
+	reqWidth, asJPEG, shape, optErr := parseBannerOptions(r)
 	if optErr != nil {
 		http.Error(w, "invalid image parameters", http.StatusBadRequest)
 		return
@@ -96,6 +106,27 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 	condition := forecast.ConditionWithTimeAndSmoke(baseCondition, tod, smoke)
 	cacheable := r.URL.Query().Get("k") == string(condition)
 
+	// Portrait paintings are served when cached. Until then, start painting one
+	// and fall through to the landscape painting, uncached so the portrait
+	// replaces it on a later load.
+	if shape == imagegen.Portrait {
+		key := imagegen.Portrait.CacheKey(condition)
+		if reqWidth > 0 || asJPEG {
+			if data, ok := s.imageCache.GetResized(key, cmp.Or(reqWidth, 1536), asJPEG); ok {
+				s.serveBannerVariant(w, data, asJPEG, cacheable)
+				return
+			}
+		}
+		if data, ok := s.imageCache.Get(key); ok {
+			s.serveOrResizeBanner(w, key, data, reqWidth, asJPEG, cacheable, true)
+			return
+		}
+		if s.imageGen != nil {
+			go s.generateAndCache(baseCondition, tod, smoke, now, imagegen.Portrait)
+		}
+		cacheable = false
+	}
+
 	// Fast path: resized variant already cached for exact condition
 	if reqWidth > 0 || asJPEG {
 		cacheWidth := reqWidth
@@ -118,7 +149,7 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 	if !hasOverride {
 		if data, ok := s.imageCache.GetAny(); ok {
 			// Trigger async generation for the correct condition
-			go s.generateAndCache(baseCondition, tod, smoke, now)
+			go s.generateAndCache(baseCondition, tod, smoke, now, imagegen.Landscape)
 			s.serveOrResizeBanner(w, condition, data, reqWidth, asJPEG, false, false)
 			return
 		}
@@ -143,7 +174,7 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 
 		log.Printf("Generating first banner image for condition: %s", condition)
-		data, err := s.imageGen.Generate(ctx, baseCondition, tod, smoke, now)
+		data, err := s.imageGen.Generate(ctx, baseCondition, tod, smoke, now, imagegen.Landscape)
 		if err != nil {
 			log.Printf("Banner generation failed: %v", err)
 			http.Error(w, "Image generation failed", http.StatusServiceUnavailable)
@@ -301,12 +332,12 @@ func conditionToReadable(condition forecast.WeatherCondition) string {
 	}
 }
 
-func (s *Server) generateAndCache(baseCondition forecast.WeatherCondition, tod forecast.TimeOfDay, smoke forecast.SmokeLevel, t time.Time) {
+func (s *Server) generateAndCache(baseCondition forecast.WeatherCondition, tod forecast.TimeOfDay, smoke forecast.SmokeLevel, t time.Time, shape imagegen.Shape) {
 	if s.imageGen == nil {
 		return
 	}
 
-	condition := forecast.ConditionWithTimeAndSmoke(baseCondition, tod, smoke)
+	condition := shape.CacheKey(forecast.ConditionWithTimeAndSmoke(baseCondition, tod, smoke))
 
 	s.genMu.Lock()
 	defer s.genMu.Unlock()
@@ -320,7 +351,7 @@ func (s *Server) generateAndCache(baseCondition forecast.WeatherCondition, tod f
 	defer cancel()
 
 	log.Printf("Background generating banner for condition: %s", condition)
-	data, err := s.imageGen.Generate(ctx, baseCondition, tod, smoke, t)
+	data, err := s.imageGen.Generate(ctx, baseCondition, tod, smoke, t, shape)
 	if err != nil {
 		log.Printf("Background banner generation failed: %v", err)
 		return

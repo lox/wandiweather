@@ -416,7 +416,7 @@ func (s *Scheduler) checkWeatherImage() {
 		defer cancel()
 
 		log.Printf("scheduler: pre-generating weather image for %s", condition)
-		data, err := s.imageGen.Generate(ctx, baseCondition, tod, smoke, now)
+		data, err := s.imageGen.Generate(ctx, baseCondition, tod, smoke, now, imagegen.Landscape)
 		if err != nil {
 			log.Printf("scheduler: image generation failed: %v", err)
 			return

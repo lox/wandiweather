@@ -1,7 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"database/sql"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -207,4 +210,71 @@ func TestWeatherImage_IgnoresInvalidOverride(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.String() != "cached-banner" {
 		t.Fatalf("invalid override should fall back to normal cached banner; got status=%d body=%q", w.Code, w.Body.String())
 	}
+}
+
+func TestWeatherImage_ServesFullWidthAndPortraitAlongsideExistingURLs(t *testing.T) {
+	t.Parallel()
+
+	srv := setupImageTestServer(t, nil)
+	cond := forecast.ConditionWithTimeAndSmoke(forecast.ConditionClearCool, forecast.TimeDay, forecast.SmokeClear)
+	if err := srv.imageCache.Set(cond, makeBannerPNG(t, 1536, 1024)); err != nil {
+		t.Fatalf("seed landscape: %v", err)
+	}
+
+	get := func(query string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.handleWeatherImage(w, httptest.NewRequest(http.MethodGet, "/weather-image?weather=clear_cool_day"+query, nil))
+		return w
+	}
+	size := func(w *httptest.ResponseRecorder) (int, int) {
+		t.Helper()
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+		if err != nil {
+			t.Fatalf("decode: %v (status %d)", err, w.Code)
+		}
+		return cfg.Width, cfg.Height
+	}
+
+	// The iOS app's URL keeps its 640px landscape JPEG.
+	if w, h := size(get("&w=640&format=jpg")); w != 640 || h != 427 {
+		t.Fatalf("w=640 = %dx%d, want 640x427", w, h)
+	}
+	// w=1536 used to snap down to 1024.
+	if w, h := size(get("&w=1536&format=jpg")); w != 1536 || h != 1024 {
+		t.Fatalf("w=1536 = %dx%d, want 1536x1024", w, h)
+	}
+
+	// No portrait yet: serve the landscape painting, uncached so the portrait replaces it later.
+	resp := get("&shape=portrait&w=1024&format=jpg&k=" + string(cond))
+	if w, h := size(resp); w != 1024 || h != 683 {
+		t.Fatalf("portrait fallback = %dx%d, want landscape 1024x683", w, h)
+	}
+	if got := resp.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("portrait fallback Cache-Control = %q, want no-store", got)
+	}
+
+	if err := srv.imageCache.Set(imagegen.Portrait.CacheKey(cond), makeBannerPNG(t, 1024, 1536)); err != nil {
+		t.Fatalf("seed portrait: %v", err)
+	}
+	if w, h := size(get("&shape=portrait&w=800&format=jpg")); w != 800 || h != 1200 {
+		t.Fatalf("portrait = %dx%d, want 800x1200", w, h)
+	}
+	// Landscape requests never get the portrait.
+	if w, h := size(get("&w=800&format=jpg")); w != 800 || h != 533 {
+		t.Fatalf("landscape after portrait cached = %dx%d, want 800x533", w, h)
+	}
+
+	if code := get("&shape=square").Code; code != http.StatusBadRequest {
+		t.Fatalf("shape=square status = %d, want 400", code)
+	}
+}
+
+func makeBannerPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, w, h))); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buf.Bytes()
 }

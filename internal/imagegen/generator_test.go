@@ -66,33 +66,44 @@ func TestGeneratorGenerate_UsesActiveModelAndDecodesPNG(t *testing.T) {
 		option.WithMaxRetries(0),
 	)
 
-	gotBytes, err := gen.Generate(
-		context.Background(),
-		forecast.ConditionStorm,
-		forecast.TimeDay,
-		forecast.SmokeClear,
-		time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
-	)
-	if err != nil {
-		t.Fatalf("Generate() error = %v", err)
+	tests := []struct {
+		shape           Shape
+		wantSize        string
+		wantComposition string
+	}{
+		{Landscape, "1536x1024", "Wide panoramic composition"},
+		{Portrait, "1024x1536", "Tall portrait composition"},
 	}
-	if string(gotBytes) != string(wantBytes) {
-		t.Fatalf("Generate() bytes = %q, want %q", gotBytes, wantBytes)
-	}
-	if gotReq.Model != "gpt-image-2.6-flare" {
-		t.Fatalf("model = %q, want %q", gotReq.Model, "gpt-image-2.6-flare")
-	}
-	if gotReq.Size != "1536x1024" {
-		t.Fatalf("size = %q, want %q", gotReq.Size, "1536x1024")
-	}
-	if gotReq.Quality != "low" {
-		t.Fatalf("quality = %q, want %q", gotReq.Quality, "low")
-	}
-	if gotReq.OutputFormat != "png" {
-		t.Fatalf("output_format = %q, want %q", gotReq.OutputFormat, "png")
-	}
-	if !strings.Contains(gotReq.Prompt, "Wandiligong") {
-		t.Fatalf("prompt = %q, want Wandiligong valley description", gotReq.Prompt)
+	for _, tt := range tests {
+		gotBytes, err := gen.Generate(
+			context.Background(),
+			forecast.ConditionStorm,
+			forecast.TimeDay,
+			forecast.SmokeClear,
+			time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
+			tt.shape,
+		)
+		if err != nil {
+			t.Fatalf("Generate(%s) error = %v", tt.shape, err)
+		}
+		if string(gotBytes) != string(wantBytes) {
+			t.Fatalf("Generate(%s) bytes = %q, want %q", tt.shape, gotBytes, wantBytes)
+		}
+		if gotReq.Model != "gpt-image-2.6-flare" {
+			t.Fatalf("model = %q, want %q", gotReq.Model, "gpt-image-2.6-flare")
+		}
+		if gotReq.Size != tt.wantSize {
+			t.Fatalf("%s size = %q, want %q", tt.shape, gotReq.Size, tt.wantSize)
+		}
+		if gotReq.Quality != "medium" {
+			t.Fatalf("quality = %q, want %q", gotReq.Quality, "medium")
+		}
+		if gotReq.OutputFormat != "png" {
+			t.Fatalf("output_format = %q, want %q", gotReq.OutputFormat, "png")
+		}
+		if !strings.Contains(gotReq.Prompt, "Wandiligong") || !strings.Contains(gotReq.Prompt, tt.wantComposition) {
+			t.Fatalf("%s prompt = %q, want Wandiligong and %q", tt.shape, gotReq.Prompt, tt.wantComposition)
+		}
 	}
 }
 
@@ -121,6 +132,7 @@ func TestGeneratorGenerate_ReturnsAPIError(t *testing.T) {
 		forecast.TimeDay,
 		forecast.SmokeClear,
 		time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
+		Landscape,
 	)
 	if err == nil {
 		t.Fatal("Generate() error = nil, want non-nil")

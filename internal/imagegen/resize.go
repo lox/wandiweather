@@ -51,7 +51,7 @@ func ResizeBanner(srcData []byte, maxWidth int, asJPEG bool) ([]byte, error) {
 		newW := maxWidth
 		newH := max(1, (srcH*newW+srcW/2)/srcW)
 		scaled := image.NewRGBA(image.Rect(0, 0, newW, newH))
-		draw.BiLinear.Scale(scaled, scaled.Bounds(), src, bounds, draw.Over, nil)
+		draw.CatmullRom.Scale(scaled, scaled.Bounds(), src, bounds, draw.Over, nil)
 		dst = scaled
 	}
 
