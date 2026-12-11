@@ -73,7 +73,7 @@ Used by the web hero, `/api/widget` `condition`, `/api/current`, `/weather-image
 - Tonight's text drops whichever of the hourly summary or tomorrow's low is missing, and falls back to the rest-of-today text only when both are.
 - `/api/widget` `today` adds `period`, `period_label`, `tonight_low`, `tomorrow_high` and `period_precip_chance`; `forecast_min`/`forecast_max` stay today's. Shipped iOS builds show `today.narrative` verbatim (hourly card header, Live Activity rain subtitle fallback), so they switch to tonight's text without an update.
 
-Code: [`internal/api/current_data.go`](../internal/api/current_data.go) and [`internal/api/forecast_data.go`](../internal/api/forecast_data.go).
+Code: the daily outlook (precedence, today's temps, text) is [`internal/forecast/outlook.go`](../internal/forecast/outlook.go); the Today card's period and tonight text are in [`internal/api/current_data.go`](../internal/api/current_data.go).
 
 ## Accuracy
 
@@ -94,6 +94,7 @@ Live accuracy is on `/accuracy`, which compares WU and BOM (`bom_daily_api`) at 
 - [`internal/ingest/bom.go`](../internal/ingest/bom.go) - BOM daily and hourly forecast fetching via API
 - [`internal/ingest/openmeteo.go`](../internal/ingest/openmeteo.go) - Open-Meteo shadow forecasts
 - [`internal/ingest/daily.go`](../internal/ingest/daily.go) - Daily verification job
+- [`internal/forecast/outlook.go`](../internal/forecast/outlook.go) - Daily outlook: per-field source precedence, built once per request
 - [`internal/forecast/todaytemps.go`](../internal/forecast/todaytemps.go) - Today's high and low
 - [`internal/forecast/nowcast.go`](../internal/forecast/nowcast.go) - Nowcasting logic (disabled)
 - [`internal/forecast/correction.go`](../internal/forecast/correction.go) - Bias correction

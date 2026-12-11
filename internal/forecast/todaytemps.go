@@ -1,7 +1,6 @@
 package forecast
 
 import (
-	"log"
 	"math"
 	"time"
 
@@ -31,7 +30,6 @@ type TodayTempInput struct {
 	MorningLowPassed bool
 	Hour             int
 	TempFalling      bool // true if temp is falling > 0.5°C/hr
-	LogNowcast       bool // whether to log nowcast to DB
 }
 
 // TodayTempResult contains the computed display temperatures and explanation.
@@ -41,9 +39,11 @@ type TodayTempResult struct {
 	TempMaxPreNowcast float64 // max temp before nowcast adjustment (for UI "revised from" display)
 	NowcastApplied    bool
 	NowcastAdjustment float64
-	Explanation       TempExplanation
-	HaveMax           bool
-	HaveMin           bool
+	// Nowcast is the applied nowcast correction, for the accuracy log.
+	Nowcast     *NowcastCorrection
+	Explanation TempExplanation
+	HaveMax     bool
+	HaveMin     bool
 }
 
 // TempExplanation tracks how the forecast was calculated.
@@ -192,11 +192,7 @@ func ComputeTodayTemps(input TodayTempInput) TodayTempResult {
 				result.TempMax = nowcast.CorrectedMax
 				result.NowcastApplied = true
 				result.NowcastAdjustment = nowcast.Adjustment
-				if input.LogNowcast {
-					if err := input.Nowcaster.LogNowcast(input.PrimaryStationID, bomForecast.TempMax.Float64, nowcast); err != nil {
-						log.Printf("forecast: log nowcast: %v", err)
-					}
-				}
+				result.Nowcast = nowcast
 			}
 		}
 		result.TempMax = math.Round(result.TempMax)
