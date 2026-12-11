@@ -59,8 +59,8 @@ func TestNewSchedulerPausesBOMAndRunsOpenMeteo(t *testing.T) {
 	for _, c := range scheduler.openMeteo {
 		sources = append(sources, c.Source())
 	}
-	if len(sources) != 2 || sources[0] != "open_meteo_ecmwf_ifs" || sources[1] != "open_meteo_ukmo_seamless" {
-		t.Fatalf("openMeteo sources = %v, want [open_meteo_ecmwf_ifs open_meteo_ukmo_seamless]", sources)
+	if len(sources) != 3 || sources[0] != "open_meteo_ecmwf_ifs" || sources[1] != "open_meteo_ukmo_seamless" || sources[2] != "open_meteo_gfs_seamless" {
+		t.Fatalf("openMeteo sources = %v, want [open_meteo_ecmwf_ifs open_meteo_ukmo_seamless open_meteo_gfs_seamless]", sources)
 	}
 }
 

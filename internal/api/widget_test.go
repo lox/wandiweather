@@ -1244,3 +1244,89 @@ func TestTodayTemps_StationOutageKeepsForecastLow(t *testing.T) {
 		t.Fatalf("today = %+v, want the forecast low 9, not the midnight 20", got.Today)
 	}
 }
+
+// Regression (BOM outage, Dec 2026): with no fresh BOM daily row, today's UV
+// forecast and the outlook's UV come from Open-Meteo GFS; a fresh BOM row
+// with UV still wins.
+func TestWidgetUV_BOMOutageUsesOpenMeteoGFS(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name         string
+		bomUV        float64 // 0: no fresh BOM row
+		wantMax      float64
+		wantCategory string
+	}{
+		{"BOM out", 0, 9.4, "veryhigh"},
+		{"BOM fresh", 12, 12, "extreme"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, loc := newMelbourneStore(t)
+			y, m, d := time.Now().In(loc).Date()
+			now := time.Date(y, m, d, 7, 0, 0, 0, loc)
+			today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+			if err := st.InsertForecast(models.Forecast{
+				Source: "wu", ValidDate: today, FetchedAt: now.Add(-2 * time.Hour).UTC(),
+				TempMax: sql.NullFloat64{Float64: 31, Valid: true}, TempMin: sql.NullFloat64{Float64: 12, Valid: true},
+			}); err != nil {
+				t.Fatalf("InsertForecast wu: %v", err)
+			}
+			if tt.bomUV > 0 {
+				if err := st.InsertForecast(models.Forecast{
+					Source: "bom_daily_api", ValidDate: today, FetchedAt: now.Add(-time.Hour).UTC(),
+					LocationID: sql.NullString{String: "r32wbd", Valid: true},
+					TempMax:    sql.NullFloat64{Float64: 30, Valid: true}, TempMin: sql.NullFloat64{Float64: 12, Valid: true},
+					UVMax:      sql.NullFloat64{Float64: tt.bomUV, Valid: true},
+					UVCategory: sql.NullString{String: "extreme", Valid: true},
+				}); err != nil {
+					t.Fatalf("InsertForecast bom: %v", err)
+				}
+			}
+			// GFS fetched at 5 AM with the whole of today, peaking at 9.4 at
+			// 2 PM. Hours before 11 AM local fall on yesterday's UTC date, so
+			// keying days by UTC would split the morning off.
+			fetched := now.Add(-2 * time.Hour).UTC()
+			midnight := time.Date(y, m, d, 0, 0, 0, 0, loc)
+			for h := 0; h < 24; h++ {
+				uv := 0.0
+				switch {
+				case h >= 10 && h <= 17:
+					uv = 9.4 - float64((h-14)*(h-14))*0.5
+				case h == 9 || h == 18:
+					uv = 1
+				}
+				start := midnight.Add(time.Duration(h) * time.Hour)
+				if err := st.InsertForecastPeriod(models.ForecastPeriod{
+					Source: "open_meteo_gfs_seamless", FetchedAt: fetched, ValidDate: today, Period: "hourly",
+					PeriodStart: start.UTC(), PeriodEnd: start.Add(time.Hour).UTC(),
+					LocationID:   sql.NullString{String: "-36.794,146.977", Valid: true},
+					RawPeriodKey: start.UTC().Format(time.RFC3339),
+					Components: []models.ForecastComponent{{Metric: models.ForecastMetricUV,
+						Value: sql.NullFloat64{Float64: uv, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitIndex, Valid: true}}},
+				}); err != nil {
+					t.Fatalf("InsertForecastPeriod: %v", err)
+				}
+			}
+
+			srv := NewServer(st, "8080", loc, nil, t.TempDir())
+			srv.now = func() time.Time { return now }
+			got := getWidget(t, srv)
+			if got.Today == nil || got.Today.ForecastUVMax == nil || *got.Today.ForecastUVMax != tt.wantMax || got.Today.UVCategory != tt.wantCategory {
+				t.Fatalf("today UV = %+v, want %.1f %s", got.Today, tt.wantMax, tt.wantCategory)
+			}
+			if len(got.Daily) == 0 || got.Daily[0].UVMax == nil || *got.Daily[0].UVMax != tt.wantMax {
+				t.Fatalf("daily[0] UV = %+v, want %.1f", got.Daily, tt.wantMax)
+			}
+			if tt.bomUV == 0 {
+				// Crosses 3 between 10 AM (1.4) and 11 AM (4.9) at 10:27, and
+				// between 5 PM (4.9) and 6 PM (1) at 5:29; both round to :30.
+				wantStart := midnight.Add(10*time.Hour + 30*time.Minute)
+				wantEnd := midnight.Add(17*time.Hour + 30*time.Minute)
+				if got.Today.UVStartTime == nil || !got.Today.UVStartTime.Equal(wantStart) ||
+					got.Today.UVEndTime == nil || !got.Today.UVEndTime.Equal(wantEnd) {
+					t.Fatalf("sun protection = %v to %v, want %v to %v", got.Today.UVStartTime, got.Today.UVEndTime, wantStart, wantEnd)
+				}
+			}
+		})
+	}
+}

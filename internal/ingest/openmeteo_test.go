@@ -193,3 +193,34 @@ func componentsByMetric(period models.ForecastPeriod) map[string]models.Forecast
 	}
 	return out
 }
+
+// The UV client asks GFS for UV with a day of past hours, so today's
+// morning is in every run, and stores the index as a UV component.
+func TestOpenMeteoUVClientFetchesGFSUV(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("models") != "gfs_seamless" || q.Get("hourly") != "uv_index" || q.Get("past_hours") != "24" {
+			t.Errorf("query = %v, want gfs_seamless uv_index with 24 past hours", q)
+		}
+		_, _ = fmt.Fprintf(w, `{"hourly": {"time": [%d, %d], "uv_index": [9.45, 8.8]}}`, start.Unix(), start.Add(time.Hour).Unix())
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewOpenMeteoUVClient()
+	client.baseURL = server.URL
+	client.client = server.Client()
+	periods, _, _, err := client.FetchForecastPeriods()
+	if err != nil {
+		t.Fatalf("FetchForecastPeriods: %v", err)
+	}
+	if client.Source() != models.SourceOpenMeteoGFS {
+		t.Fatalf("source = %q, want %q", client.Source(), models.SourceOpenMeteoGFS)
+	}
+	if len(periods) != 1 {
+		t.Fatalf("periods = %d, want 1", len(periods))
+	}
+	if uv := componentsByMetric(periods[0])[models.ForecastMetricUV]; !uv.Value.Valid || uv.Value.Float64 != 9.45 {
+		t.Fatalf("UV component = %+v, want 9.45 at the period start", uv)
+	}
+}
