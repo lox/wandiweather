@@ -780,3 +780,30 @@ func TestAutoTokenDoesNotReopenEndedActivity(t *testing.T) {
 		t.Fatalf("origin-less token should reactivate, got %+v", acts)
 	}
 }
+
+// A token arriving during the clear hysteresis keeps the clear timer running.
+func TestLateTokenKeepsClearTimer(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 0, time.UTC)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	registerRainDevice(t, st, now)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0)); err != nil { // clear timer starts
+		t.Fatal(err)
+	}
+	if err := st.SetLiveActivityToken("lox-iphone", EventKindRain, "9988776655443322", "auto", nil, now.Add(time.Minute), 0); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(16 * time.Minute)
+	if err := eval.Evaluate(context.Background(), lightRainSnap(now, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if last := sender.pushes[len(sender.pushes)-1]; last.event != "end" {
+		t.Fatalf("expected end 16 min after rain cleared, got %+v", sender.pushes)
+	}
+}

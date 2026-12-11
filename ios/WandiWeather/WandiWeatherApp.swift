@@ -91,25 +91,38 @@ final class ActivityTokenSync {
         await uploads[activityID]?.value
     }
 
+    /// Only running activities may register a token. ActivityKit keeps ended
+    /// activities in `activities` until they're dismissed, and uploading an ended
+    /// pin's token after a cold launch would reopen its server row.
+    nonisolated static func acceptsTokenUploads(_ state: ActivityState) -> Bool {
+        state == .active || state == .stale
+    }
+
     private func submit(_ tokenData: Data, for activity: Activity<WandiWeatherActivityAttributes>) {
         let id = activity.id
         let hex = Self.hex(tokenData)
-        guard !endingIDs.contains(id), uploadedTokens[id] != hex else { return }
+        guard Self.acceptsTokenUploads(activity.activityState),
+              !endingIDs.contains(id), uploadedTokens[id] != hex else { return }
         latestTokens[id] = hex
         guard uploads[id] == nil else { return } // the running upload picks it up
         let kind = activity.attributes.eventKind
         uploads[id] = Task {
             await Self.performInBackgroundTask(name: "wandi-register-activity-token") {
-                await self.drainUploads(id: id, kind: kind)
+                await self.drainUploads(id: id, kind: kind, activity: activity)
             }
             self.uploads[id] = nil
         }
     }
 
-    private func drainUploads(id: String, kind: WandiWeatherActivityAttributes.EventKind) async {
+    private func drainUploads(
+        id: String,
+        kind: WandiWeatherActivityAttributes.EventKind,
+        activity: Activity<WandiWeatherActivityAttributes>
+    ) async {
         var failures = 0
         var attempting: String?
-        while !endingIDs.contains(id), let hex = latestTokens[id], uploadedTokens[id] != hex {
+        while !endingIDs.contains(id), Self.acceptsTokenUploads(activity.activityState),
+              let hex = latestTokens[id], uploadedTokens[id] != hex {
             // A replacement token gets its own retry budget.
             if hex != attempting {
                 attempting = hex

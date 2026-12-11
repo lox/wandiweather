@@ -526,7 +526,7 @@ func (s *Store) SetLiveActivityToken(deviceID, eventKind, token, explicitOrigin 
 			END,
 			state = 'active',
 			started_at = CASE WHEN live_activities.state = 'ended' THEN excluded.started_at ELSE live_activities.started_at END,
-			condition_clear_since = CASE WHEN live_activities.state = 'active' THEN live_activities.condition_clear_since ELSE NULL END,
+			condition_clear_since = CASE WHEN live_activities.state IN ('active', 'starting') THEN live_activities.condition_clear_since ELSE NULL END,
 			ended_at = NULL
 		WHERE NOT (? = 'auto' AND live_activities.state = 'ended')
 	`, deviceID, eventKind, token, insertOrigin, now.UTC(), now.UTC(), explicitOrigin, explicitOrigin)

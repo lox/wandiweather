@@ -575,6 +575,14 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(-60)))
         XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: hours.last!.time.addingTimeInterval(60)))
     }
+
+    @MainActor
+    func testOnlyRunningActivitiesUploadTokens() {
+        XCTAssertTrue(ActivityTokenSync.acceptsTokenUploads(.active))
+        XCTAssertTrue(ActivityTokenSync.acceptsTokenUploads(.stale))
+        XCTAssertFalse(ActivityTokenSync.acceptsTokenUploads(.ended))
+        XCTAssertFalse(ActivityTokenSync.acceptsTokenUploads(.dismissed))
+    }
 }
 
 private final class StubURLProtocol: URLProtocol {
