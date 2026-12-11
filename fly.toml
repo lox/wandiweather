@@ -22,8 +22,10 @@ primary_region = 'syd'
   auto_start_machines = true
   min_machines_running = 1
 
+# /metrics and /debug/pprof are served on a private port that is not in
+# [http_service], so only Fly's metrics scraper and `fly proxy 9091` reach them.
 [metrics]
-  port = 8080
+  port = 9091
   path = "/metrics"
 
 [[vm]]

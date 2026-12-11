@@ -136,14 +136,35 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/favicon-32x32.png", serveEmbeddedAsset("static/favicon-32x32.png", "image/png"))
 	mux.HandleFunc("/apple-touch-icon.png", serveEmbeddedAsset("static/apple-touch-icon.png", "image/png"))
 
-	// Metrics and debugging
+	return mux
+}
+
+// DebugHandler serves Prometheus metrics and pprof. It must never be mounted
+// on the public listener: heap profiles can contain in-memory secrets such as
+// API keys. RunDebug serves it on a private port.
+func DebugHandler() http.Handler {
+	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
 	mux.HandleFunc("/debug/pprof/heap", pprof.Handler("heap").ServeHTTP)
 	mux.HandleFunc("/debug/pprof/goroutine", pprof.Handler("goroutine").ServeHTTP)
 	mux.HandleFunc("/debug/pprof/allocs", pprof.Handler("allocs").ServeHTTP)
-
 	return mux
+}
+
+// RunDebug serves DebugHandler on addr until ctx is cancelled. On Fly the
+// port is not in [http_service], so only the private network (the [metrics]
+// scraper, or `fly proxy`) reaches it.
+func RunDebug(ctx context.Context, addr string) error {
+	server := &http.Server{Addr: addr, Handler: DebugHandler(), ReadTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		_ = server.Close()
+	}()
+	if err := server.ListenAndServe(); err != http.ErrServerClosed {
+		return err
+	}
+	return nil
 }
 
 // Run starts the HTTP server and blocks until the context is cancelled.
