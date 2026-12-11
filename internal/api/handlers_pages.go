@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lox/wandiweather/internal/forecast"
+	"github.com/lox/wandiweather/internal/models"
 )
 
 func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) {
@@ -159,10 +160,10 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("get day1 verification stats: %v", err)
 	}
-	if wuStats, ok := day1Stats["wu"]; ok {
+	if wuStats, ok := day1Stats[models.SourceWU]; ok {
 		data.WUStats = &wuStats
 	}
-	if bomStats, ok := day1Stats[liveBOMForecastSource]; ok {
+	if bomStats, ok := day1Stats[models.SourceBOMDaily]; ok {
 		data.BOMStats = &bomStats
 	}
 
@@ -227,7 +228,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		// Build chart data
 		pt := chartData[dateStr]
 		switch h.Source {
-		case "wu":
+		case models.SourceWU:
 			pt.hasWU = true
 			if h.BiasTempMax.Valid {
 				pt.wuMax = h.BiasTempMax.Float64
@@ -235,7 +236,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 			if h.BiasTempMin.Valid {
 				pt.wuMin = h.BiasTempMin.Float64
 			}
-		case liveBOMForecastSource:
+		case models.SourceBOMDaily:
 			pt.hasBOM = true
 			if h.BiasTempMax.Valid {
 				pt.bomMax = h.BiasTempMax.Float64
@@ -270,11 +271,11 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		}
 		lt := leadMap[b.DayOfForecast]
 		switch b.Source {
-		case "wu":
+		case models.SourceWU:
 			lt.WUMAEMax = b.MAEMax
 			lt.WUMAEMin = b.MAEMin
 			lt.WUDays = b.CountMax
-		case liveBOMForecastSource:
+		case models.SourceBOMDaily:
 			lt.BOMMAEMax = b.MAEMax
 			lt.BOMMAEMin = b.MAEMin
 			lt.BOMDays = b.CountMax
@@ -466,8 +467,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		source string
 		maxAge time.Duration
 	}{
-		{liveHourlyForecastSource, hourlyForecastMaxAge}, // Open-Meteo ECMWF IFS (~6h runs + publish lag)
-		{"wu", wuDailyForecastMaxAge},                    // WU daily at 5am, 11am, 5pm, 11pm
+		{models.SourceOpenMeteoECMWF, hourlyForecastMaxAge}, // Open-Meteo ECMWF IFS (~6h runs + publish lag)
+		{models.SourceWU, wuDailyForecastMaxAge},            // WU daily at 5am, 11am, 5pm, 11pm
 	} {
 		fetchedAt, err := s.store.LatestForecastFetch(src.source)
 		if err != nil {

@@ -116,7 +116,7 @@ func parseForecasts(body []byte, geocode string, fetchedAt time.Time) ([]models.
 		validDate := time.Date(validTime.Year(), validTime.Month(), validTime.Day(), 0, 0, 0, 0, time.UTC)
 
 		fc := models.Forecast{
-			Source:        "wu",
+			Source:        models.SourceWU,
 			FetchedAt:     fetchedAt,
 			ValidDate:     validDate,
 			DayOfForecast: i,

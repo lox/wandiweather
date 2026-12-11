@@ -121,15 +121,15 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 	populateRangeBars(days)
 
 	sourceMeta := "WU bias-corrected"
-	if len(forecasts[liveBOMForecastSource]) > 0 {
+	if len(forecasts[models.SourceBOMDaily]) > 0 {
 		sourceMeta = "BOM + WU bias-corrected"
 	}
 	data := &ForecastData{Days: days, SourceMeta: sourceMeta}
-	if wuStats, ok := stats["wu"]; ok {
+	if wuStats, ok := stats[models.SourceWU]; ok {
 		data.WUStats = &wuStats
 		data.HasStats = true
 	}
-	if bomStats, ok := stats[liveBOMForecastSource]; ok {
+	if bomStats, ok := stats[models.SourceBOMDaily]; ok {
 		data.BOMStats = &bomStats
 		data.HasStats = true
 	}
@@ -144,7 +144,7 @@ func buildForecastDayMap(forecasts map[string][]models.Forecast, correctionStats
 	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	dayMap := make(map[string]*ForecastDay)
 
-	for _, fc := range forecasts["wu"] {
+	for _, fc := range forecasts[models.SourceWU] {
 		key := fc.ValidDate.Format("2006-01-02")
 		if dayMap[key] == nil {
 			dayMap[key] = &ForecastDay{
@@ -158,20 +158,20 @@ func buildForecastDayMap(forecasts map[string][]models.Forecast, correctionStats
 		dayMap[key].WU = &f
 
 		if fc.TempMax.Valid {
-			if bias := forecast.LookupBiasWithFallback(correctionStats, "wu", "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
+			if bias := forecast.LookupBiasWithFallback(correctionStats, models.SourceWU, "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
 				corrected := fc.TempMax.Float64 - bias.Bias
 				dayMap[key].WUCorrectedMax = &corrected
 			}
 		}
 		if fc.TempMin.Valid {
-			if bias := forecast.LookupBiasWithFallback(correctionStats, "wu", "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
+			if bias := forecast.LookupBiasWithFallback(correctionStats, models.SourceWU, "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
 				corrected := fc.TempMin.Float64 - bias.Bias
 				dayMap[key].WUCorrectedMin = &corrected
 			}
 		}
 	}
 
-	for _, fc := range forecasts[liveBOMForecastSource] {
+	for _, fc := range forecasts[models.SourceBOMDaily] {
 		key := fc.ValidDate.Format("2006-01-02")
 		if dayMap[key] == nil {
 			dayMap[key] = &ForecastDay{
@@ -185,13 +185,13 @@ func buildForecastDayMap(forecasts map[string][]models.Forecast, correctionStats
 		dayMap[key].BOM = &f
 
 		if fc.TempMax.Valid {
-			if bias := forecast.LookupBiasWithFallback(correctionStats, liveBOMForecastSource, "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
+			if bias := forecast.LookupBiasWithFallback(correctionStats, models.SourceBOMDaily, "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
 				corrected := fc.TempMax.Float64 - bias.Bias
 				dayMap[key].BOMCorrectedMax = &corrected
 			}
 		}
 		if fc.TempMin.Valid {
-			if bias := forecast.LookupBiasWithFallback(correctionStats, liveBOMForecastSource, "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
+			if bias := forecast.LookupBiasWithFallback(correctionStats, models.SourceBOMDaily, "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
 				corrected := fc.TempMin.Float64 - bias.Bias
 				dayMap[key].BOMCorrectedMin = &corrected
 			}
@@ -370,7 +370,7 @@ func buildPrecipDisplay(day *ForecastDay, store precipRangeLookup) string {
 		return formatPrecipRange(day.BOM.PrecipRange.String)
 	}
 	if store != nil {
-		source := liveBOMForecastSource
+		source := models.SourceBOMDaily
 		if day.BOM != nil && day.BOM.Source != "" {
 			source = day.BOM.Source
 		}
@@ -462,8 +462,8 @@ func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecas
 	end := start.Add(time.Duration(maxHourlyForecastHours+bomPrecipWindowHours) * time.Hour)
 
 	periods, err := s.store.GetLatestForecastPeriodsForLocation(
-		liveHourlyForecastSource,
-		liveHourlyLocationID,
+		models.SourceOpenMeteoECMWF,
+		models.LocationWandiligong,
 		"hourly",
 		winStart,
 		end,
@@ -474,8 +474,8 @@ func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecas
 	}
 
 	data := &HourlyForecastData{
-		Source:       liveHourlyForecastSource,
-		LocationID:   liveHourlyLocationID,
+		Source:       models.SourceOpenMeteoECMWF,
+		LocationID:   models.LocationWandiligong,
 		LocationName: liveHourlyLocationName,
 		Hours:        make([]HourlyForecastPoint, 0, len(periods)),
 	}
@@ -485,7 +485,7 @@ func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecas
 		allPoints = append(allPoints, buildHourlyForecastPoint(period, s.loc))
 	}
 
-	if data.Source != liveBOMHourlyForecastSource {
+	if data.Source != models.SourceBOMHourly {
 		aggregateThreeHourPrecip(allPoints, s.loc)
 	}
 
@@ -642,7 +642,7 @@ func buildHourlyForecastPoint(period models.ForecastPeriod, loc *time.Location) 
 	}
 
 	if hasPrecip {
-		if period.Source == liveBOMHourlyForecastSource {
+		if period.Source == models.SourceBOMHourly {
 			point.PrecipWindowHours = bomPrecipWindowHours
 			windowEnd := bomThreeHourWindowEnd(period.PeriodStart).In(loc)
 			point.PrecipWindowEnd = &windowEnd
@@ -877,10 +877,10 @@ func (s *Server) tonightHours(now time.Time) []models.ForecastPeriod {
 // describe the sky: BOM hourly (icon_descriptor) when its latest fetch is
 // usable, otherwise Open-Meteo ECMWF (cloud_cover), or nil without either.
 func (s *Server) skyHours(now, end time.Time) []models.ForecastPeriod {
-	if hours := s.latestHours(liveBOMHourlyForecastSource, wandiligongBOMLocationID, now, end); hours != nil {
+	if hours := s.latestHours(models.SourceBOMHourly, models.LocationBOMWandiligong, now, end); hours != nil {
 		return hours
 	}
-	return s.latestHours(liveHourlyForecastSource, liveHourlyLocationID, now, end)
+	return s.latestHours(models.SourceOpenMeteoECMWF, models.LocationWandiligong, now, end)
 }
 
 // latestHours returns a source's latest hourly periods from the current hour

@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/lox/wandiweather/internal/models"
 )
 
 const (
@@ -461,10 +463,10 @@ func formatHourlySourceMeta(source string, fetchedAt *time.Time, stale bool) str
 	label := "BOM"
 	fallback := "BOM Wandiligong"
 	switch source {
-	case "open_meteo_ecmwf_ifs":
+	case models.SourceOpenMeteoECMWF:
 		label = "ECMWF · Open-Meteo"
 		fallback = label
-	case "open_meteo_ukmo_seamless":
+	case models.SourceOpenMeteoUKMO:
 		label = "UKMO · Open-Meteo"
 		fallback = label
 	}
@@ -478,7 +480,7 @@ func formatHourlySourceMeta(source string, fetchedAt *time.Time, stale bool) str
 }
 
 func hourlySourceAttribution(source string) (name, url, licenseURL string) {
-	if strings.HasPrefix(source, "open_meteo_") {
+	if strings.HasPrefix(source, models.SourceOpenMeteoPrefix) {
 		return "Open-Meteo", "https://open-meteo.com/", "https://creativecommons.org/licenses/by/4.0/"
 	}
 	return "", "", ""

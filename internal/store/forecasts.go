@@ -50,7 +50,7 @@ func scanForecast(scanner rowScanner, f *models.Forecast) error {
 func (s *Store) InsertForecast(f models.Forecast) error {
 	source := f.Source
 	if source == "" {
-		source = "wu"
+		source = models.SourceWU
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -133,7 +133,7 @@ func (s *Store) GetVerificationForecasts(validDate time.Time) ([]models.Forecast
 			       ROW_NUMBER() OVER (
 			           PARTITION BY source, day_of_forecast
 			           ORDER BY
-			               CASE WHEN source = '`+bomDailyAPISource+`' AND location_id = ? THEN 0 ELSE 1 END,
+			               CASE WHEN source = '`+models.SourceBOMDaily+`' AND location_id = ? THEN 0 ELSE 1 END,
 			               fetched_at ASC
 			       ) AS rn
 			FROM forecasts
@@ -145,7 +145,7 @@ func (s *Store) GetVerificationForecasts(validDate time.Time) ([]models.Forecast
 		FROM ranked
 		WHERE rn = 1
 		ORDER BY source, day_of_forecast
-	`, wandiligongBOMLocationID, dateStr, cutoff)
+	`, models.LocationBOMWandiligong, dateStr, cutoff)
 	if err != nil {
 		return nil, err
 	}

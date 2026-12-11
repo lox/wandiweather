@@ -139,7 +139,7 @@ func sourceForBOMCorrection(f *models.Forecast) string {
 	if f != nil && f.Source != "" {
 		return f.Source
 	}
-	return "bom"
+	return models.SourceBOMLegacy
 }
 
 // ComputeTodayTemps calculates today's display temperatures using standardized logic:
@@ -208,7 +208,7 @@ func ComputeTodayTemps(input TodayTempInput) TodayTempResult {
 		result.TempMax = wuForecast.TempMax.Float64
 		result.HaveMax = true
 
-		biasResult := LookupBiasWithFallback(input.CorrectionStats, "wu", "tmax", wuForecast.DayOfForecast)
+		biasResult := LookupBiasWithFallback(input.CorrectionStats, models.SourceWU, "tmax", wuForecast.DayOfForecast)
 		if biasResult.DayUsed >= 0 {
 			exp.MaxBiasApplied = biasResult.Bias
 			exp.MaxBiasDayUsed = biasResult.DayUsed
@@ -260,7 +260,7 @@ func ComputeTodayTemps(input TodayTempInput) TodayTempResult {
 		result.TempMin = wuForecast.TempMin.Float64
 		result.HaveMin = true
 
-		biasResult := LookupBiasWithFallback(input.CorrectionStats, "wu", "tmin", wuForecast.DayOfForecast)
+		biasResult := LookupBiasWithFallback(input.CorrectionStats, models.SourceWU, "tmin", wuForecast.DayOfForecast)
 		if biasResult.DayUsed >= 0 {
 			exp.MinBiasApplied = biasResult.Bias
 			exp.MinBiasDayUsed = biasResult.DayUsed

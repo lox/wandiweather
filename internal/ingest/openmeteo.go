@@ -17,9 +17,8 @@ import (
 const (
 	openMeteoBaseURL = "https://api.open-meteo.com"
 	// Wandiligong, matching the WU geocode location ID.
-	openMeteoLatitude   = "-36.794"
-	openMeteoLongitude  = "146.977"
-	openMeteoLocationID = openMeteoLatitude + "," + openMeteoLongitude
+	openMeteoLatitude  = "-36.794"
+	openMeteoLongitude = "146.977"
 	// 168 hourly periods. Open-Meteo labels precipitation and gusts by the end of
 	// the hour, so the last period needs one extra hour of data.
 	openMeteoForecastHours = 169
@@ -53,7 +52,7 @@ func NewOpenMeteoClient(model, metaModel string) *OpenMeteoClient {
 }
 
 func (c *OpenMeteoClient) Source() string {
-	return "open_meteo_" + c.model
+	return models.SourceOpenMeteoPrefix + c.model
 }
 
 func (c *OpenMeteoClient) Endpoint() string {
@@ -65,7 +64,7 @@ func (c *OpenMeteoClient) MetaEndpoint() string {
 }
 
 func (c *OpenMeteoClient) LocationID() string {
-	return openMeteoLocationID
+	return models.LocationWandiligong
 }
 
 // LatestRun returns the initialisation time of the newest available model run
@@ -204,7 +203,7 @@ func parseOpenMeteoForecast(body []byte, source string, fetchedAt time.Time) ([]
 			PeriodStart:   start,
 			PeriodEnd:     start.Add(time.Hour),
 			IsNight:       isDay.Valid && isDay.Float64 == 0,
-			LocationID:    sql.NullString{String: openMeteoLocationID, Valid: true},
+			LocationID:    sql.NullString{String: models.LocationWandiligong, Valid: true},
 			RawPeriodKey:  start.Format(time.RFC3339),
 		}
 		none := sql.NullFloat64{}

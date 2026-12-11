@@ -132,9 +132,9 @@ func seedScenario(t testing.TB, sc scenario, day, now time.Time) *Server {
 		for _, f := range []models.Forecast{
 			{Source: "wu", TempMin: nullF(sc.wu[i][0]), TempMax: nullF(sc.wu[i][1]),
 				Narrative: sql.NullString{String: "Partly cloudy.", Valid: true}},
-			{Source: liveBOMForecastSource, TempMin: nullF(sc.bom[i][0]), TempMax: nullF(sc.bom[i][1]),
+			{Source: "bom_daily_api", TempMin: nullF(sc.bom[i][0]), TempMax: nullF(sc.bom[i][1]),
 				Narrative:    sql.NullString{String: "Partly cloudy", Valid: true},
-				LocationID:   sql.NullString{String: wandiligongBOMLocationID, Valid: true},
+				LocationID:   sql.NullString{String: "r32wbd", Valid: true},
 				PrecipChance: sql.NullInt64{Int64: int64(sc.rainChance(midnight.AddDate(0, 0, i).Add(21 * time.Hour))), Valid: true}},
 		} {
 			f.FetchedAt = fetched.UTC()
@@ -149,13 +149,13 @@ func seedScenario(t testing.TB, sc scenario, day, now time.Time) *Server {
 	for h := 0; h < 96; h++ {
 		start := midnight.Add(time.Duration(h) * time.Hour)
 		if err := st.InsertForecastPeriod(models.ForecastPeriod{
-			Source:       liveBOMHourlyForecastSource,
+			Source:       "bom_hourly_api",
 			FetchedAt:    fetched.UTC(),
 			ValidDate:    time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC),
 			Period:       "hourly",
 			PeriodStart:  start.UTC(),
 			PeriodEnd:    start.Add(time.Hour).UTC(),
-			LocationID:   sql.NullString{String: wandiligongBOMLocationID, Valid: true},
+			LocationID:   sql.NullString{String: "r32wbd", Valid: true},
 			RawPeriodKey: start.UTC().Format(time.RFC3339),
 			Components: []models.ForecastComponent{
 				{Metric: models.ForecastMetricTemperature, Value: nullF(sc.temp(start)),

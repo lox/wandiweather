@@ -361,7 +361,7 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		UVCategory:    sql.NullString{String: "extreme", Valid: true},
 		UVStartTime:   sql.NullTime{Time: uvStart, Valid: true},
 		UVEndTime:     sql.NullTime{Time: uvEnd, Valid: true},
-		LocationID:    sql.NullString{String: wandiligongBOMLocationID, Valid: true},
+		LocationID:    sql.NullString{String: models.LocationBOMWandiligong, Valid: true},
 	}); err != nil {
 		t.Fatalf("InsertForecast today: %v", err)
 	}
@@ -374,7 +374,7 @@ func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 		TempMin:       sql.NullFloat64{Float64: 11, Valid: true},
 		UVMax:         sql.NullFloat64{Float64: 11, Valid: true},
 		UVCategory:    sql.NullString{String: "extreme", Valid: true},
-		LocationID:    sql.NullString{String: wandiligongBOMLocationID, Valid: true},
+		LocationID:    sql.NullString{String: models.LocationBOMWandiligong, Valid: true},
 	}); err != nil {
 		t.Fatalf("InsertForecast tomorrow: %v", err)
 	}
@@ -997,13 +997,13 @@ func insertOpenMeteoHours(t *testing.T, st *store.Store, fetchedAt time.Time, ho
 	for i, h := range hours {
 		periodStart := start.Add(time.Duration(i) * time.Hour)
 		if err := st.InsertForecastPeriod(models.ForecastPeriod{
-			Source:       liveHourlyForecastSource,
+			Source:       models.SourceOpenMeteoECMWF,
 			FetchedAt:    fetchedAt.UTC(),
 			ValidDate:    time.Date(periodStart.Year(), periodStart.Month(), periodStart.Day(), 0, 0, 0, 0, time.UTC),
 			Period:       "hourly",
 			PeriodStart:  periodStart,
 			PeriodEnd:    periodStart.Add(time.Hour),
-			LocationID:   sql.NullString{String: liveHourlyLocationID, Valid: true},
+			LocationID:   sql.NullString{String: models.LocationWandiligong, Valid: true},
 			RawPeriodKey: periodStart.Format(time.RFC3339),
 			Components: []models.ForecastComponent{
 				{Metric: models.ForecastMetricCloudCover, Value: sql.NullFloat64{Float64: h.cloud, Valid: true}, Unit: sql.NullString{String: models.ForecastUnitPercent, Valid: true}},
