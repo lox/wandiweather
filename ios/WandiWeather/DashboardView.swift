@@ -472,7 +472,7 @@ struct ValleyDashboardView: View {
         }
     }
 
-    // MARK: - Hourly & BOM 3h Rain Glass Card
+    // MARK: - Hourly & 3h Rain Glass Card
 
     private func hourlyGlassCard(w: WidgetResponse, theme: AtmosphericTheme) -> some View {
         let points = Array(w.hourly.prefix(18))
@@ -494,7 +494,7 @@ struct ValleyDashboardView: View {
             }
 
             HStack(alignment: .firstTextBaseline) {
-                Label("Hourly & BOM 3h rain", systemImage: "clock")
+                Label("Hourly & 3h rain", systemImage: "clock")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(theme.secondaryText)
                 Spacer(minLength: 6)
@@ -979,8 +979,10 @@ struct ValleyDashboardView: View {
 
     private func atmosphericFooter(w: WidgetResponse, theme: AtmosphericTheme) -> some View {
         HStack(spacing: 8) {
-            Text("Updated \(WandiClock.shortTime(w.updatedAt)) · BOM & WU")
+            Text("Updated \(WandiClock.shortTime(w.updatedAt)) · Open-Meteo & WU")
                 .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .foregroundStyle(theme.secondaryText)
             Spacer()
             Button {
