@@ -32,8 +32,11 @@ const (
 type OpenMeteoClient struct {
 	model     string
 	metaModel string
-	baseURL   string
-	client    *http.Client
+	// hourlyFields and pastHours default to openMeteoHourlyFields and 2.
+	hourlyFields string
+	pastHours    int
+	baseURL      string
+	client       *http.Client
 	// lastRun is the most recent model run stored, so each run is ingested once.
 	lastRun time.Time
 }
@@ -43,8 +46,12 @@ type OpenMeteoClient struct {
 // "seamless" model names have no metadata of their own.
 func NewOpenMeteoClient(model, metaModel string) *OpenMeteoClient {
 	return &OpenMeteoClient{
-		model:     model,
-		metaModel: metaModel,
+		model:        model,
+		metaModel:    metaModel,
+		hourlyFields: openMeteoHourlyFields,
+		// Without past hours a run starts at its fetch hour, so the
+		// current 3-hour UTC rain window would be partial until the next run.
+		pastHours: 2,
 		baseURL:   openMeteoBaseURL,
 		// IPv6 to api.open-meteo.com can hang, as with the BOM API.
 		client: newIPv4HTTPClient(nil),
@@ -65,6 +72,16 @@ func (c *OpenMeteoClient) MetaEndpoint() string {
 
 func (c *OpenMeteoClient) LocationID() string {
 	return models.LocationWandiligong
+}
+
+// NewOpenMeteoUVClient fetches NOAA GFS hourly UV index, the only UV forecast
+// since BOM blocked automated requests. It fetches a day of past hours so
+// today's peak and sun-protection times are whole whenever the run arrives.
+func NewOpenMeteoUVClient() *OpenMeteoClient {
+	c := NewOpenMeteoClient("gfs_seamless", "ncep_gfs013")
+	c.hourlyFields = "uv_index"
+	c.pastHours = 24
+	return c
 }
 
 // LatestRun returns the initialisation time of the newest available model run
@@ -95,13 +112,11 @@ func (c *OpenMeteoClient) FetchForecastPeriods() ([]models.ForecastPeriod, strin
 		"latitude":       {openMeteoLatitude},
 		"longitude":      {openMeteoLongitude},
 		"models":         {c.model},
-		"hourly":         {openMeteoHourlyFields},
+		"hourly":         {c.hourlyFields},
 		"forecast_hours": {fmt.Sprint(openMeteoForecastHours)},
-		// Without past hours a run starts at its fetch hour, so the
-		// current 3-hour UTC rain window would be partial until the next run.
-		"past_hours": {"2"},
-		"timezone":   {"GMT"},
-		"timeformat": {"unixtime"},
+		"past_hours":     {fmt.Sprint(c.pastHours)},
+		"timezone":       {"GMT"},
+		"timeformat":     {"unixtime"},
 	}
 	body, status, err := c.get("v1/forecast?" + query.Encode())
 	if err != nil {
@@ -150,6 +165,7 @@ type openMeteoResponse struct {
 		WindGust    []*float64 `json:"wind_gusts_10m"`
 		WindDir     []*float64 `json:"wind_direction_10m"`
 		CloudCover  []*float64 `json:"cloud_cover"`
+		UV          []*float64 `json:"uv_index"`
 		IsDay       []*float64 `json:"is_day"`
 	} `json:"hourly"`
 }
@@ -216,6 +232,7 @@ func parseOpenMeteoForecast(body []byte, source string, fetchedAt time.Time) ([]
 		appendNumericForecastComponent(&period, models.ForecastMetricWindSpeed, at(h.WindSpeed, i), none, none, models.ForecastUnitKilometresPerHour)
 		appendNumericForecastComponent(&period, models.ForecastMetricWindGust, at(h.WindGust, i+1), none, none, models.ForecastUnitKilometresPerHour)
 		appendNumericForecastComponent(&period, models.ForecastMetricCloudCover, at(h.CloudCover, i), none, none, models.ForecastUnitPercent)
+		appendNumericForecastComponent(&period, models.ForecastMetricUV, at(h.UV, i), none, none, models.ForecastUnitIndex)
 		if dir := at(h.WindDir, i); dir.Valid {
 			period.Components = append(period.Components, models.ForecastComponent{
 				Metric:    models.ForecastMetricWindDir,

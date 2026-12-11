@@ -10,6 +10,7 @@
 | `bom_daily_api` | Bureau of Meteorology API | 7-day daily forecast for Wandiligong (`r32wbd`); shown as `BOM` |
 | `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the current sky and tonight's text. Stores each hour's `icon_descriptor`. Paused since BOM's API started returning 403 (Dec 9), so both fall back to Open-Meteo (see below) |
 | `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | ECMWF IFS feeds the hourly card and `/api/hourly`, and its `cloud_cover` is the fallback current sky and tonight sky; UKMO is stored for comparison. Includes hourly `cloud_cover` (%), collected to evaluate an hourly sky condition |
+| `open_meteo_gfs_seamless` | Open-Meteo (NOAA GFS) | Hourly `uv_index` only, with 24 past hours so today is whole; the only UV forecast while BOM is paused. `forecast.DailyUVFromHours` turns it into each day's UV max, category and sun-protection times (where the curve crosses UV 3). A fresh BOM daily row's own UV still wins (`dayUV` in `internal/api/forecast_sources.go`) |
 
 The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical rows remain in SQLite.
 

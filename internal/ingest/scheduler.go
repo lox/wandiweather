@@ -51,6 +51,7 @@ func NewScheduler(store *store.Store, pws *PWS, forecast *ForecastClient, statio
 		openMeteo: []*OpenMeteoClient{
 			NewOpenMeteoClient("ecmwf_ifs", "ecmwf_ifs"),
 			NewOpenMeteoClient("ukmo_seamless", "ukmo_global_deterministic_10km"),
+			NewOpenMeteoUVClient(),
 		},
 		daily:           NewDailyJobs(store),
 		stationIDs:      stationIDs,
@@ -298,7 +299,7 @@ func (s *Scheduler) ingestBOMHourlyForecasts() {
 }
 
 // ingestOpenMeteoForecasts stores each pinned Open-Meteo model once per new
-// model run as shadow hourly periods. Nothing displays these sources yet.
+// model run as hourly periods: ECMWF (live hourly), UKMO (shadow) and GFS (UV).
 func (s *Scheduler) ingestOpenMeteoForecasts() {
 	for _, client := range s.openMeteo {
 		s.ingestOpenMeteoForecast(client)

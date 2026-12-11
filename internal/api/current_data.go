@@ -308,22 +308,11 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			} else if wuForecast != nil && wuForecast.PrecipAmount.Valid {
 				tf.PrecipAmount = wuForecast.PrecipAmount.Float64
 			}
-			if bomForecast != nil {
-				if bomForecast.UVMax.Valid {
-					v := bomForecast.UVMax.Float64
-					tf.UVMax = &v
-				}
-				if bomForecast.UVCategory.Valid {
-					tf.UVCategory = bomForecast.UVCategory.String
-				}
-				if bomForecast.UVStartTime.Valid {
-					t := bomForecast.UVStartTime.Time.In(loc)
-					tf.UVStartTime = &t
-				}
-				if bomForecast.UVEndTime.Valid {
-					t := bomForecast.UVEndTime.Time.In(loc)
-					tf.UVEndTime = &t
-				}
+			if uv, ok := dayUV(bomForecast, s.uvOutlook(now), todayDate, loc); ok {
+				tf.UVMax = &uv.Max
+				tf.UVCategory = uv.Category
+				tf.UVStartTime = uv.Start
+				tf.UVEndTime = uv.End
 			}
 
 			// Build narrative

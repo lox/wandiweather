@@ -418,6 +418,7 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 	// Multi-day forecast (up to 5 days)
 	if fc, err := s.getForecastData(); err == nil && fc != nil {
 		limit := min(5, len(fc.Days))
+		uvOutlook := s.uvOutlook(now)
 		for _, d := range fc.Days[:limit] {
 			wd := WidgetDailyDay{
 				Date:          d.Date.Format("2006-01-02"),
@@ -433,14 +434,9 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 				p := d.EffectivePrecipPct
 				wd.PrecipChance = &p
 			}
-			if d.BOM != nil {
-				if d.BOM.UVMax.Valid {
-					v := d.BOM.UVMax.Float64
-					wd.UVMax = &v
-				}
-				if d.BOM.UVCategory.Valid {
-					wd.UVCategory = d.BOM.UVCategory.String
-				}
+			if uv, ok := dayUV(d.BOM, uvOutlook, d.Date, s.loc); ok {
+				wd.UVMax = &uv.Max
+				wd.UVCategory = uv.Category
 			}
 			resp.Daily = append(resp.Daily, wd)
 		}
