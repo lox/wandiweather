@@ -113,6 +113,10 @@ func TestIngestOpenMeteoForecastStoresEachModelRunOnce(t *testing.T) {
 			if got := r.URL.Query().Get("models"); got != "ukmo_seamless" {
 				t.Errorf("models = %q", got)
 			}
+			// The current 3-hour rain window needs the run's past hours.
+			if got := r.URL.Query().Get("past_hours"); got != "2" {
+				t.Errorf("past_hours = %q, want 2", got)
+			}
 			fetches := forecastFetches.Add(1)
 			_, _ = fmt.Fprintf(w, `{"hourly": {"time": [%d, %d], "temperature_2m": [%d, 0], "precipitation": [0, 1.5], "cloud_cover": [87, 40]}}`,
 				periodStart.Unix(), periodStart.Add(time.Hour).Unix(), 10+fetches)
