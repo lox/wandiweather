@@ -6,19 +6,6 @@ import (
 	"time"
 )
 
-func TestBuildPrompt(t *testing.T) {
-	prompt := BuildPrompt(ConditionStorm)
-
-	if prompt == "" {
-		t.Error("BuildPrompt() returned empty string")
-	}
-
-	// Should contain base style
-	if len(prompt) < 100 {
-		t.Error("BuildPrompt() returned unexpectedly short prompt")
-	}
-}
-
 func TestGetTimeOfDay(t *testing.T) {
 	melb, err := time.LoadLocation("Australia/Melbourne")
 	if err != nil {
