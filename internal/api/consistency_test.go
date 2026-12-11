@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -104,7 +105,7 @@ func checkSurfacesAgree(t *testing.T, srv *Server, scenarioName string) {
 	}
 	w = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/partials/current", nil))
-	if label != "" && !strings.Contains(w.Body.String(), `<div class="hero-cond-main">`+label+`</div>`) {
+	if label != "" && !strings.Contains(w.Body.String(), `<div class="hero-cond-main">`+html.EscapeString(label)+`</div>`) {
 		fail("hero_label", "hero doesn't show the widget label %q", label)
 	}
 

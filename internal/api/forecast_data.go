@@ -10,6 +10,7 @@ import (
 
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/models"
+	"github.com/lox/wandiweather/internal/store"
 )
 
 // getForecastData assembles the multi-day forecast data.
@@ -34,60 +35,9 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 	today := now.In(loc)
 	todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
-	dayMap := make(map[string]*ForecastDay)
-
-	for _, fc := range forecasts["wu"] {
-		key := fc.ValidDate.Format("2006-01-02")
-		if dayMap[key] == nil {
-			dayMap[key] = &ForecastDay{
-				Date:    fc.ValidDate,
-				DayName: fc.ValidDate.Weekday().String()[:3],
-				DateStr: fc.ValidDate.Format("Jan 2"),
-				IsToday: fc.ValidDate.Equal(todayDate),
-			}
-		}
-		f := fc
-		dayMap[key].WU = &f
-
-		if fc.TempMax.Valid {
-			if bias := forecast.LookupBiasWithFallback(correctionStats, "wu", "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
-				corrected := fc.TempMax.Float64 - bias.Bias
-				dayMap[key].WUCorrectedMax = &corrected
-			}
-		}
-		if fc.TempMin.Valid {
-			if bias := forecast.LookupBiasWithFallback(correctionStats, "wu", "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
-				corrected := fc.TempMin.Float64 - bias.Bias
-				dayMap[key].WUCorrectedMin = &corrected
-			}
-		}
-	}
-
-	for _, fc := range forecasts[liveBOMForecastSource] {
-		key := fc.ValidDate.Format("2006-01-02")
-		if dayMap[key] == nil {
-			dayMap[key] = &ForecastDay{
-				Date:    fc.ValidDate,
-				DayName: fc.ValidDate.Weekday().String()[:3],
-				DateStr: fc.ValidDate.Format("Jan 2"),
-				IsToday: fc.ValidDate.Equal(todayDate),
-			}
-		}
-		f := fc
-		dayMap[key].BOM = &f
-
-		if fc.TempMax.Valid {
-			if bias := forecast.LookupBiasWithFallback(correctionStats, liveBOMForecastSource, "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
-				corrected := fc.TempMax.Float64 - bias.Bias
-				dayMap[key].BOMCorrectedMax = &corrected
-			}
-		}
-		if fc.TempMin.Valid {
-			if bias := forecast.LookupBiasWithFallback(correctionStats, liveBOMForecastSource, "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
-				corrected := fc.TempMin.Float64 - bias.Bias
-				dayMap[key].BOMCorrectedMin = &corrected
-			}
-		}
+	dayMap := buildForecastDayMap(forecasts, correctionStats, today)
+	if day, ok := dayMap[todayDate.Format("2006-01-02")]; ok {
+		day.wuNightText = s.wuIsNightText(day.WU)
 	}
 
 	stations, _ := s.store.GetActiveStations()
@@ -184,6 +134,70 @@ func (s *Server) getForecastData() (*ForecastData, error) {
 	}
 
 	return data, nil
+}
+
+// buildForecastDayMap groups the latest WU and BOM daily forecasts by date
+// (YYYY-MM-DD) with their bias-corrected temperatures, as the 5-day outlook
+// shows them.
+func buildForecastDayMap(forecasts map[string][]models.Forecast, correctionStats map[string]map[string]map[int]*store.CorrectionStats, now time.Time) map[string]*ForecastDay {
+	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	dayMap := make(map[string]*ForecastDay)
+
+	for _, fc := range forecasts["wu"] {
+		key := fc.ValidDate.Format("2006-01-02")
+		if dayMap[key] == nil {
+			dayMap[key] = &ForecastDay{
+				Date:    fc.ValidDate,
+				DayName: fc.ValidDate.Weekday().String()[:3],
+				DateStr: fc.ValidDate.Format("Jan 2"),
+				IsToday: fc.ValidDate.Equal(todayDate),
+			}
+		}
+		f := fc
+		dayMap[key].WU = &f
+
+		if fc.TempMax.Valid {
+			if bias := forecast.LookupBiasWithFallback(correctionStats, "wu", "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
+				corrected := fc.TempMax.Float64 - bias.Bias
+				dayMap[key].WUCorrectedMax = &corrected
+			}
+		}
+		if fc.TempMin.Valid {
+			if bias := forecast.LookupBiasWithFallback(correctionStats, "wu", "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
+				corrected := fc.TempMin.Float64 - bias.Bias
+				dayMap[key].WUCorrectedMin = &corrected
+			}
+		}
+	}
+
+	for _, fc := range forecasts[liveBOMForecastSource] {
+		key := fc.ValidDate.Format("2006-01-02")
+		if dayMap[key] == nil {
+			dayMap[key] = &ForecastDay{
+				Date:    fc.ValidDate,
+				DayName: fc.ValidDate.Weekday().String()[:3],
+				DateStr: fc.ValidDate.Format("Jan 2"),
+				IsToday: fc.ValidDate.Equal(todayDate),
+			}
+		}
+		f := fc
+		dayMap[key].BOM = &f
+
+		if fc.TempMax.Valid {
+			if bias := forecast.LookupBiasWithFallback(correctionStats, liveBOMForecastSource, "tmax", fc.DayOfForecast); bias.DayUsed >= 0 {
+				corrected := fc.TempMax.Float64 - bias.Bias
+				dayMap[key].BOMCorrectedMax = &corrected
+			}
+		}
+		if fc.TempMin.Valid {
+			if bias := forecast.LookupBiasWithFallback(correctionStats, liveBOMForecastSource, "tmin", fc.DayOfForecast); bias.DayUsed >= 0 {
+				corrected := fc.TempMin.Float64 - bias.Bias
+				dayMap[key].BOMCorrectedMin = &corrected
+			}
+		}
+	}
+
+	return dayMap
 }
 
 func dayTempBounds(day ForecastDay) (minVal, maxVal float64, ok bool) {
@@ -290,7 +304,7 @@ func extractCondition(narrative string) string {
 func chooseCondition(day *ForecastDay) string {
 	var wuCond, bomCond string
 
-	if day.WU != nil && day.WU.Narrative.Valid {
+	if day.WU != nil && day.WU.Narrative.Valid && !day.wuNightText {
 		wuCond = extractCondition(day.WU.Narrative.String)
 	}
 	if day.BOM != nil && day.BOM.Narrative.Valid {
@@ -646,3 +660,210 @@ func bomThreeHourWindowEnd(periodStart time.Time) time.Time {
 	nextHour := ((utc.Hour() / bomPrecipWindowHours) + 1) * bomPrecipWindowHours
 	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC).Add(time.Duration(nextHour) * time.Hour)
 }
+
+// Forecast periods the Today card describes, like BOM's "Rest of today" and
+// "Tonight".
+const (
+	periodToday       = "today"
+	periodRestOfToday = "rest_of_today"
+	periodTonight     = "tonight"
+
+	// restOfTodayHour is when the morning low is behind us.
+	restOfTodayHour = 12
+	// tonightHour is the latest local hour the card switches to tonight;
+	// it switches at sunset when that comes first.
+	tonightHour = 18
+	// tonightEndHour is the local hour tonight's hourly summary runs to.
+	tonightEndHour = 6
+)
+
+// wuIsNightText reports whether a WU forecast row's narrative is WU's night
+// text. From mid-afternoon WU's 5-day API drops day 0's day part and returns
+// the night text as the day's narrative, so the row is stored with a night
+// part and no day part. A row with neither (no daypart data) is not flagged.
+func (s *Server) wuIsNightText(wu *models.Forecast) bool {
+	if wu == nil || wu.ID == 0 {
+		return false
+	}
+	kinds, err := s.store.ForecastPeriodKinds(wu.ID)
+	if err != nil {
+		log.Printf("wu day part %d: %v", wu.ID, err)
+		return false
+	}
+	return kinds["night"] && !kinds["day"]
+}
+
+// todayPeriod returns the part of the local day the Today card describes:
+// today until noon, the rest of today until the earlier of 6 PM and sunset,
+// then tonight until midnight.
+func todayPeriod(now time.Time) string {
+	h := now.Hour()
+	switch {
+	case h >= tonightHour, h >= restOfTodayHour && forecast.GetTimeOfDay(now) != forecast.TimeDay:
+		return periodTonight
+	case h >= restOfTodayHour:
+		return periodRestOfToday
+	default:
+		return periodToday
+	}
+}
+
+func periodLabel(period string) string {
+	switch period {
+	case periodRestOfToday:
+		return "Rest of today"
+	case periodTonight:
+		return "Tonight"
+	default:
+		return "Today"
+	}
+}
+
+// restOfTodayNarrative is today's text without the low, which is behind us
+// by the afternoon.
+func restOfTodayNarrative(day *ForecastDay) string {
+	cond := chooseCondition(day)
+	hi, _, haveHi, _ := chooseTemps(day)
+	var parts []string
+	if cond != "" {
+		parts = append(parts, cond+".")
+	}
+	if haveHi {
+		parts = append(parts, fmt.Sprintf("High %d°C.", int(math.Round(hi))))
+	}
+	return strings.Join(parts, " ")
+}
+
+// Night sky wording, ordered from clearest to cloudiest so ties in
+// tonightSummary resolve to the cloudier sky.
+var nightSkies = []string{"Clear", "Mostly clear", "Partly cloudy", "Cloudy", "Fog"}
+
+// nightSkyFromBOMIcon returns the index in nightSkies for a BOM hourly icon.
+func nightSkyFromBOMIcon(icon string) (int, bool) {
+	if strings.EqualFold(strings.TrimSpace(icon), "mostly_sunny") {
+		return 1, true
+	}
+	sky, ok := forecast.SkyFromBOMIcon(icon)
+	if !ok {
+		return 0, false
+	}
+	switch sky {
+	case forecast.ConditionPartlyCloudy:
+		return 2, true
+	case forecast.ConditionMostlyCloudy:
+		return 3, true
+	case forecast.ConditionFog:
+		return 4, true
+	}
+	return 0, true
+}
+
+// tonightSummary describes tonight from BOM hourly periods running from now
+// to tomorrow morning: the most common sky, then showers or storms when an
+// hour's rain chance reaches 30%, with their timing when they start more
+// than two hours from now. maxChance is the highest hourly rain chance, or
+// -1 without rain chances.
+func tonightSummary(hours []models.ForecastPeriod, now time.Time, loc *time.Location) (text string, maxChance int) {
+	counts := make([]int, len(nightSkies))
+	maxChance = -1
+	var firstWet time.Time
+	storm := false
+	for _, h := range hours {
+		if c, ok := h.Component(models.ForecastMetricIcon); ok {
+			if i, ok := nightSkyFromBOMIcon(c.TextValue.String); ok {
+				counts[i]++
+			}
+			if strings.Contains(strings.ToLower(c.TextValue.String), "storm") {
+				storm = true
+			}
+		}
+		if c, ok := h.Component(models.ForecastMetricPrecipChance); ok && c.Value.Valid {
+			chance := int(math.Round(c.Value.Float64))
+			if chance > maxChance {
+				maxChance = chance
+			}
+			if chance >= 30 && firstWet.IsZero() {
+				firstWet = h.PeriodStart
+			}
+		}
+	}
+
+	var parts []string
+	best := -1
+	for i, n := range counts {
+		if n > 0 && (best < 0 || n >= counts[best]) {
+			best = i
+		}
+	}
+	if best >= 0 {
+		parts = append(parts, nightSkies[best]+".")
+	}
+
+	if maxChance >= 30 {
+		kind := "showers"
+		if storm {
+			kind = "storms"
+		}
+		rain := "Chance of " + kind
+		if maxChance >= 60 {
+			rain = strings.ToUpper(kind[:1]) + kind[1:] + " likely"
+		}
+		if firstWet.Sub(now) >= 2*time.Hour {
+			if local := firstWet.In(loc); local.Day() != now.In(loc).Day() {
+				rain += " after midnight"
+			} else {
+				rain += " later tonight"
+			}
+		}
+		parts = append(parts, rain+".")
+	}
+	return strings.Join(parts, " "), maxChance
+}
+
+// tonightNarrative joins tonight's sky and rain summary with tonight's low,
+// led by "Tonight:" so it reads as tonight where shipped iOS builds show it
+// untitled beside today's high and low.
+func tonightNarrative(summary string, low *float64) string {
+	parts := []string{}
+	if summary != "" {
+		parts = append(parts, summary)
+	}
+	if low != nil {
+		parts = append(parts, fmt.Sprintf("Low %d°C.", int(math.Round(*low))))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	text := strings.Join(parts, " ")
+	return "Tonight: " + strings.ToLower(text[:1]) + text[1:]
+}
+
+// tonightHours returns the latest BOM hourly periods from the current hour
+// to tomorrow morning, or nil when the latest fetch is stale.
+func (s *Server) tonightHours(now time.Time) []models.ForecastPeriod {
+	local := now.In(s.loc)
+	end := time.Date(local.Year(), local.Month(), local.Day()+1, tonightEndHour, 0, 0, 0, s.loc)
+	return s.latestBOMHours(now, end)
+}
+
+// latestBOMHours returns the latest BOM hourly periods from the current hour
+// until end, or nil when that fetch is older than bomHourlyMaxAge.
+func (s *Server) latestBOMHours(now, end time.Time) []models.ForecastPeriod {
+	start := now.UTC().Truncate(time.Hour)
+	periods, err := s.store.GetLatestForecastPeriodsForLocation(
+		liveBOMHourlyForecastSource, wandiligongBOMLocationID, "hourly", start, end.UTC(), maxHourlyForecastHours)
+	if err != nil {
+		log.Printf("bom hourly: %v", err)
+		return nil
+	}
+	if len(periods) == 0 || now.Sub(periods[0].FetchedAt) > bomHourlyMaxAge {
+		return nil
+	}
+	return periods
+}
+
+// bomHourlyMaxAge is how old the latest BOM hourly fetch may be before the
+// current sky and tonight's summary stop using it. It is fetched hourly and
+// covers about three days, so an older fetch's forecast for this hour still
+// beats assuming a clear sky during an outage.
+const bomHourlyMaxAge = 24 * time.Hour

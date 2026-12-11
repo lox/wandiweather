@@ -116,6 +116,9 @@ const (
 	ForecastMetricWindDir      = "wind_direction"
 	ForecastMetricUV           = "uv"
 	ForecastMetricCloudCover   = "cloud_cover"
+	// ForecastMetricIcon is BOM's hourly icon_descriptor (text_value), such
+	// as "mostly_sunny" or "shower".
+	ForecastMetricIcon = "icon_descriptor"
 )
 
 const (

@@ -382,71 +382,107 @@ func (s *Server) getCurrentSmokeLevel(now time.Time) forecast.SmokeLevel {
 
 // CurrentCondition returns the condition the hero, widget and banner image
 // show now. The scheduler uses it to pre-generate the matching banner.
+// It resolves the condition from the same inputs as getCurrentData, so banner
+// and palette requests match the widget's key.
 func (s *Server) CurrentCondition() forecast.WeatherCondition {
-	forecasts, err := s.store.GetLatestForecasts()
-	if err != nil {
-		return forecast.ConditionClearCool // Default fallback
-	}
-	return s.currentConditionFrom(forecasts, s.nowTime())
+	now := s.nowTime()
+	return forecast.CurrentCondition(s.currentNowInput(s.freshPrimaryObservation(now), now))
 }
 
-// currentConditionFrom looks up the primary station's current rain rate and
-// today's observed max and derives the condition. getCurrentData and
-// CurrentCondition both use it, so the widget's key and banner requests match.
-func (s *Server) currentConditionFrom(forecasts map[string][]models.Forecast, now time.Time) forecast.WeatherCondition {
-	var observedMax sql.NullFloat64
-	var rainRate float64
+// currentNowInput gathers the current-condition inputs for both
+// getCurrentData and CurrentCondition.
+func (s *Server) currentNowInput(primary *models.Observation, now time.Time) forecast.NowInput {
+	return nowInput(primary, s.smoothedTemp(primary, now), s.currentBOMHour(now))
+}
+
+// tempSmoothingWindow is how far back smoothedTemp averages the primary
+// station's readings, so the hot, warm and frost thresholds don't flip the
+// condition key on every 5-minute reading.
+const tempSmoothingWindow = 30 * time.Minute
+
+// smoothedTemp returns the mean of the primary station's instant readings over
+// the last tempSmoothingWindow, falling back to its latest reading.
+func (s *Server) smoothedTemp(primary *models.Observation, now time.Time) sql.NullFloat64 {
+	if primary == nil {
+		return sql.NullFloat64{}
+	}
+	obs, err := s.store.GetObservations(primary.StationID, now.Add(-tempSmoothingWindow), now)
+	if err != nil {
+		log.Printf("current condition: recent %s: %v", primary.StationID, err)
+	}
+	var sum float64
+	var n int
+	for _, o := range obs {
+		if o.Temp.Valid && o.ObsType != models.ObsTypeHourlyAggregate && o.ObsType != models.ObsTypeDailyAggregate {
+			sum += o.Temp.Float64
+			n++
+		}
+	}
+	if n > 0 {
+		return sql.NullFloat64{Float64: sum / float64(n), Valid: true}
+	}
+	return primary.Temp
+}
+
+// freshPrimaryObservation returns the primary station's latest observation,
+// or nil when it is missing or stale.
+func (s *Server) freshPrimaryObservation(now time.Time) *models.Observation {
 	stations, err := s.store.GetActiveStations()
 	if err != nil {
 		log.Printf("current condition: get stations: %v", err)
+		return nil
 	}
 	for _, st := range stations {
 		if !st.IsPrimary {
 			continue
 		}
-		if obs, err := s.store.GetLatestObservation(st.StationID); err != nil {
+		obs, err := s.store.GetLatestObservation(st.StationID)
+		if err != nil {
 			log.Printf("current condition: get latest %s: %v", st.StationID, err)
-		} else if !observationIsStale(obs, now) && obs.PrecipRate.Valid {
-			rainRate = obs.PrecipRate.Float64
+			return nil
 		}
-		if stats, err := s.store.GetTodayStatsExtended(st.StationID, now); err == nil {
-			observedMax = stats.MaxTemp
+		if observationIsStale(obs, now) {
+			return nil
 		}
-		break
+		return obs
 	}
-	return currentCondition(forecasts, observedMax, rainRate, now, s.loc)
+	return nil
 }
 
-// currentCondition derives the condition now: rain from the primary station's
-// rain rate, sky from today's WU narrative, and warmth from the forecast max.
-// In daylight the observed max fills in when it is higher or WU has dropped
-// today's max (it does after mid-afternoon); after sunset it doesn't, so a hot
-// day doesn't stay "Hot" all evening.
-func currentCondition(forecasts map[string][]models.Forecast, observedMax sql.NullFloat64, rainRate float64, now time.Time, loc *time.Location) forecast.WeatherCondition {
-	todayStr := now.In(loc).Format("2006-01-02")
+// currentBOMHour returns the BOM hourly forecast for the current hour from
+// the latest fetch, or nil when there is none within bomHourlyMaxAge.
+func (s *Server) currentBOMHour(now time.Time) *models.ForecastPeriod {
+	hourStart := now.UTC().Truncate(time.Hour)
+	hours := s.latestBOMHours(now, hourStart.Add(time.Hour))
+	if len(hours) == 0 || !hours[0].PeriodStart.Equal(hourStart) {
+		return nil
+	}
+	return &hours[0]
+}
 
-	narrative := ""
-	tempMax := 20.0
-	tempMin := 10.0
-	haveMax := false
-	for _, fc := range forecasts["wu"] {
-		if fc.ValidDate.Format("2006-01-02") == todayStr {
-			if fc.Narrative.Valid {
-				narrative = fc.Narrative.String
+// nowInput builds the current-condition inputs from current data only: the
+// primary station's rain rate, its smoothed temperature, and the current BOM
+// hour's sky (and its temperature when the station has none). Forecast
+// narratives and the day's extremes are deliberately not inputs.
+func nowInput(primary *models.Observation, temp sql.NullFloat64, hour *models.ForecastPeriod) forecast.NowInput {
+	var in forecast.NowInput
+	if primary != nil && primary.PrecipRate.Valid && primary.PrecipRate.Float64 > 0 {
+		in.RainRateMMH = primary.PrecipRate.Float64
+	}
+	if temp.Valid {
+		in.Temp, in.HasTemp = temp.Float64, true
+	}
+	if hour != nil {
+		if c, ok := hour.Component(models.ForecastMetricTemperature); ok && c.Value.Valid && !in.HasTemp {
+			in.Temp, in.HasTemp = c.Value.Float64, true
+		}
+		if c, ok := hour.Component(models.ForecastMetricIcon); ok {
+			sky, known := forecast.SkyFromBOMIcon(c.TextValue.String)
+			if !known {
+				log.Printf("current condition: unknown BOM icon_descriptor %q, treating the sky as clear", c.TextValue.String)
 			}
-			if fc.TempMax.Valid {
-				tempMax = fc.TempMax.Float64
-				haveMax = true
-			}
-			if fc.TempMin.Valid {
-				tempMin = fc.TempMin.Float64
-			}
-			break
+			in.Sky = sky
 		}
 	}
-	if observedMax.Valid && forecast.GetTimeOfDay(now) == forecast.TimeDay && (!haveMax || observedMax.Float64 > tempMax) {
-		tempMax = observedMax.Float64
-	}
-
-	return forecast.CurrentCondition(narrative, tempMax, tempMin, rainRate)
+	return in
 }

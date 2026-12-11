@@ -273,6 +273,10 @@ func TestParseBOMHourlyAPIForecasts(t *testing.T) {
 	if !ok || !uv.Value.Valid || uv.Value.Float64 != 3 || uv.Unit.String != models.ForecastUnitIndex {
 		t.Fatalf("uv component = %+v, %v; want 3 index", uv, ok)
 	}
+	icon, ok := period.Component(models.ForecastMetricIcon)
+	if !ok || icon.TextValue.String != "shower" {
+		t.Fatalf("icon component = %+v, %v; want shower", icon, ok)
+	}
 }
 
 func TestParseBOMDailyAPIForecasts_WandiligongNullShortTextAndIconFallback(t *testing.T) {

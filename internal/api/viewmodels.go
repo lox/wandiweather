@@ -35,11 +35,11 @@ type CurrentData struct {
 	BaseCondition  forecast.WeatherCondition `json:"-"`
 	ConditionLabel string                    `json:"-"`
 	IsNight        bool                      `json:"-"`
-	WindDirCompass string  `json:"-"`
-	PrimaryElev    float64 `json:"-"`
-	HasPrecipRate  bool    `json:"-"`
-	PrecipRate     float64 `json:"-"`
-	HasAirWarning  bool    `json:"-"`
+	WindDirCompass string                    `json:"-"`
+	PrimaryElev    float64                   `json:"-"`
+	HasPrecipRate  bool                      `json:"-"`
+	PrecipRate     float64                   `json:"-"`
+	HasAirWarning  bool                      `json:"-"`
 }
 
 // MoonData contains moon phase information for display.
@@ -67,12 +67,30 @@ type TodayForecast struct {
 	PrecipAmount      float64
 	PrecipDisplay     string
 	Narrative         string
-	HasPrecip         bool
-	UVMax             *float64
-	UVCategory        string
-	UVStartTime       *time.Time
-	UVEndTime         *time.Time
-	Explanation       forecast.TempExplanation
+	// Period is which part of the day Narrative describes: "today",
+	// "rest_of_today" or "tonight"; PeriodLabel is its title.
+	Period      string
+	PeriodLabel string
+	// TonightLow and TomorrowHigh are set in the tonight period, from the
+	// same values as tomorrow in the 5-day outlook.
+	TonightLow   *float64
+	TomorrowHigh *float64
+	// PeriodPrecipChance is the highest BOM hourly rain chance tonight.
+	PeriodPrecipChance *int
+	HasPrecip          bool
+	UVMax              *float64
+	UVCategory         string
+	UVStartTime        *time.Time
+	UVEndTime          *time.Time
+	Explanation        forecast.TempExplanation
+}
+
+// TonightRainChance returns PeriodPrecipChance, or 0 without one.
+func (tf *TodayForecast) TonightRainChance() int {
+	if tf.PeriodPrecipChance == nil {
+		return 0
+	}
+	return *tf.PeriodPrecipChance
 }
 
 // TodayStats contains observed statistics for today.
@@ -170,6 +188,9 @@ type ForecastDay struct {
 	EffectiveMax       *float64 `json:"-"`
 	EffectivePrecipPct int64    `json:"-"`
 	HasPrecipChance    bool     `json:"-"`
+	// wuNightText marks today's WU narrative as WU's night text, which WU
+	// substitutes for the day part from mid-afternoon.
+	wuNightText bool
 }
 
 // ChartData contains data for the dashboard charts.

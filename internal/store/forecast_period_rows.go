@@ -151,6 +151,7 @@ var forecastMetricRules = map[string]forecastMetricRule{
 	models.ForecastMetricWindDir:      {text: true},
 	models.ForecastMetricUV:           {unit: models.ForecastUnitIndex, min: 0, hasMin: true},
 	models.ForecastMetricCloudCover:   {unit: models.ForecastUnitPercent, min: 0, max: 100, hasMin: true, hasMax: true},
+	models.ForecastMetricIcon:         {text: true},
 }
 
 func validateForecastPeriod(period models.ForecastPeriod) error {
@@ -388,4 +389,24 @@ func scanForecastPeriods(rows forecastPeriodRows) ([]models.ForecastPeriod, erro
 		results[index].Components = append(results[index].Components, component)
 	}
 	return results, rows.Err()
+}
+
+// ForecastPeriodKinds returns the kinds of period stored for a forecast row,
+// such as "day" and "night" for WU. WU's 5-day API drops day 0's day part
+// from mid-afternoon, leaving only "night".
+func (s *Store) ForecastPeriodKinds(forecastID int64) (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT period FROM forecast_periods WHERE forecast_id = ?`, forecastID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	kinds := make(map[string]bool)
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			return nil, err
+		}
+		kinds[kind] = true
+	}
+	return kinds, rows.Err()
 }

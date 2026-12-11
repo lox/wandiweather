@@ -10,6 +10,7 @@ import (
 	"github.com/lox/wandiweather/internal/emergency"
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/models"
+	"github.com/lox/wandiweather/internal/store"
 )
 
 var staleObservationThreshold = 60 * time.Minute
@@ -223,10 +224,9 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		}
 	}
 
-	data.BaseCondition = forecast.ConditionClearCool
+	data.BaseCondition = forecast.CurrentCondition(s.currentNowInput(data.Primary, now))
 	forecasts, err := s.latestFreshForecasts(now)
 	if err == nil {
-		data.BaseCondition = s.currentConditionFrom(forecasts, now)
 		correctionStats, _ := s.store.GetAllCorrectionStats()
 		nowcaster := forecast.NewNowcaster(s.store, s.loc)
 		biasCorrector := forecast.NewBiasCorrector(s.store)
@@ -327,7 +327,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			}
 
 			// Build narrative
-			day := &ForecastDay{Date: todayDate, WU: wuForecast, BOM: bomForecast}
+			day := &ForecastDay{Date: todayDate, WU: wuForecast, BOM: bomForecast, wuNightText: s.wuIsNightText(wuForecast)}
 			tf.PrecipDisplay = buildPrecipDisplay(day, s.freshPrecipLookup(now))
 			if tempResult.HaveMax {
 				day.DisplayMax = &tf.TempMax
@@ -335,7 +335,7 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 			if tempResult.HaveMin {
 				day.DisplayMin = &tf.TempMin
 			}
-			tf.Narrative = buildGeneratedNarrative(day)
+			s.setTodayPeriodNarrative(tf, day, forecasts, correctionStats, now)
 
 			data.TodayForecast = tf
 
@@ -394,9 +394,44 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 		data.FireDanger = fdr
 	}
 
-	data.ConditionLabel = currentConditionLabel(data.BaseCondition, smokeLevelFromReading(data.AirQuality), data.PrecipRate)
+	data.ConditionLabel = currentConditionLabel(data.BaseCondition, forecast.GetTimeOfDay(now), smokeLevelFromReading(data.AirQuality), data.PrecipRate)
 
 	return data, nil
+}
+
+// setTodayPeriodNarrative sets the Today card's period and its text: today's
+// forecast in the morning, the rest of today in the afternoon, and tonight
+// (sky and rain from the BOM hourly forecast, tonight's low and tomorrow's
+// high from the 5-day outlook) in the evening.
+func (s *Server) setTodayPeriodNarrative(tf *TodayForecast, day *ForecastDay, forecasts map[string][]models.Forecast, correctionStats map[string]map[string]map[int]*store.CorrectionStats, now time.Time) {
+	tf.Period = todayPeriod(now)
+	switch tf.Period {
+	case periodToday:
+		tf.Narrative = buildGeneratedNarrative(day)
+	case periodRestOfToday:
+		tf.Narrative = restOfTodayNarrative(day)
+	case periodTonight:
+		if tomorrow := buildForecastDayMap(forecasts, correctionStats, now)[now.AddDate(0, 0, 1).Format("2006-01-02")]; tomorrow != nil {
+			hi, lo, haveHi, haveLo := chooseTemps(tomorrow)
+			if haveLo {
+				tf.TonightLow = &lo
+			}
+			if haveHi {
+				tf.TomorrowHigh = &hi
+			}
+		}
+		summary, maxChance := tonightSummary(s.tonightHours(now), now, s.loc)
+		if maxChance >= 0 {
+			tf.PeriodPrecipChance = &maxChance
+		}
+		tf.Narrative = tonightNarrative(summary, tf.TonightLow)
+		if tf.Narrative == "" {
+			// Nothing describes tonight; keep describing the rest of today.
+			tf.Period = periodRestOfToday
+			tf.Narrative = restOfTodayNarrative(day)
+		}
+	}
+	tf.PeriodLabel = periodLabel(tf.Period)
 }
 
 // lightRainRateMMH is the upper bound of light rain (Bureau of Meteorology).
@@ -405,8 +440,9 @@ const lightRainRateMMH = 2.5
 // currentConditionLabel describes the sky now from the same inputs, in the
 // same precedence, as the condition key and conditionSFSymbol, so the label
 // never contradicts the icon. Rain is described from the station's rain rate
-// (mm/h). Forecast wording belongs on the Today card.
-func currentConditionLabel(cond forecast.WeatherCondition, smoke forecast.SmokeLevel, rainRate float64) string {
+// (mm/h). A clear sky reads "Clear" while the sun is down, without the
+// warm/cool wording. Forecast wording belongs on the Today card.
+func currentConditionLabel(cond forecast.WeatherCondition, tod forecast.TimeOfDay, smoke forecast.SmokeLevel, rainRate float64) string {
 	if rainRate > 0 {
 		switch {
 		case rainRate >= forecast.HeavyRainRateMMH:
@@ -418,6 +454,9 @@ func currentConditionLabel(cond forecast.WeatherCondition, smoke forecast.SmokeL
 	}
 	if smoke == forecast.SmokeVisible || smoke == forecast.SmokeDense {
 		return "Smoky"
+	}
+	if tod != forecast.TimeDay && (cond == forecast.ConditionClearWarm || cond == forecast.ConditionClearCool) {
+		return "Clear"
 	}
 	return conditionToReadable(cond)
 }
