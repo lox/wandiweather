@@ -202,9 +202,9 @@ type ChartData struct {
 
 // ChartSeries represents a single series in the chart.
 type ChartSeries struct {
-	Name  string    `json:"name"`
-	Data  []float64 `json:"data"`
-	Color string    `json:"color"`
+	Name  string     `json:"name"`
+	Data  []*float64 `json:"data"` // null where the station has no reading
+	Color string     `json:"color"`
 }
 
 // AirQualityChartData contains the 24-hour Ecowitt chart series.
@@ -224,10 +224,10 @@ type AccuracyData struct {
 	UniqueDays     int
 	History        []VerificationRow
 	ChartLabels    []string
-	ChartWUMax     []float64
-	ChartWUMin     []float64
-	ChartBOMMax    []float64
-	ChartBOMMin    []float64
+	ChartWUMax     []*float64
+	ChartWUMin     []*float64
+	ChartBOMMax    []*float64
+	ChartBOMMin    []*float64
 	LeadTimeData   []LeadTimeRow
 	RegimeStats    []RegimeRow
 	RainStats      []RainStatsDisplay

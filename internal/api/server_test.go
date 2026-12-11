@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +97,7 @@ func TestHealthEndpoint_DegradesWhenForecastIsStale(t *testing.T) {
 	// Open-Meteo hourly fetched at 00:00Z; WU daily fetched at 06:00Z with temp-only
 	// (no precip components, verifying LatestForecastFetch reads forecasts table too).
 	insertForecastFetch(t, s, "open_meteo_ecmwf_ifs", base, base.Add(time.Hour), 20)
+	insertForecastFetch(t, s, "open_meteo_gfs_seamless", base, base.Add(time.Hour), 20)
 	if err := s.InsertForecast(models.Forecast{
 		Source:        "wu",
 		FetchedAt:     base.Add(6 * time.Hour),
@@ -165,6 +168,16 @@ func TestHealthEndpoint_DegradesWhenForecastIsStale(t *testing.T) {
 	}
 	if code != http.StatusServiceUnavailable {
 		t.Fatalf("hourly-only stale: got %d, want 503", code)
+	}
+
+	// Refresh ECMWF too: GFS alone (the UV forecast's only source) is stale.
+	insertForecastFetch(t, s, "open_meteo_ecmwf_ifs", base.Add(12*time.Hour), base.Add(13*time.Hour), 20)
+	code, health = get()
+	if got := stale(health); !got["open_meteo_gfs_seamless"] || got["open_meteo_ecmwf_ifs"] || got["wu"] {
+		t.Fatalf("UV-only stale: stale = %v, want only open_meteo_gfs_seamless", got)
+	}
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("UV-only stale: got %d, want 503", code)
 	}
 }
 
@@ -370,6 +383,7 @@ func TestHealthEndpoint_IgnoresStaleAuxiliaryStation(t *testing.T) {
 	insertObservation(t, s, "PRIMARY", now.Add(-5*time.Minute), 12)
 	insertObservation(t, s, "AUX", now.Add(-2*time.Hour), 22)
 	insertForecastFetch(t, s, "open_meteo_ecmwf_ifs", now.Add(-4*time.Hour), now.Add(time.Hour), 20)
+	insertForecastFetch(t, s, "open_meteo_gfs_seamless", now.Add(-4*time.Hour), now.Add(time.Hour), 20)
 	insertForecastFetch(t, s, "wu", now.Add(-5*time.Hour), now.Add(time.Hour), 20)
 
 	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
@@ -1075,9 +1089,10 @@ func TestAccuracyPage_UsesBOMDailyAPIVerification(t *testing.T) {
 	if strings.Contains(body, "bom_daily_api") {
 		t.Fatalf("unexpected raw bom_daily_api source name in rendered /accuracy HTML")
 	}
-	// Chart series should include bom_daily_api D+1's max bias (1.5), not D+2 (4.5).
-	if !strings.Contains(body, `const bomData = ["1.5"];`) {
-		t.Fatalf("expected bomData chart series with bom_daily_api D+1 bias 1.5")
+	// Chart series should include bom_daily_api D+1's max bias (1.5), not D+2 (4.5),
+	// as a JSON number: a quoted "1.5" breaks the tooltip's toFixed.
+	if !strings.Contains(body, `const bomData = [1.5];`) {
+		t.Fatalf("expected bomData chart series [1.5] with bom_daily_api D+1 bias as a number")
 	}
 
 	// Verify /api/forecast BOMStats also uses bom_daily_api (avg of D+1 1.5 and D+2 4.5 = 3.0) rather than legacy bom (9.0).
@@ -2106,5 +2121,72 @@ func TestDebugEndpointsAreNotPublic(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Errorf("debug GET %s = %d, want 200", path, w.Code)
 		}
+	}
+}
+
+// Regression (QA, Dec 12): the 24h chart took its time axis from the first
+// station only, so after a gap in the primary's readings every other station
+// plotted against the wrong times. All stations now share one axis, with
+// null where a station has no reading.
+func TestChartPartial_StationsShareTimeAxis(t *testing.T) {
+	t.Parallel()
+	s, loc := setupTestStore(t)
+	for _, st := range []models.Station{
+		{StationID: "PRIMARY", Name: "Primary", ElevationTier: "valley_floor", IsPrimary: true, Active: true},
+		{StationID: "AUX", Name: "Aux", ElevationTier: "upper", Active: true},
+	} {
+		if err := s.UpsertStation(st); err != nil {
+			t.Fatalf("upsert %s: %v", st.StationID, err)
+		}
+	}
+	now := time.Date(2026, 12, 11, 22, 0, 0, 0, time.UTC)
+	t0 := now.Add(-time.Hour)
+	// Primary misses 21:10; Aux reports every 5 minutes, a few seconds off.
+	for i, temp := range []float64{10, 11, -1, 13} {
+		if temp >= 0 {
+			insertObservation(t, s, "PRIMARY", t0.Add(time.Duration(i)*5*time.Minute), temp)
+		}
+		insertObservation(t, s, "AUX", t0.Add(time.Duration(i)*5*time.Minute+20*time.Second), float64(20+i))
+	}
+
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+	srv.SetNowFunc(func() time.Time { return now })
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/chart", nil))
+	body := w.Body.String()
+	extract := func(name string, v any) {
+		t.Helper()
+		m := regexp.MustCompile(`const ` + name + ` = (.*);`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("no %s in chart partial:\n%s", name, body)
+		}
+		if err := json.Unmarshal([]byte(m[1]), v); err != nil {
+			t.Fatalf("decode %s %q: %v", name, m[1], err)
+		}
+	}
+	var labels []string
+	var series []struct {
+		Data []*float64 `json:"data"`
+	}
+	extract("tempLabels", &labels)
+	extract("tempSeries", &series)
+
+	if want := []string{"9:00 PM", "9:05 PM", "9:10 PM", "9:15 PM"}; strings.Join(labels, ",") != strings.Join(want, ",") {
+		t.Fatalf("labels = %v, want %v", labels, want)
+	}
+	show := func(d []*float64) []any {
+		out := make([]any, len(d))
+		for i, v := range d {
+			if v != nil {
+				out[i] = *v
+			}
+		}
+		return out
+	}
+	if got := fmt.Sprint(show(series[0].Data)); got != "[10 11 <nil> 13]" {
+		t.Errorf("primary = %s, want [10 11 <nil> 13]", got)
+	}
+	if got := fmt.Sprint(show(series[1].Data)); got != "[20 21 22 23]" {
+		t.Errorf("aux = %s, want [20 21 22 23] on the same times", got)
 	}
 }
