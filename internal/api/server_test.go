@@ -2089,3 +2089,22 @@ func TestFaviconAndTouchIconAssets(t *testing.T) {
 		}
 	}
 }
+
+// Metrics and pprof (heap dumps can hold API keys) are only on the private
+// DebugHandler, never on the public handler.
+func TestDebugEndpointsAreNotPublic(t *testing.T) {
+	st, loc := setupTestStore(t)
+	public := api.NewServer(st, "8080", loc, nil, t.TempDir()).Handler()
+	for _, path := range []string{"/metrics", "/debug/pprof/", "/debug/pprof/heap", "/debug/pprof/goroutine", "/debug/pprof/allocs"} {
+		w := httptest.NewRecorder()
+		public.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code == http.StatusOK {
+			t.Errorf("public GET %s = 200, want it absent", path)
+		}
+		w = httptest.NewRecorder()
+		api.DebugHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Errorf("debug GET %s = %d, want 200", path, w.Code)
+		}
+	}
+}

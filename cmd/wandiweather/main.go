@@ -27,6 +27,7 @@ import (
 var cli struct {
 	DB                     string `name:"db" default:"data/wandiweather.db" help:"Path to SQLite database."`
 	Port                   string `name:"port" default:"8080" env:"PORT" help:"HTTP server port."`
+	DebugAddr              string `name:"debug-addr" default:":9091" env:"DEBUG_ADDR" help:"Private listener for /metrics and /debug/pprof (never the public port); empty disables."`
 	NoPoll                 bool   `name:"no-poll" help:"Disable polling (server only, for local dev)."`
 	Once                   bool   `name:"once" help:"Ingest once and exit (for testing)."`
 	Backfill               bool   `name:"backfill" help:"Backfill 7-day observation history."`
@@ -250,6 +251,15 @@ func main() {
 		go scheduler.Run(ctx)
 	} else {
 		log.Println("polling disabled (--no-poll)")
+	}
+
+	if cli.DebugAddr != "" {
+		go func() {
+			log.Printf("starting metrics and pprof on %s", cli.DebugAddr)
+			if err := api.RunDebug(ctx, cli.DebugAddr); err != nil {
+				log.Printf("debug server: %v", err)
+			}
+		}()
 	}
 
 	log.Printf("starting server on :%s", cli.Port)
