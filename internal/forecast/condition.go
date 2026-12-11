@@ -227,85 +227,96 @@ func MoonDescription(phase MoonPhase) (name string, prompt string) {
 	}
 }
 
-// ExtractCondition determines the weather condition category from forecast data.
-// It considers the narrative text and temperature values to categorize the weather.
-func ExtractCondition(narrative string, tempMax, tempMin float64) WeatherCondition {
-	lower := strings.ToLower(narrative)
-
-	// Temperature extremes take priority
-	if tempMax >= 35 {
-		return ConditionHot
-	}
-	if tempMin <= 2 {
-		return ConditionFrost
-	}
-
-	// Storm conditions (highest priority weather)
-	if strings.Contains(lower, "thunder") || strings.Contains(lower, "storm") {
-		return ConditionStorm
-	}
-
-	// Rain conditions
-	if strings.Contains(lower, "heavy rain") {
-		return ConditionHeavyRain
-	}
-	if strings.Contains(lower, "rain") || strings.Contains(lower, "shower") ||
-		strings.Contains(lower, "drizzle") {
-		return ConditionLightRain
-	}
-
-	if sky := skyFromText(lower); sky != "" {
-		return sky
-	}
-
-	// Default to clear based on temperature
-	if tempMax >= 25 {
-		return ConditionClearWarm
-	}
-	return ConditionClearCool
-}
-
-// skyFromText returns the fog or cloud condition named in lowercased forecast
-// text, or "" when it names neither.
-func skyFromText(lower string) WeatherCondition {
-	if strings.Contains(lower, "fog") || strings.Contains(lower, "mist") ||
-		strings.Contains(lower, "haze") {
-		return ConditionFog
-	}
-	if strings.Contains(lower, "mostly cloudy") || strings.Contains(lower, "overcast") {
-		return ConditionMostlyCloudy
-	}
-	if strings.Contains(lower, "partly cloudy") || strings.Contains(lower, "mix of") {
-		return ConditionPartlyCloudy
-	}
-	return ""
-}
+// Thresholds for the current condition, applied to the current temperature,
+// never to the day's forecast or observed extremes.
+const (
+	// HotTempC is the temperature at or above which it is hot now.
+	HotTempC = 35.0
+	// FrostTempC is the screen temperature at or below which frost is likely.
+	FrostTempC = 2.0
+	// WarmTempC splits a clear sky into clear_warm and clear_cool.
+	WarmTempC = 25.0
+)
 
 // HeavyRainRateMMH is the station rain rate at which current rain counts as
 // heavy (the Bureau of Meteorology's heavy-rain intensity).
 const HeavyRainRateMMH = 7.6
 
-// CurrentCondition describes the weather now. Rain comes only from the
-// station's observed rain rate (mm/h): forecast text often describes later in
-// the day ("Showers late at night"), so its rain and storm wording falls back
-// to the sky it implies instead of reporting rain that isn't falling.
-func CurrentCondition(narrative string, tempMax, tempMin, rainRateMMH float64) WeatherCondition {
-	switch {
-	case rainRateMMH >= HeavyRainRateMMH:
-		return ConditionHeavyRain
-	case rainRateMMH > 0:
-		return ConditionLightRain
-	}
+// NowInput holds the current data that describes the weather now.
+type NowInput struct {
+	// RainRateMMH is the primary station's observed rain rate.
+	RainRateMMH float64
+	// Temp is the current temperature, smoothed over the last half hour so
+	// keys don't flap at the thresholds; HasTemp is false when unknown.
+	Temp    float64
+	HasTemp bool
+	// Sky is the cloud condition for the current hour (ConditionPartlyCloudy,
+	// ConditionMostlyCloudy or ConditionFog), or "" for a clear or unknown sky.
+	Sky WeatherCondition
+}
 
-	cond := ExtractCondition(narrative, tempMax, tempMin)
-	switch cond {
-	case ConditionStorm, ConditionHeavyRain, ConditionLightRain:
-		if sky := skyFromText(strings.ToLower(narrative)); sky != "" {
-			return sky
-		}
+// CurrentCondition describes the weather now. Rain comes only from the
+// station's rain rate, heat and frost only from the current temperature, and
+// the sky from the current hour's forecast sky (see SkyFromBOMIcon). Fog and
+// overcast win over frost: cloud cover prevents frost, and fog is what you see.
+func CurrentCondition(in NowInput) WeatherCondition {
+	switch {
+	case in.RainRateMMH >= HeavyRainRateMMH:
+		return ConditionHeavyRain
+	case in.RainRateMMH > 0:
+		return ConditionLightRain
+	case in.HasTemp && in.Temp >= HotTempC:
+		return ConditionHot
+	case in.Sky == ConditionFog, in.Sky == ConditionMostlyCloudy:
+		return in.Sky
+	case in.HasTemp && in.Temp <= FrostTempC:
+		return ConditionFrost
+	case in.Sky == ConditionPartlyCloudy:
+		return in.Sky
+	}
+	if in.HasTemp && in.Temp >= WarmTempC {
+		return ConditionClearWarm
+	}
+	return ConditionClearCool
+}
+
+// SkyFromBOMIcon maps a BOM hourly icon_descriptor to the sky it implies:
+// ConditionPartlyCloudy, ConditionMostlyCloudy, ConditionFog, or "" for a
+// clear sky. Rain and storm icons are a forecast for the hour, not
+// observed rain, so they only imply cloud. ok is false for an empty or
+// unknown icon.
+func SkyFromBOMIcon(icon string) (sky WeatherCondition, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(icon)) {
+	case "sunny", "clear", "mostly_sunny", "hazy", "wind", "windy", "dust", "dusty", "frost":
+		return "", true
+	case "partly_cloudy":
+		return ConditionPartlyCloudy, true
+	case "cloudy", "shower", "showers", "light_shower", "heavy_shower", "rain", "light_rain",
+		"storm", "storms", "snow", "cyclone", "tropicalcyclone":
+		return ConditionMostlyCloudy, true
+	case "fog":
+		return ConditionFog, true
+	}
+	return "", false
+}
+
+// Cloud cover (%) thresholds for SkyFromCloudCover.
+const (
+	MostlyCloudyCoverPct = 70.0
+	PartlyCloudyCoverPct = 30.0
+)
+
+// SkyFromCloudCover maps a model's hourly cloud cover (%) to a sky:
+// ConditionMostlyCloudy from 70%, ConditionPartlyCloudy from 30%, else ""
+// for clear. Cloud cover can't indicate fog.
+func SkyFromCloudCover(pct float64) WeatherCondition {
+	switch {
+	case pct >= MostlyCloudyCoverPct:
+		return ConditionMostlyCloudy
+	case pct >= PartlyCloudyCoverPct:
 		return ConditionPartlyCloudy
 	}
-	return cond
+	return ""
 }
 
 // ConditionWithTime combines a weather condition with time of day for cache keys.

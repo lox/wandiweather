@@ -1,6 +1,6 @@
 # Forecast System
 
-> **Last updated**: December 5, 2026
+> **Last updated**: December 6, 2026
 
 ## Sources
 
@@ -8,8 +8,8 @@
 |--------|----------|-------|
 | `wu` | Weather Underground | 5-day daily forecast (`Fetch5Day()`) |
 | `bom_daily_api` | Bureau of Meteorology API | 7-day daily forecast for Wandiligong (`r32wbd`); shown as `BOM` |
-| `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the hourly card and `/api/hourly` |
-| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | Shadow hourly forecasts, stored for comparison only. Includes hourly `cloud_cover` (%), collected to evaluate an hourly sky condition against IWANDI25 solar radiation |
+| `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the current sky and tonight's text. Stores each hour's `icon_descriptor`. Paused since BOM's API started returning 403 (Dec 9), so both fall back to Open-Meteo (see below) |
+| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | ECMWF IFS feeds the hourly card and `/api/hourly`, and its `cloud_cover` is the fallback current sky and tonight sky; UKMO is stored for comparison. Includes hourly `cloud_cover` (%), collected to evaluate an hourly sky condition |
 
 The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical rows remain in SQLite.
 
@@ -27,9 +27,44 @@ The same precedence applies to Today and Days 1-4. The preferred source is bias-
 
 Corrections applied:
 1. **Bias correction**: Historical verification stats adjust raw forecasts
-2. **Nowcasting** (day-0 only): Morning observations from primary station (IWANDI25) adjust max temp prediction
+2. **Nowcasting** (day-0 only, currently switched off by `nowcastEnabled` in `nowcast.go`): Morning observations from primary station (IWANDI25) adjust max temp prediction. Today's observed max always acts as a floor on the high.
 
-**Hidden explanation**: Click "Today's Forecast" header to see calculation details.
+**Hidden explanation**: Click "Bias calc" on the Today card to see calculation details.
+
+## Now vs forecast periods
+
+Two pieces of text are kept separate, as BOM, Apple and WU/TWC do. Daily forecast narratives are never parsed for the current condition.
+
+### Now (condition key, icon, label, banner and palette)
+
+Used by the web hero, `/api/widget` `condition`, `/api/current`, `/weather-image`, the OG image and the scheduler's banner pre-generation, all through one resolver (`nowInput` in `internal/api/handlers_images.go`, `forecast.CurrentCondition`). First match wins:
+
+| Step | Source | Result |
+|------|--------|--------|
+| Rain | IWANDI25 rain rate (fresh observation) | `heavy_rain` at 7.6 mm/h or more, else `light_rain` above 0 |
+| Heat | Current temperature 35° or more | `hot` |
+| Fog or overcast | Current hour of `bom_hourly_api` `icon_descriptor` | `fog`, or `mostly_cloudy` (cloudy, and rain/storm icons, which only imply cloud) |
+| Frost | Current temperature 2° or less (cloud prevents frost, so it ranks below fog and overcast) | `frost` |
+| Partly cloudy | Current BOM hour | `partly_cloudy`, otherwise clear |
+| Clear sky | Current temperature 25° or more | `clear_warm`, else `clear_cool` |
+
+- Current temperature is the mean of IWANDI25's readings over the last 30 minutes (so keys don't flap at 35°, 25° and 2°), falling back to its latest reading, then the BOM hourly temperature for this hour; never the day's max or min.
+- The latest BOM hourly fetch is used when it is under 24 hours old (each fetch covers about 3 days). Without one (as during the BOM outage since Dec 9), the current hour's `open_meteo_ecmwf_ifs` `cloud_cover` sets the sky: 70% or more is `mostly_cloudy`, 30–70% `partly_cloudy`. Cloud cover can't show fog. With neither, or with an unknown BOM icon (logged), the sky counts as clear.
+- Time of day is astronomical (solar elevation). While the sun is down a clear sky is labelled "Clear", without the warm/cool wording.
+- Keys stay within `{condition}_{dawn|day|dusk|night}_{smoke}` for the existing conditions, so no new banners or palettes are needed. `storm` is only reachable through the `?weather=` override.
+
+### Forecast period (Today card, `today.narrative`)
+
+| Period | When (local) | Text |
+|--------|--------------|------|
+| `today` | midnight to noon | BOM day-0 text (WU when it names storms), "High X°C, low Y°C." |
+| `rest_of_today` | noon to the evening switch | Same text, "High X°C." |
+| `tonight` | earlier of 6 PM and sunset, to midnight | "Tonight: " then sky and rain from the BOM hourly icons and chances until 6 AM, "Low Z°C." (shipped iOS builds show it untitled) |
+
+- Tonight's low and tomorrow's high are tomorrow's values from the 5-day outlook, so the card and the outlook agree. Tonight's sky and rain chance come from the same hourly source as the current sky (BOM, else Open-Meteo cloud cover and rain chance); the rain chance is the highest hourly chance until 6 AM; the text says "Chance of showers" from 30% and "Showers likely" from 60% ("storms" with a storm icon), with "later tonight" or "after midnight" when they start more than 2 hours away.
+- From mid-afternoon WU drops day 0's day part and returns its night text as the narrative. A WU row stored with a `night` period but no `day` period is treated as night text and ignored for today's text (Today card and the 5-day Today row).
+- Tonight's text drops whichever of the hourly summary or tomorrow's low is missing, and falls back to the rest-of-today text only when both are.
+- `/api/widget` `today` adds `period`, `period_label`, `tonight_low`, `tomorrow_high` and `period_precip_chance`; `forecast_min`/`forecast_max` stay today's. Shipped iOS builds show `today.narrative` verbatim (hourly card header, Live Activity rain subtitle fallback), so they switch to tonight's text without an update.
 
 Code: [`internal/api/current_data.go`](../internal/api/current_data.go) and [`internal/api/forecast_data.go`](../internal/api/forecast_data.go).
 

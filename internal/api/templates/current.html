@@ -123,10 +123,32 @@
         {{if .TodayForecast}}
         <div class="card today-card">
             <div class="card-head">
-                <span class="card-title">Today's Forecast</span>
+                <span class="card-title">{{if eq .TodayForecast.Period "today"}}Today's Forecast{{else}}{{.TodayForecast.PeriodLabel}}{{end}}</span>
                 <button type="button" id="bias-toggle-btn" class="text-btn" aria-expanded="false" aria-controls="forecast-explain" onclick="toggleBiasCalc()">Bias calc</button>
             </div>
             <div class="forecast-narrative">{{.TodayForecast.Narrative}}</div>
+            {{if eq .TodayForecast.Period "tonight"}}
+            <div class="forecast-range">
+                {{with .TodayForecast.TonightLow}}
+                <div class="range-item">
+                    <span class="range-value low">{{printf "%.0f" (deref .)}}°</span>
+                    <span class="range-label">Low tonight</span>
+                </div>
+                {{end}}
+                {{with .TodayForecast.TomorrowHigh}}
+                <div class="range-item">
+                    <span class="range-value high">{{printf "%.0f" (deref .)}}°</span>
+                    <span class="range-label">High tomorrow</span>
+                </div>
+                {{end}}
+                {{if gt .TodayForecast.TonightRainChance 10}}
+                <div class="range-item">
+                    <span class="range-value rain">{{.TodayForecast.TonightRainChance}}%</span>
+                    <span class="range-label">Rain tonight</span>
+                </div>
+                {{end}}
+            </div>
+            {{else}}
             <div class="forecast-range">
                 <div class="range-item">
                     <span class="range-value low">{{printf "%.0f" .TodayForecast.TempMin}}°</span>
@@ -143,6 +165,7 @@
                 </div>
                 {{end}}
             </div>
+            {{end}}
             <div id="forecast-explain" class="forecast-explanation">
                 <div class="explain-title">How this forecast is calculated</div>
                 <div class="explain-row">
