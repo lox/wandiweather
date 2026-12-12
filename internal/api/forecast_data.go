@@ -59,9 +59,10 @@ func (s *Server) buildForecastData(now time.Time, outlook *forecast.Outlook) *Fo
 	var days []ForecastDay
 	for i := 0; i < 5; i++ {
 		if day := outlook.Day(i); day != nil {
+			display, _ := day.Precip(precipLookup)
 			days = append(days, ForecastDay{
 				Day:                *day,
-				PrecipDisplay:      day.PrecipDisplay(precipLookup),
+				PrecipDisplay:      display,
 				GeneratedNarrative: day.Narrative(),
 			})
 		}

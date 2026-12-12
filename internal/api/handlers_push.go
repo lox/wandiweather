@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/lox/wandiweather/internal/apns"
 	"github.com/lox/wandiweather/internal/emergency"
+	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/store"
 )
 
@@ -321,25 +321,19 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 		UpdatedAt:   w.UpdatedAt,
 		Temp:        w.Current.Temp,
 		ValleyTemp:  w.Current.ValleyTemp,
-		PrecipRate:  w.Current.PrecipRate,
+		Gauge:       w.gauge,
 		PrecipToday: w.Current.PrecipToday,
-		IsRaining:   w.Current.IsRaining,
 	}
 	now := s.nowTime()
-	if observations, err := s.latestObservations(now); err == nil && observations.PrimaryID != "" {
-		id := observations.PrimaryID
-		if mm, _, ok, err := s.store.RainSince(id, now.Add(-apns.RecentRainWindow), now); err != nil {
-			log.Printf("apns: recent rain: %v", err)
-		} else if ok || mm > 0 {
-			// Without a baseline a positive amount is still a lower bound on
-			// the window's rain; an incomplete zero stays unknown.
-			snap.RecentRainMM = &mm
-			snap.RecentRainComplete = ok
-		}
-		if _, last, _, err := s.store.RainSince(id, now.Add(-3*time.Hour), now); err == nil && !last.IsZero() {
+	// Older tips supply the stopped-time label only. Never infer current
+	// rain from a jump across a long gap in the three-hour history.
+	if snap.LastRainAt == nil && w.primaryID != "" {
+		if _, _, last, _, err := s.store.RainSince(w.primaryID, now.Add(-3*time.Hour), now); err == nil && !last.IsZero() && now.Sub(last) >= forecast.RecentRainWindow {
 			snap.LastRainAt = &last
-			snap.LastRainLabel = strings.ToLower(last.In(s.loc).Format("3:04pm"))
 		}
+	}
+	if snap.LastRainAt != nil {
+		snap.LastRainLabel = strings.ToLower(snap.LastRainAt.In(s.loc).Format("3:04pm"))
 	}
 	if w.Today != nil {
 		snap.TodayPrecipChance = w.Today.PrecipChance

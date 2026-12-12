@@ -238,10 +238,6 @@ const (
 	WarmTempC = 25.0
 )
 
-// HeavyRainRateMMH is the station rain rate at which current rain counts as
-// heavy (the Bureau of Meteorology's heavy-rain intensity).
-const HeavyRainRateMMH = 7.6
-
 // NowInput holds the current data that describes the weather now.
 type NowInput struct {
 	// RainRateMMH is the primary station's observed rain rate.

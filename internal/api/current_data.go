@@ -270,9 +270,8 @@ func (s *Server) todayForecast(outlook *forecast.Outlook, now time.Time) *TodayF
 		NowcastApplied:    temps.NowcastApplied,
 		NowcastAdjustment: temps.NowcastAdjustment,
 		Explanation:       temps.Explanation,
-		PrecipAmount:      day.PrecipAmount(),
-		PrecipDisplay:     day.PrecipDisplay(s.freshPrecipLookup(now)),
 	}
+	tf.PrecipDisplay, tf.PrecipAmount = day.Precip(s.freshPrecipLookup(now))
 	if chance, ok := day.PrecipChance(); ok {
 		tf.PrecipChance = chance
 		tf.HasPrecip = chance > 10

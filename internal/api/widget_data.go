@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/lox/wandiweather/internal/forecast"
 )
 
 const (
@@ -17,6 +19,8 @@ const (
 // WidgetResponse is a compact, flat JSON payload tailored for native iOS/watchOS
 // apps, WidgetKit timelines, Live Activities, and Shortcuts.
 type WidgetResponse struct {
+	gauge      forecast.Gauge
+	primaryID  string
 	Location   string                `json:"location"`
 	UpdatedAt  time.Time             `json:"updated_at"`
 	Condition  WidgetCondition       `json:"condition"`
@@ -213,6 +217,8 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 	}
 
 	resp := &WidgetResponse{
+		gauge:     nowCond.Gauge,
+		primaryID: observations.PrimaryID,
 		Location:  "Wandiligong",
 		UpdatedAt: updatedAt,
 		Condition: WidgetCondition{
@@ -244,7 +250,7 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 		FeelsLike:      current.FeelsLike,
 		TempChangeRate: current.TempChangeRate,
 		WindDir:        current.WindDirCompass,
-		IsRaining:      current.HasPrecipRate,
+		IsRaining:      nowCond.IsRaining(),
 	}
 	if current.HasValleyTemp {
 		vt := current.ValleyTemp

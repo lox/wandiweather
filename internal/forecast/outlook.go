@@ -210,28 +210,21 @@ func (d *Day) PrecipChance() (int64, bool) {
 	return 0, false
 }
 
-// PrecipAmount is the day's rain amount in mm: BOM's, then WU's.
-func (d *Day) PrecipAmount() float64 {
-	if d.BOM != nil && d.BOM.PrecipAmount.Valid {
-		return d.BOM.PrecipAmount.Float64
-	}
-	if d.WU != nil && d.WU.PrecipAmount.Valid {
-		return d.WU.PrecipAmount.Float64
-	}
-	return 0
-}
-
 // PrecipRangeLookup finds the last BOM rain range forecast for a date.
 type PrecipRangeLookup interface {
 	GetLastForecastPrecipRange(source string, validDate time.Time) (string, error)
 }
 
-// PrecipDisplay is the day's rain amount for display: the live BOM range
+// Precip returns the day's display and numeric amount from the live BOM range
 // (e.g. "0–5mm"), then the last BOM range for the date, then WU's amount
 // from 0.5 mm. An explicit dry BOM range shows nothing.
-func (d *Day) PrecipDisplay(lookup PrecipRangeLookup) string {
+func (d *Day) Precip(lookup PrecipRangeLookup) (string, float64) {
 	if d.BOM != nil && d.BOM.PrecipRange.Valid {
-		return formatPrecipRange(d.BOM.PrecipRange.String)
+		label, amount := formatPrecipRange(d.BOM.PrecipRange.String)
+		if d.BOM.PrecipAmount.Valid {
+			amount = d.BOM.PrecipAmount.Float64
+		}
+		return label, amount
 	}
 	if lookup != nil {
 		source := models.SourceBOMDaily
@@ -242,38 +235,39 @@ func (d *Day) PrecipDisplay(lookup PrecipRangeLookup) string {
 			return formatPrecipRange(r)
 		}
 	}
-	if d.WU != nil && d.WU.PrecipAmount.Valid && d.WU.PrecipAmount.Float64 >= 0.5 {
-		return fmt.Sprintf("%.0fmm", d.WU.PrecipAmount.Float64)
+	if d.WU != nil && d.WU.PrecipAmount.Valid {
+		mm := d.WU.PrecipAmount.Float64
+		if mm >= 0.5 {
+			return fmt.Sprintf("%.0fmm", mm), mm
+		}
+		return "", mm
 	}
-	return ""
+	return "", 0
 }
 
 // formatPrecipRange converts BOM's "25 to 60 mm" to compact "25–60mm" and
 // omits zero-rain ranges such as "0 mm" or "0 to 0 mm".
-func formatPrecipRange(s string) string {
+func formatPrecipRange(s string) (string, float64) {
 	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
-		return ""
-	}
 	parts := strings.SplitN(trimmed, " to ", 2)
 	if len(parts) == 2 {
 		loStr := strings.TrimSpace(parts[0])
 		hiStr := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(parts[1]), "mm"))
-		if lo, err1 := strconv.ParseFloat(loStr, 64); err1 == nil {
-			if hi, err2 := strconv.ParseFloat(hiStr, 64); err2 == nil && lo <= 0 && hi <= 0 {
-				return ""
-			}
+		lo, err1 := strconv.ParseFloat(loStr, 64)
+		hi, err2 := strconv.ParseFloat(hiStr, 64)
+		if err1 == nil && err2 == nil && lo <= 0 && hi <= 0 {
+			return "", 0
 		}
-		return loStr + "–" + hiStr + "mm"
+		return loStr + "–" + hiStr + "mm", hi
 	}
 	valStr := strings.TrimSpace(strings.TrimSuffix(trimmed, "mm"))
 	if v, err := strconv.ParseFloat(valStr, 64); err == nil {
 		if v <= 0 {
-			return ""
+			return "", 0
 		}
-		return valStr + "mm"
+		return valStr + "mm", v
 	}
-	return trimmed
+	return trimmed, 0
 }
 
 // Condition is the day's condition text: WU's when it mentions storms or

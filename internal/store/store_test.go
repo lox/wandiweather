@@ -1314,11 +1314,11 @@ func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
 	insert(since.Add(10*time.Minute), 1.4)
 	insert(since.Add(15*time.Minute), 1.4)
 	// The increase between in-window readings is still reported as a lower bound.
-	if mm, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok || mm != 0 {
+	if mm, _, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok || mm != 0 {
 		t.Fatalf("RainSince without baseline: mm=%v ok=%v err=%v, want 0, false", mm, ok, err)
 	}
 	insert(since.Add(18*time.Minute), 1.5)
-	if mm, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok || mm < 0.099 || mm > 0.101 {
+	if mm, _, _, ok, err := store.RainSince("IWANDI25", since, until); err != nil || ok || mm < 0.099 || mm > 0.101 {
 		t.Fatalf("RainSince without baseline: mm=%v ok=%v err=%v, want 0.1, false", mm, ok, err)
 	}
 
@@ -1329,11 +1329,11 @@ func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
 	insert(since.Add(20*time.Minute), 1.6)
 	insert(since.Add(25*time.Minute), 0.2)
 	// Readings stop 20 minutes before the end: the window isn't complete.
-	if _, _, ok, err := store.RainSince("IWANDI25", since, until.Add(20*time.Minute)); err != nil || ok {
+	if _, _, _, ok, err := store.RainSince("IWANDI25", since, until.Add(20*time.Minute)); err != nil || ok {
 		t.Fatalf("RainSince with stale endpoint: ok=%v err=%v, want ok=false", ok, err)
 	}
 	insert(until.Add(time.Minute), 9.9) // after the window, ignored
-	mm, last, ok, err := store.RainSince("IWANDI25", since, until)
+	mm, _, last, ok, err := store.RainSince("IWANDI25", since, until)
 	if err != nil || !ok {
 		t.Fatalf("RainSince: ok=%v err=%v", ok, err)
 	}
@@ -1344,5 +1344,12 @@ func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
 	// 1.2 -> 1.4 -> 1.6 is 0.4 mm, plus 0.2 mm after the reset.
 	if mm < 0.599 || mm > 0.601 {
 		t.Fatalf("RainSince = %.3f mm, want 0.6", mm)
+	}
+	// The next report after a 30-minute outage still measures 5 mm, but
+	// cannot tell us whether any of it fell in the last 15 minutes.
+	reconnected := until.Add(31 * time.Minute)
+	insert(reconnected, 14.9)
+	if mm, gap, last, ok, err := store.RainSince("IWANDI25", until.Add(time.Minute), reconnected); err != nil || !ok || mm != 5 || gap != 5 || !last.IsZero() {
+		t.Fatalf("reconnection: mm=%v last=%v ok=%v err=%v", mm, last, ok, err)
 	}
 }
