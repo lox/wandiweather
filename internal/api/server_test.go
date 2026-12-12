@@ -2010,6 +2010,10 @@ func TestPrivacyAndSupportPages(t *testing.T) {
 			path:     "/support",
 			contains: []string{"WandiWeather Support", "lachlan@ljd.cc", "Bureau of Meteorology", "VicEmergency", "unofficial"},
 		},
+		{
+			path:     "/app",
+			contains: []string{"WandiWeather for iPhone", "apps.apple.com/au/app/wandiweather/id6840286923", `content="app-id=6840286923"`, "/app/valley.jpg"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -2090,7 +2094,7 @@ func TestFaviconAndTouchIconAssets(t *testing.T) {
 		`href="/favicon.ico"`,
 		`href="/apple-touch-icon.png"`,
 	}
-	for _, page := range []string{"/", "/accuracy", "/data", "/privacy", "/support"} {
+	for _, page := range []string{"/", "/accuracy", "/data", "/privacy", "/support", "/app"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, page, nil))
 		if rec.Code != http.StatusOK {

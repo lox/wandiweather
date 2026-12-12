@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WandiWeather for iPhone</title>
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon-32x32.png" sizes="32x32" type="image/png">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta name="theme-color" content="{{.Palette.Background}}">
+    <meta name="apple-itunes-app" content="app-id=6840286923">
+    <meta name="description" content="Wandiligong's valley weather on your iPhone: widgets, Live Activities for fire, rain, smoke and frost, and bias-corrected local forecasts.">
+    <meta property="og:title" content="WandiWeather for iPhone">
+    <meta property="og:description" content="Wandiligong's valley weather on your iPhone: widgets, Live Activities and local forecasts.">
+    <meta property="og:image" content="https://wandiweather.com/og-image">
+    <meta property="og:url" content="https://wandiweather.com/app">
+    <script>
+        // Light or dark chrome from the palette's luminance, as on the main page.
+        (function() {
+            var hex = '{{.Palette.Background}}'.replace('#', '');
+            var c = [0, 2, 4].map(function(i) { return parseInt(hex.substr(i, 2), 16) / 255; });
+            if (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] < 0.45) {
+                document.documentElement.dataset.surface = 'dark';
+            }
+        })();
+    </script>
+    <style>
+        :root {
+            --bg: {{.Palette.Background}};
+            --p-card: {{.Palette.Card}};
+            --accent: {{.Palette.Accent}};
+            --accent-alt: {{.Palette.AccentAlt}};
+            --text: {{.Palette.Text}};
+            --text-muted: {{.Palette.TextMuted}};
+            --card: rgb(255 255 255 / 0.58);
+            --card-border: rgb(20 28 38 / 0.10);
+            --rim-top: rgb(255 255 255 / 0.92);
+            --rim-bottom: rgb(20 28 38 / 0.08);
+            --card-shadow: rgb(0 0 0 / 0.07);
+            --scrim-0: 0.24; --scrim-1: 0.14; --scrim-2: 0.28;
+        }
+        :root[data-surface="dark"] {
+            --text: #f8fafc;
+            --text-muted: rgb(255 255 255 / 0.68);
+            --card: color-mix(in srgb, var(--p-card) 46%, transparent);
+            --card-border: rgb(255 255 255 / 0.12);
+            --rim-top: rgb(255 255 255 / 0.24);
+            --rim-bottom: rgb(255 255 255 / 0.05);
+            --card-shadow: rgb(0 0 0 / 0.20);
+            --scrim-0: 0.34; --scrim-1: 0.16; --scrim-2: 0.30;
+            color-scheme: dark;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { background: var(--bg); }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            color: var(--text);
+            line-height: 1.45;
+            overflow-x: clip;
+        }
+        a { color: var(--accent); text-decoration: none; }
+        @media (hover: hover) { a:hover { text-decoration: underline; } }
+
+        .sky {
+            position: absolute;
+            inset: 0 0 auto 0;
+            height: max(560px, 70svh);
+            overflow: hidden;
+            z-index: 0;
+            background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 55%, var(--bg)), var(--bg));
+        }
+        .sky img { width: 100%; height: 100%; object-fit: cover; object-position: center 40%; }
+        .sky::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(to bottom,
+                rgb(0 0 0 / var(--scrim-0)) 0%,
+                rgb(0 0 0 / var(--scrim-1)) 22%,
+                rgb(0 0 0 / var(--scrim-2)) 48%,
+                color-mix(in srgb, var(--bg) 86%, transparent) 80%,
+                var(--bg) 98%);
+        }
+        .page { position: relative; z-index: 1; max-width: 1040px; margin: 0 auto; padding: 0 16px 40px; }
+
+        .topbar { display: flex; justify-content: space-between; align-items: center; height: 56px; }
+        .glass-btn {
+            display: inline-flex;
+            align-items: center;
+            height: 36px;
+            padding: 0 14px;
+            border-radius: 999px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: #fff;
+            background: rgb(0 0 0 / 0.26);
+            box-shadow: inset 0 0 0 0.75px rgb(255 255 255 / 0.28);
+            -webkit-backdrop-filter: blur(12px);
+            backdrop-filter: blur(12px);
+        }
+        .glass-btn:hover { text-decoration: none; }
+
+        .hero { text-align: center; color: #fff; padding: 24px 0 40px; text-shadow: 0 1px 10px rgb(0 0 0 / 0.35); }
+        .app-icon {
+            width: 96px;
+            height: 96px;
+            border-radius: 22px;
+            box-shadow: 0 0 0 0.75px rgb(255 255 255 / 0.35), 0 10px 30px rgb(0 0 0 / 0.35);
+        }
+        .hero h1 { font-size: 2.1rem; font-weight: 700; letter-spacing: -0.02em; margin-top: 16px; }
+        .hero p { font-size: 1.08rem; font-weight: 500; max-width: 30rem; margin: 6px auto 0; text-wrap: balance; }
+        .get { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 22px; text-shadow: none; }
+        .badge-link { display: inline-block; line-height: 0; border-radius: 9px; }
+        .badge { height: 54px; width: auto; }
+        .qr-card {
+            display: none;
+            align-items: center;
+            gap: 12px;
+            padding: 8px 14px 8px 8px;
+            border-radius: 16px;
+            background: rgb(0 0 0 / 0.34);
+            box-shadow: inset 0 0 0 0.75px rgb(255 255 255 / 0.26);
+            -webkit-backdrop-filter: blur(14px);
+            backdrop-filter: blur(14px);
+            font-size: 0.8rem;
+            font-weight: 500;
+            text-align: left;
+        }
+        .qr { width: 76px; height: 76px; padding: 6px; background: #fff; border-radius: 10px; display: block; }
+        @media (min-width: 780px) { .qr-card { display: flex; } }
+        .hero .avail {
+            display: inline-block;
+            font-size: 0.78rem;
+            font-weight: 600;
+            margin-top: 14px;
+            padding: 5px 12px;
+            border-radius: 999px;
+            text-shadow: none;
+            background: rgb(0 0 0 / 0.40);
+            box-shadow: inset 0 0 0 0.75px rgb(255 255 255 / 0.26);
+            -webkit-backdrop-filter: blur(14px);
+            backdrop-filter: blur(14px);
+        }
+
+        .shots {
+            display: flex;
+            gap: 14px;
+            overflow-x: auto;
+            scroll-snap-type: x mandatory;
+            padding: 6px 2px 18px;
+            scrollbar-width: none;
+        }
+        .shots::-webkit-scrollbar { display: none; }
+        .shots figure { flex: 0 0 auto; scroll-snap-align: center; text-align: center; }
+        .shots img {
+            display: block;
+            width: min(62vw, 236px);
+            height: auto;
+            aspect-ratio: 598 / 1300;
+            border-radius: 28px;
+            box-shadow: 0 0 0 0.75px var(--card-border), 0 10px 28px var(--card-shadow);
+            background: var(--p-card);
+        }
+        .shots figcaption { font-size: 0.8rem; color: var(--text-muted); margin-top: 8px; }
+        @media (min-width: 1000px) { .shots { justify-content: center; overflow: visible; } }
+
+        .features {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 14px;
+            margin-top: 18px;
+        }
+        .card {
+            background: var(--card);
+            -webkit-backdrop-filter: blur(26px) saturate(1.5);
+            backdrop-filter: blur(26px) saturate(1.5);
+            border-radius: 22px;
+            padding: 16px;
+            box-shadow: inset 0 1px 0 var(--rim-top), inset 0 0 0 0.75px var(--rim-bottom), 0 6px 14px var(--card-shadow);
+        }
+        .card h2 { font-size: 1rem; font-weight: 600; margin-bottom: 4px; }
+        .card p { font-size: 0.9rem; color: var(--text-muted); text-wrap: pretty; }
+        .foot { text-align: center; font-size: 0.78rem; color: var(--text-muted); margin-top: 28px; line-height: 1.7; }
+    </style>
+</head>
+<body>
+    <div class="sky" aria-hidden="true">
+        <picture>
+            <source media="(max-aspect-ratio: 4/5)" sizes="100vw" srcset="/weather-image?shape=portrait&amp;format=jpg&amp;w=640 640w, /weather-image?shape=portrait&amp;format=jpg&amp;w=1024 1024w">
+            <img alt="" sizes="max(100vw, 120svh)" srcset="/weather-image?format=jpg&amp;w=640 640w, /weather-image?format=jpg&amp;w=1024 1024w, /weather-image?format=jpg&amp;w=1536 1536w" src="/weather-image?format=jpg&amp;w=1024">
+        </picture>
+    </div>
+    <div class="page">
+        <div class="topbar">
+            <a class="glass-btn" href="/">‹ Wandiligong now</a>
+        </div>
+
+        <section class="hero">
+            <img class="app-icon" src="/apple-touch-icon.png" width="96" height="96" alt="WandiWeather app icon">
+            <h1>WandiWeather for iPhone</h1>
+            <p>The valley's weather on your Home Screen, Lock Screen and Dynamic Island.</p>
+            <div class="get">
+                <a class="badge-link" href="https://apps.apple.com/au/app/wandiweather/id6840286923" target="_blank" rel="noopener">{{template "appstore-badge"}}</a>
+                <div class="qr-card">{{template "appstore-qr"}}<span>Scan with your<br>iPhone camera</span></div>
+            </div>
+            <p class="avail">Free · iPhone with iOS 18 or later · App Store in Australia</p>
+        </section>
+
+        <div class="shots">
+            <figure><img src="/app/valley.jpg" alt="Valley screen: temperature over the watercolour sky, hourly chart and 5-day forecast" loading="lazy" width="598" height="1300"><figcaption>Live valley conditions</figcaption></figure>
+            <figure><img src="/app/forecast.jpg" alt="Forecast and instruments: air quality, wind compass, rainfall, humidity and moon" loading="lazy" width="598" height="1300"><figcaption>Forecast and instruments</figcaption></figure>
+            <figure><img src="/app/watches.jpg" alt="Watches screen with a rain watch Live Activity on the Lock Screen" loading="lazy" width="598" height="1300"><figcaption>Watches and Live Activities</figcaption></figure>
+            <figure><img src="/app/widgets.jpg" alt="Widget gallery: Home Screen, Lock Screen and StandBy widgets" loading="lazy" width="598" height="1300"><figcaption>Widgets</figcaption></figure>
+        </div>
+
+        <div class="features">
+            <article class="card">
+                <h2>Widgets everywhere</h2>
+                <p>Home Screen, Lock Screen and StandBy widgets. The medium widget switches between hourly, valley and 3-day views.</p>
+            </article>
+            <article class="card">
+                <h2>Watches that wake you</h2>
+                <p>Live Activities for VicEmergency alerts and Total Fire Bans, rain, smoke and overnight frost, on the Lock Screen and Dynamic Island.</p>
+            </article>
+            <article class="card">
+                <h2>Tuned to Wandiligong</h2>
+                <p>The same station readings and bias-corrected forecasts as this site, with valley inversion tracking and the UV forecast.</p>
+            </article>
+        </div>
+
+        <p class="foot">WandiWeather is an unofficial community app. Always follow <a href="https://emergency.vic.gov.au" target="_blank" rel="noopener">VicEmergency</a> for warnings.<br><a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/">Back to the weather</a></p>
+    </div>
+</body>
+</html>
