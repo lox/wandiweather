@@ -46,8 +46,9 @@ func (d *DailyJobs) RunAll(forDate time.Time) error {
 		errs = append(errs, fmt.Errorf("verification: %w", err))
 	}
 
-	if err := d.logHourlyShadow(forDate); err != nil {
-		log.Printf("daily: hourly shadow error: %v", err)
+	if err := d.verifyHourly(forDate); err != nil {
+		log.Printf("daily: hourly verification error: %v", err)
+		errs = append(errs, fmt.Errorf("hourly verification: %w", err))
 	}
 
 	corrector := forecast.NewBiasCorrector(d.store)
@@ -82,9 +83,7 @@ func (d *DailyJobs) RunAll(forDate time.Time) error {
 	return nil
 }
 
-// Replay yesterday from the archive without writing experimental corrections
-// into the verification tables used by the public forecast.
-func (d *DailyJobs) logHourlyShadow(date time.Time) error {
+func (d *DailyJobs) verifyHourly(date time.Time) error {
 	primary, err := d.store.GetPrimaryStation()
 	if err != nil {
 		return err
@@ -100,6 +99,13 @@ func (d *DailyJobs) logHourlyShadow(date time.Time) error {
 	if err != nil {
 		return fmt.Errorf("observations: %w", err)
 	}
+	if err := d.logHourlyShadow(primary.StationID, day, start, end, obs); err != nil {
+		log.Printf("daily: hourly shadow error: %v", err)
+	}
+	return d.store.RecordHourlyActuals(primary.StationID, forecast.HourlyActuals(day, obs))
+}
+
+func (d *DailyJobs) logHourlyShadow(station string, day, start, end time.Time, obs []store.TemperatureReading) error {
 	ec, err := d.store.TemperatureRuns(models.SourceOpenMeteoECMWF, start, end)
 	if err != nil {
 		return fmt.Errorf("ECMWF: %w", err)
@@ -111,11 +117,11 @@ func (d *DailyJobs) logHourlyShadow(date time.Time) error {
 	short, long := forecast.HourlyShadow(day, obs, ec, uk)
 	logScore := func(lead string, s forecast.ShadowScore) {
 		if s.Count == 0 {
-			log.Printf("daily: hourly shadow date=%s station=%s lead=%s pairs=0", day.Format(time.DateOnly), primary.StationID, lead)
+			log.Printf("daily: hourly shadow date=%s station=%s lead=%s pairs=0", day.Format(time.DateOnly), station, lead)
 			return
 		}
 		n := float64(s.Count)
-		log.Printf("daily: hourly shadow date=%s station=%s lead=%s pairs=%d MAE_C ecmwf=%.3f ukmo=%.3f local_ecmwf=%.3f local_ukmo=%.3f blend=%.3f", day.Format(time.DateOnly), primary.StationID, lead, s.Count, s.RawEC/n, s.RawUK/n, s.LocalEC/n, s.LocalUK/n, s.Blend/n)
+		log.Printf("daily: hourly shadow date=%s station=%s lead=%s pairs=%d MAE_C ecmwf=%.3f ukmo=%.3f local_ecmwf=%.3f local_ukmo=%.3f blend=%.3f capped=%.3f", day.Format(time.DateOnly), station, lead, s.Count, s.RawEC/n, s.RawUK/n, s.LocalEC/n, s.LocalUK/n, s.Blend/n, s.Capped/n)
 	}
 	logScore("1-3h", short)
 	logScore("4-24h", long)

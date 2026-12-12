@@ -18,7 +18,7 @@ const (
 	// SourceOpenMeteoECMWF is Open-Meteo's ECMWF IFS hourly model, the live
 	// hourly source.
 	SourceOpenMeteoECMWF = "open_meteo_ecmwf_ifs"
-	// SourceOpenMeteoUKMO is Open-Meteo's UKMO seamless hourly model (shadow).
+	// SourceOpenMeteoUKMO contributes to the local hourly temperature blend.
 	SourceOpenMeteoUKMO = "open_meteo_ukmo_seamless"
 	// SourceOpenMeteoGFS is Open-Meteo's NOAA GFS model, fetched only for
 	// hourly UV index: the other models return no UV.

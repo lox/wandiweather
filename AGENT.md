@@ -75,6 +75,8 @@ Each concept is computed in one place; every surface (web page, `/api/*`, widget
 |---------|------|
 | Source and location identifiers | `internal/models/sources.go` |
 | Station readings for a request (primary, staleness, today's stats) | `internal/api/observations.go` (`stationObservations`) |
+| Live hourly temperature | `internal/forecast/hourly.go` (`HourlyModel.Temperature`) blends ECMWF and UKMO. `applyLocalHourly` in `internal/api/local_hourly.go` keeps raw ECMWF when the blend is unavailable. |
+| Served hourly forecasts | `Server.recordHourly` in `internal/api/local_hourly.go` records responses for verification. `internal/forecast/hourly_shadow.go` replays models separately. |
 | Daily outlook: source precedence for temps, rain chance, rain amount and text; today's high/low; tonight's low and tomorrow's high | `internal/forecast/outlook.go` (`BuildOutlook`, built once per request by `Server.buildOutlook`) |
 | Today's high/low rule (bias correction, observed floor/ceiling) | `internal/forecast/todaytemps.go` (`ComputeTodayTemps`, called only by `BuildOutlook`) |
 | Today card period and tonight's hourly summary | `todayPeriod` and `tonightSummary` in `internal/api/forecast_data.go`. Never parse the narrative for current conditions. |
@@ -93,7 +95,9 @@ Each concept is computed in one place; every surface (web page, `/api/*`, widget
 | Table | Purpose |
 |-------|---------|
 | `observations` | PWS readings with `obs_type` and `quality_flags` for ML filtering |
-| `forecasts` | WU, BOM and Open-Meteo forecasts with `source` and `location_id` |
+| `forecasts` | WU and BOM daily forecasts with `source` and `location_id` |
+| `forecast_periods` | Open-Meteo and BOM hourly forecasts and day/night periods |
+| `displayed_hourly_temperatures` | First served temperature per station, issue hour and target, raw ECMWF and observed temperature |
 | `daily_summaries` | Computed daily stats with regime flags |
 | `forecast_verification` | Bias tracking per forecast |
 | `ingest_runs` | Audit trail for all API fetches |
@@ -127,7 +131,7 @@ Forecast fetching uses `robfig/cron` for fixed-time collection (Melbourne timezo
 | 5pm  | Evening update |
 | 11pm | Night update |
 | 6am  | Daily jobs (summaries, verification) |
-| :20 hourly | Open-Meteo ECMWF (hourly), UKMO (comparison) and GFS (UV), stored once per new model run |
+| :20 hourly | Open-Meteo ECMWF and UKMO (live temperature blend), GFS (UV), stored once per new model run |
 
 Observations poll every 5 minutes. Alerts and fire danger poll every 5 minutes (VicEmergency events feed, North East district).
 

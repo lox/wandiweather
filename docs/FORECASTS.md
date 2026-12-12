@@ -1,8 +1,12 @@
 # Forecast System
 
-The hourly curve and daily outlook answer different questions. **Hourly** shows raw ECMWF temperatures at each hour and rain in three-hour windows. **Daily** estimates the high and low using local bias corrections and, for today, station readings. The hourly peak can therefore differ from the Today high.
+The hourly curve and daily outlook answer different questions. **Hourly** predicts the temperature at each hour and rain in three-hour windows. **Daily** estimates the high and low independently, so the hourly peak can differ from the Today high.
 
-The [hourly experiment](#accuracy) tests whether correcting ECMWF and UKMO against `IWANDI25` improves the forecast. Neither the local corrections nor the blend changes the hourly card, app or widgets.
+## Hourly temperatures
+
+The website, app and widgets use the same [local blend](../internal/forecast/hourly.go) through 24 hours ahead. Each model learns its typical error at each Melbourne hour from the last 30 days at `IWANDI25`. For the first four hours, the difference between the latest reading and each corrected curve fades linearly to zero. We average the two estimates and limit the change to ±4°C from ECMWF. Feels-like shifts by the same amount. Rain, wind and humidity stay on ECMWF.
+
+Each hour falls back to raw ECMWF if either run is older than 14 hours, a model value is missing or there are fewer than three paired samples for the hour. Leads under four hours also need a reading no older than ten minutes. `/api/hourly` keeps its base `source`; both it and `/api/widget` mark blended points with `temp_source: "local_blend"`. Set `DISABLE_LOCAL_HOURLY=1` and restart to restore raw ECMWF without stopping the [daily replay](#accuracy).
 
 ## Sources
 
@@ -11,7 +15,7 @@ The [hourly experiment](#accuracy) tests whether correcting ECMWF and UKMO again
 | `wu` | Weather Underground | 5-day daily forecast (`Fetch5Day()`) |
 | `bom_daily_api` | Bureau of Meteorology API | 7-day daily forecast for Wandiligong (`r32wbd`); shown as `BOM` |
 | `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the current sky and tonight's text. Stores each hour's `icon_descriptor`. Paused since BOM's API started returning 403 (Dec 9), so both fall back to Open-Meteo (see below) |
-| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | ECMWF IFS feeds the hourly card and `/api/hourly`, and its `cloud_cover` is the fallback current sky and tonight sky; UKMO is stored for comparison. Includes hourly `cloud_cover` (%), collected to evaluate an hourly sky condition |
+| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | ECMWF IFS supplies the hourly baseline and fallback cloud cover for now and tonight. UKMO contributes to the temperature blend. |
 | `open_meteo_gfs_seamless` | Open-Meteo (NOAA GFS) | Hourly `uv_index` only, with 24 past hours so today is whole; the only UV forecast while BOM is paused. `forecast.DailyUVFromHours` turns it into each day's UV max, category and sun-protection times (where the curve crosses UV 3). A fresh BOM daily row's own UV still wins (`dayUV` in `internal/api/forecast_sources.go`) |
 
 The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical rows remain in SQLite.
@@ -89,12 +93,15 @@ Pushes, previews and pins use [the same server-built content](../internal/apns/p
 
 Live accuracy is on `/accuracy`, which compares WU and BOM (`bom_daily_api`) at D+1 against the primary station.
 
-The 6 am daily job also replays yesterday's hourly temperatures in Melbourne time. Search the logs for `daily: hourly shadow`. Each line reports the number of matched issue/target pairs and mean absolute error in °C for raw ECMWF and UKMO, each locally corrected model and their equal blend. The 1–3 and 4–24 hour groups overlap in target hours. Zero pairs means no comparison was possible. These scores stay in logs and never change the public forecast.
+For hourly verification, [`recordHourly`](../internal/api/local_hourly.go) records temperatures actually served by the site, `/api/hourly` and `/api/widget` after a successful GET. [`RecordHourly`](../internal/store/displayed_hourly.go) keeps the first value per station, issue hour and target alongside raw ECMWF and whether the blend applied. This measures what people saw separately from the model replay below.
+
+The 6 am job replays yesterday's hourly temperatures in Melbourne time. Search for `daily: hourly shadow` in the logs. Each line reports matched issue/target pairs and mean absolute error in °C for raw ECMWF and UKMO, each locally corrected model, their equal blend and the blend capped at ±4°C from ECMWF. The 1–3 and 4–24 hour groups overlap in target hours. Zero pairs means no comparison was possible.
 
 At each issue hour, [the replay](../internal/forecast/hourly_shadow.go) uses the latest fetch from each model (maximum age 14 hours). It learns each model's average error at each local hour over the preceding 30 days, requiring three samples available by issue time. Only the 1–3 hour forecasts need a current primary station reading (maximum age 10 minutes). The remaining difference from the station fades to zero at four hours. Verification uses the nearest clean instant reading within five minutes of the target.
 
 ## Database Tables
 
+- `displayed_hourly_temperatures` - First recorded temperature per station, issue hour and target, alongside raw ECMWF. The daily job fills in the observed temperature unless the forecast was issued within five minutes of the target or no clean reading was available.
 - `forecasts` - Raw daily forecast data with `source` column (`wu`, `bom_daily_api`, legacy `bom`)
 - `forecast_periods` - Provider-neutral hourly and day/night forecast periods (BOM hourly, Open-Meteo)
 - `forecast_verification` - Compares forecasts to actual observations

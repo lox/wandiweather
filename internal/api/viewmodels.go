@@ -140,6 +140,7 @@ type ForecastData struct {
 
 // HourlyForecastData contains upcoming hourly forecast points for Wandiligong.
 type HourlyForecastData struct {
+	sample       hourlySample
 	Source       string                `json:"source"`
 	LocationID   string                `json:"location_id"`
 	LocationName string                `json:"location_name"`
@@ -154,6 +155,7 @@ type HourlyForecastPoint struct {
 	Time              time.Time  `json:"time"`
 	IsNight           bool       `json:"is_night"`
 	Temp              *float64   `json:"temp,omitempty"`
+	TempSource        string     `json:"temp_source,omitempty"`
 	FeelsLike         *float64   `json:"feels_like,omitempty"`
 	Dewpoint          *float64   `json:"dewpoint,omitempty"`
 	Humidity          *int       `json:"humidity,omitempty"`

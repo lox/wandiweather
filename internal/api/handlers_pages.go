@@ -12,10 +12,12 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
-func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) {
+func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) bool {
 	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
 		log.Printf("template %s error: %v", name, err)
+		return false
 	}
+	return true
 }
 
 func (s *Server) resolvePalette(r *http.Request) forecast.Palette {
@@ -173,13 +175,15 @@ func (s *Server) handleForecastPartial(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHourlyPartial(w http.ResponseWriter, r *http.Request) {
-	hourly, err := s.getHourlyForecastData(s.nowTime(), defaultHourlyForecastHours)
+	hourly, err := s.getHourlyForecastData(s.nowTime(), defaultHourlyForecastHours, true)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	view := buildHourlyPartialData(hourly)
-	s.renderTemplate(w, "hourly.html", view)
+	if s.renderTemplate(w, "hourly.html", view) {
+		s.recordHourly(w, r, hourly.sample)
+	}
 }
 
 func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
