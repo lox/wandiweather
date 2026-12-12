@@ -46,6 +46,10 @@ func (d *DailyJobs) RunAll(forDate time.Time) error {
 		errs = append(errs, fmt.Errorf("verification: %w", err))
 	}
 
+	if err := d.logHourlyShadow(forDate); err != nil {
+		log.Printf("daily: hourly shadow error: %v", err)
+	}
+
 	corrector := forecast.NewBiasCorrector(d.store)
 	if err := corrector.ComputeStats(30); err != nil {
 		log.Printf("daily: correction stats error: %v", err)
@@ -75,6 +79,46 @@ func (d *DailyJobs) RunAll(forDate time.Time) error {
 	if len(errs) > 0 {
 		return fmt.Errorf("daily jobs had %d errors", len(errs))
 	}
+	return nil
+}
+
+// Replay yesterday from the archive without writing experimental corrections
+// into the verification tables used by the public forecast.
+func (d *DailyJobs) logHourlyShadow(date time.Time) error {
+	primary, err := d.store.GetPrimaryStation()
+	if err != nil {
+		return err
+	}
+	if primary == nil {
+		return fmt.Errorf("no primary station")
+	}
+	day := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, date.Location())
+	// Include the previous day's issues, their 30-day history and one
+	// extra day for the fetch and observation preceding the first hour.
+	start, end := day.Add(-32*24*time.Hour), day.AddDate(0, 0, 1)
+	obs, err := d.store.TemperatureReadings(primary.StationID, start, end)
+	if err != nil {
+		return fmt.Errorf("observations: %w", err)
+	}
+	ec, err := d.store.TemperatureRuns(models.SourceOpenMeteoECMWF, start, end)
+	if err != nil {
+		return fmt.Errorf("ECMWF: %w", err)
+	}
+	uk, err := d.store.TemperatureRuns(models.SourceOpenMeteoUKMO, start, end)
+	if err != nil {
+		return fmt.Errorf("UKMO: %w", err)
+	}
+	short, long := forecast.HourlyShadow(day, obs, ec, uk)
+	logScore := func(lead string, s forecast.ShadowScore) {
+		if s.Count == 0 {
+			log.Printf("daily: hourly shadow date=%s station=%s lead=%s pairs=0", day.Format(time.DateOnly), primary.StationID, lead)
+			return
+		}
+		n := float64(s.Count)
+		log.Printf("daily: hourly shadow date=%s station=%s lead=%s pairs=%d MAE_C ecmwf=%.3f ukmo=%.3f local_ecmwf=%.3f local_ukmo=%.3f blend=%.3f", day.Format(time.DateOnly), primary.StationID, lead, s.Count, s.RawEC/n, s.RawUK/n, s.LocalEC/n, s.LocalUK/n, s.Blend/n)
+	}
+	logScore("1-3h", short)
+	logScore("4-24h", long)
 	return nil
 }
 
