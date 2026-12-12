@@ -110,9 +110,10 @@ func replay(start, end time.Time, obs []store.TemperatureReading, ec, uk []store
 				continue
 			}
 			raw := e[target.UTC()]
+			displayed, uncapped := local.blend(raw)
 			visit(store.HourlyCheck{
 				Issued: issue, Observed: sql.NullFloat64{Float64: actual, Valid: true},
-				DisplayedTemperature: store.DisplayedTemperature{Target: target, ECMWF: raw, Displayed: local.capped(raw), Blended: true},
+				DisplayedTemperature: store.DisplayedTemperature{Target: target, ECMWF: raw, Displayed: displayed, Blended: true, Uncapped: uncapped},
 			}, u[target.UTC()], local)
 		}
 	}

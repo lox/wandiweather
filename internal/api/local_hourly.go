@@ -102,8 +102,8 @@ func (s *Server) applyLocalHourly(now time.Time, data *HourlyForecastData, point
 			continue
 		}
 		raw := *p.Temp
-		temp, ok := model.Temperature(p.Time)
-		if ok {
+		temp, uncapped := model.Temperature(p.Time)
+		if uncapped != nil {
 			p.Temp = &temp
 			p.TempSource = localBlend
 			// Preserve ECMWF's wind and humidity contribution to apparent temperature.
@@ -123,7 +123,7 @@ func (s *Server) applyLocalHourly(now time.Time, data *HourlyForecastData, point
 			}
 		}
 		if p.Time.After(now) {
-			data.sample.points = append(data.sample.points, store.DisplayedTemperature{Target: p.Time, ECMWF: raw, Displayed: *p.Temp, Blended: ok})
+			data.sample.points = append(data.sample.points, store.DisplayedTemperature{Target: p.Time, ECMWF: raw, Displayed: *p.Temp, Blended: uncapped != nil, Uncapped: uncapped})
 		}
 	}
 }

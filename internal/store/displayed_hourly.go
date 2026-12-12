@@ -14,7 +14,7 @@ type HourlyCheck struct {
 
 // HourlyChecks includes pending targets from recent issues for coverage counts.
 func (s *Store) HourlyChecks(station string, start time.Time) ([]HourlyCheck, error) {
-	rows, err := s.db.Query(`SELECT issued_at, target, ecmwf, displayed, blended, observed
+	rows, err := s.db.Query(`SELECT issued_at, target, ecmwf, displayed, blended, observed, uncapped
 		FROM displayed_hourly_temperatures WHERE station_id = ? AND target >= ?
 		ORDER BY target, issue_hour`, station, start.UTC())
 	if err != nil {
@@ -24,7 +24,7 @@ func (s *Store) HourlyChecks(station string, start time.Time) ([]HourlyCheck, er
 	var checks []HourlyCheck
 	for rows.Next() {
 		var c HourlyCheck
-		if err := rows.Scan(&c.Issued, &c.Target, &c.ECMWF, &c.Displayed, &c.Blended, &c.Observed); err != nil {
+		if err := rows.Scan(&c.Issued, &c.Target, &c.ECMWF, &c.Displayed, &c.Blended, &c.Observed, &c.Uncapped); err != nil {
 			return nil, err
 		}
 		checks = append(checks, c)
@@ -37,6 +37,7 @@ type DisplayedTemperature struct {
 	Target           time.Time
 	ECMWF, Displayed float64
 	Blended          bool
+	Uncapped         *float64 // nil for raw fallbacks and forecasts recorded before migration 35
 }
 
 // RecordHourly keeps the first forecast per issue hour and target, independent
@@ -48,14 +49,14 @@ func (s *Store) RecordHourly(station string, issue time.Time, points []Displayed
 	}
 	defer tx.Rollback()
 	stmt, err := tx.Prepare(`INSERT INTO displayed_hourly_temperatures
-		(station_id, issue_hour, issued_at, target, ecmwf, displayed, blended)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(station_id, target, issue_hour) DO NOTHING`)
+		(station_id, issue_hour, issued_at, target, ecmwf, displayed, blended, uncapped)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(station_id, target, issue_hour) DO NOTHING`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, p := range points {
-		if _, err := stmt.Exec(station, issue.UTC().Truncate(time.Hour), issue.UTC(), p.Target.UTC(), p.ECMWF, p.Displayed, p.Blended); err != nil {
+		if _, err := stmt.Exec(station, issue.UTC().Truncate(time.Hour), issue.UTC(), p.Target.UTC(), p.ECMWF, p.Displayed, p.Blended, p.Uncapped); err != nil {
 			return err
 		}
 	}

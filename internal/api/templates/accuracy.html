@@ -160,6 +160,8 @@
             <div class="head"><h2>{{template "icon" "calendar"}} A day in detail</h2>{{template "score-source" $}}</div>
             <div class="nav"><button aria-label="Previous day" id="prev">‹</button><b id="date"></b><button aria-label="Next day" id="next">›</button></div>
             <p class="headline" id="peak-result"></p>
+            <small id="peak-rise"></small>
+            <small id="peak-limit"></small>
             <div class="key"><span class="station">Station</span><span>Local blend</span><span class="raw">Raw ECMWF</span></div>
             <div id="curve"></div>
         </section>
@@ -184,7 +186,7 @@
             <small>1–3 hours: {{.Short.Days}} days · 4–24 hours: {{.Long.Days}} days</small>
             <progress aria-label="Days covered in both lead ranges" value="{{if lt .Short.Days .Long.Days}}{{.Short.Days}}{{else}}{{.Long.Days}}{{end}}" max="7"></progress>
             <small>Peak checks: {{len (index .Peaks 7)}} at 7 AM, {{len (index .Peaks 14)}} at 2 PM. We show averages after 14 days per issue time.</small>
-            <details><summary>What we can’t tell yet</summary><small>Wet and cloudy nights need separate checks. We also don’t save the uncapped blend, so we can’t tell how much the 4° limit helped or hurt forecasts people saw.</small></details>
+            <details><summary>How we check the 4° limit</summary><small>The local blend stays within 4° of ECMWF each hour. We also calculate the peak without that limit. Only days with both complete curves count. Older served forecasts don’t have the unlimited curve.</small></details>
         </section>
         {{end}}
     </div>

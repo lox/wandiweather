@@ -47,7 +47,7 @@ type HourlyModel struct {
 // time, interpolating so the morning warming trend isn't applied twice.
 func (c HourlyCalibration) Model(issue time.Time, obs []store.TemperatureReading, ec, uk map[time.Time]float64) HourlyModel {
 	m := HourlyModel{cal: c, issue: issue, ec: ec, uk: uk}
-	now, ok := stationTemp(obs, issue, issue, 10*time.Minute)
+	now, ok := IssueTemperature(obs, issue)
 	if !ok {
 		return m
 	}
@@ -99,17 +99,21 @@ func (m *HourlyModel) local(target time.Time) (temperatures, bool) {
 	return p, true
 }
 
-// Temperature returns the equal blend bounded to ±4°C around ECMWF. Callers
-// retain the original ECMWF value when either input is unavailable.
-func (m *HourlyModel) Temperature(target time.Time) (float64, bool) {
-	p, ok := m.local(target)
-	if !ok {
-		return 0, false
-	}
-	return p.capped(m.ec[target.UTC()]), true
+// IssueTemperature is the fresh station reading available when the forecast was made.
+func IssueTemperature(obs []store.TemperatureReading, issue time.Time) (float64, bool) {
+	return stationTemp(obs, issue, issue, 10*time.Minute)
 }
 
-func (p temperatures) capped(raw float64) float64 {
-	blend := (p.ec + p.uk) / 2
-	return max(raw-4, min(raw+4, math.Round(blend*10)/10))
+// Temperature returns the displayed and unlimited blends, or nil for a raw fallback.
+func (m *HourlyModel) Temperature(target time.Time) (displayed float64, uncapped *float64) {
+	p, ok := m.local(target)
+	if !ok {
+		return 0, nil
+	}
+	return p.blend(m.ec[target.UTC()])
+}
+
+func (p temperatures) blend(raw float64) (float64, *float64) {
+	uncapped := math.Round((p.ec+p.uk)/2*10) / 10
+	return max(raw-4, min(raw+4, uncapped)), &uncapped
 }

@@ -99,6 +99,18 @@
         el('next').disabled = i === days.length-1;
         el('date').textContent = `${dayLabel(d.Date)} · ${d.Issued} forecast`;
         el('peak-result').textContent = `Station ${temp(d.actual)} at ${time(d.minute)}. Blend ${temp(d.blend)} at ${clock(d.bHour)}, ECMWF ${temp(d.raw)} at ${clock(d.rHour)}.`;
+        const rise = peak => temp(Math.max(0, peak-d.AtIssue));
+        el('peak-rise').textContent = d.AtIssue == null ? '' :
+            `Rise from ${temp(d.AtIssue)} at ${d.Issued} to the peak after 3 PM: ${rise(d.blend)} forecast, ${rise(d.actual)} observed.`;
+        let limit = '';
+        if (d.changed) {
+            const result = d.effect === 0 ? 'Both forecasts missed by the same amount.' :
+                `The limit made the forecast ${temp(Math.abs(d.effect))} ${d.effect > 0 ? 'closer to' : 'further from'} the station high.`;
+            limit = `Without the 4° limit: ${temp(d.UncappedPeak)}. ${result}`;
+        } else if (d.UncappedPeak != null) {
+            limit = 'The 4° limit left the peak unchanged.';
+        }
+        el('peak-limit').textContent = limit;
         el('peak-list').querySelectorAll('button').forEach((button,j)=>button.setAttribute('aria-pressed',j===i));
         const first = d.Curve[0][0];
         const ticks = d.Curve.flatMap(([h],j)=>j%3===0 ? [[j,clock(h)]] : []);
@@ -120,6 +132,8 @@
             [d.minute,d.actual] = maxPoint(d.Trace,1);
             [d.bHour,d.blend] = maxPoint(d.Curve,1);
             [d.rHour,,d.raw] = maxPoint(d.Curve,2);
+            d.changed = d.UncappedPeak != null && Math.abs(d.blend-d.UncappedPeak) >= .05;
+            if (d.changed) d.effect = +(Math.abs(d.UncappedPeak-d.actual)-Math.abs(d.blend-d.actual)).toFixed(1);
         }
         const mean = f => days.reduce((sum,d)=>sum+f(d),0)/days.length;
         const within = days.filter(d=>Math.abs(d.blend-d.actual)<=2).length;
@@ -132,6 +146,13 @@
              <small>Average peak bias: blend ${bias(mean(d=>d.blend-d.actual))}, ECMWF ${bias(mean(d=>d.raw-d.actual))}. Average timing: blend ${timing('bHour')}, ECMWF ${timing('rHour')}.</small>` :
             `<p>${days.length} of 14 days checked. Select a day to see its curve.</p>`;
         const errors = days.flatMap(d=>[d.blend-d.actual,d.raw-d.actual]);
+        const paired = days.filter(d=>d.UncappedPeak != null);
+        if (paired.length) {
+            const changed = paired.filter(d=>d.changed);
+            const better = changed.filter(d=>d.effect>0).length;
+            const worse = changed.filter(d=>d.effect<0).length;
+            summary.innerHTML += `<small>The 4° limit changed the peak on ${changed.length} of ${paired.length} days: ${better} closer, ${worse} further away, ${changed.length-better-worse} tied.</small>`;
+        }
         const min = Math.min(-1,...errors), max = Math.max(1,...errors);
         const pos = v => (v-min)/(max-min)*100;
         summary.innerHTML += '<small>Left of the station mark is too cold. Solid dots show the blend, rings show ECMWF.</small>';

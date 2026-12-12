@@ -99,6 +99,8 @@ Pushes, previews and pins use [the same server-built content](../internal/apns/p
 
 Peak comparisons require a single issue with every forecast hour from 9 am (7 am issue) or 3 pm (2 pm issue) through 8 pm. The station trace runs through 8:59 pm. Days with gaps over 30 minutes or more than 15 minutes missing at either end are excluded. Served peak averages need 14 complete days per issue time.
 
+At 2 pm we measure additional warming to the 3–8:59 pm peak relative to the latest clean station temperature available at issue (at most ten minutes old). A cooler peak counts as zero warming. To check the ±4°C limit, we take the maximum of each complete curve separately, since limiting one hour can move the peak. We compare absolute errors to the station high. Raw fallbacks and older served rows have no uncapped value and never count as unchanged.
+
 For hourly verification, [`recordHourly`](../internal/api/local_hourly.go) samples eligible future temperatures up to 24 hours ahead from successful GET responses on the site, `/api/hourly` and `/api/widget`. `DISABLE_LOCAL_HOURLY=1` disables sampling as well as blending. [`RecordHourly`](../internal/store/displayed_hourly.go) keeps the first value per station, issue hour and target alongside raw ECMWF and whether the blend applied. This measures what people saw separately from the model replay below.
 
 The 6 am job replays yesterday's hourly temperatures in Melbourne time. Search for `daily: hourly shadow` in the logs. Each line reports matched issue/target pairs and mean absolute error in °C for raw ECMWF and UKMO, each locally corrected model, their equal blend and the blend capped at ±4°C from ECMWF. The 1–3 and 4–24 hour groups overlap in target hours. Zero pairs means no comparison was possible.
