@@ -377,6 +377,9 @@ func TestRainContentStateDescribesNowFromGaugeHistory(t *testing.T) {
 		{"between tips is still raining", func(s *WeatherSnapshot) {
 			s.RecentRainMM, s.LastRainAt = f(0.2), at(10*time.Minute)
 		}, "Light rain · 0.4 mm/h", "Forecast to ease around 7am", "0.4mm/h", "cloud.drizzle.fill", false},
+		{"a fresh tip excludes the outage accumulation", func(s *WeatherSnapshot) {
+			s.RecentRainMM, s.UndatedMM, s.LastRainAt = f(4.2), 4, at(5*time.Minute)
+		}, "Light rain · 0.4 mm/h", "Forecast to ease around 7am", "0.4mm/h", "cloud.drizzle.fill", false},
 		{"instant rate above smoothed rate wins", func(s *WeatherSnapshot) {
 			s.PrecipRate, s.RecentRainMM, s.LastRainAt = f(9.1), f(1.0), at(0)
 		}, "Heavy rain · 9.1 mm/h", "Forecast to ease around 7am", "9.1mm/h", "cloud.heavyrain.fill", false},

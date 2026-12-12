@@ -13,6 +13,7 @@ const (
 type Gauge struct {
 	PrecipRate         *float64
 	RecentRainMM       *float64
+	UndatedMM          float64 // part of RecentRainMM accumulated across gaps
 	RecentRainComplete bool
 	LastRainAt         *time.Time
 }
@@ -41,7 +42,11 @@ func (g Gauge) WatchRate() float64 {
 // open without making the current condition rainy.
 func (g Gauge) RainNow(now time.Time) (float64, bool) {
 	if g.instant() > 0 || (g.LastRainAt != nil && now.Sub(*g.LastRainAt) <= 15*time.Minute) {
-		return max(g.instant(), g.WatchRate()), true
+		rate := g.instant()
+		if g.RecentRainMM != nil {
+			rate = max(rate, (*g.RecentRainMM-g.UndatedMM)/RecentRainWindow.Hours())
+		}
+		return rate, true
 	}
 	return 0, false
 }

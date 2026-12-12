@@ -420,13 +420,14 @@ func (s *Server) rainGauge(primary *models.Observation, now time.Time) forecast.
 		return g
 	}
 	g.PrecipRate = nullFloatPtr(primary.PrecipRate)
-	mm, last, complete, err := s.store.RainSince(primary.StationID, now.Add(-forecast.RecentRainWindow), now)
+	mm, gap, last, complete, err := s.store.RainSince(primary.StationID, now.Add(-forecast.RecentRainWindow), now)
 	if err != nil {
 		log.Printf("recent rain: %v", err)
 		return g
 	}
 	if complete || mm > 0 {
 		g.RecentRainMM, g.RecentRainComplete = &mm, complete
+		g.UndatedMM = gap
 	}
 	if !last.IsZero() {
 		g.LastRainAt = &last
