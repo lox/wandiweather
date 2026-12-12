@@ -56,6 +56,7 @@ type LiveActivityRecord struct {
 	StartedAt           time.Time
 	LastPushedAt        *time.Time
 	ConditionClearSince *time.Time
+	TokenRejectedAt     *time.Time
 	EndedAt             *time.Time
 }
 
@@ -107,6 +108,13 @@ func (s *Store) UpsertPushDevice(d PushDevice) error {
 	return nil
 }
 
+// DefaultPushDevice also supplies previews before the first registration.
+func DefaultPushDevice(id string) PushDevice {
+	return PushDevice{DeviceID: id, RainEnabled: true, RainThresholdMMH: 1,
+		SmokeEnabled: true, SmokeThresholdPM25: 25, EmergencyEnabled: true,
+		EmergencyRadiusKM: 25, FrostThresholdC: 2, FrostMode: "frost"}
+}
+
 // ApplyPushDevicePatch atomically creates or updates a push device in a transaction,
 // enforcing maxDevices on newly inserted device IDs and preserving omitted fields.
 func (s *Store) ApplyPushDevicePatch(p PushDevicePatch, maxDevices int) (*PushDevice, error) {
@@ -149,18 +157,7 @@ func (s *Store) ApplyPushDevicePatch(p PushDevicePatch, maxDevices int) (*PushDe
 				return nil, ErrDeviceCapReached
 			}
 		}
-		dev = PushDevice{
-			DeviceID:           p.DeviceID,
-			RainEnabled:        true,
-			RainThresholdMMH:   1.0,
-			SmokeEnabled:       true,
-			SmokeThresholdPM25: 25.0,
-			EmergencyEnabled:   true,
-			EmergencyRadiusKM:  25.0,
-			FrostEnabled:       false,
-			FrostThresholdC:    2.0,
-			FrostMode:          "frost",
-		}
+		dev = DefaultPushDevice(p.DeviceID)
 	case nil:
 		dev.Sandbox = sandbox != 0
 		dev.RainEnabled = rainOn != 0
@@ -380,6 +377,7 @@ func (s *Store) TryMarkLiveActivityStarting(deviceID, eventKind string, now time
 			origin = 'auto',
 			state = 'starting',
 			started_at = excluded.started_at,
+			token_rejected_at = NULL,
 			last_pushed_at = excluded.last_pushed_at,
 			condition_clear_since = NULL,
 			ended_at = NULL
@@ -438,12 +436,38 @@ func (s *Store) ClearLiveActivityClearSince(deviceID, eventKind, expectedToken s
 
 // EndLiveActivityIfTokenMatches transitions an active row to 'ended' only when
 // its token still matches expectedToken, preventing stale workers from clobbering a new token.
-func (s *Store) EndLiveActivityIfTokenMatches(deviceID, eventKind, expectedToken string, endedAt time.Time) error {
-	_, err := s.db.Exec(`
+func (s *Store) EndLiveActivityIfTokenMatches(deviceID, eventKind, expectedToken string, endedAt time.Time) (bool, error) {
+	result, err := s.db.Exec(`
 		UPDATE live_activities
 		SET state = 'ended', activity_token = '', condition_clear_since = NULL, ended_at = ?
 		WHERE device_id = ? AND event_kind = ? AND state != 'ended' AND activity_token = ?
 	`, endedAt.UTC(), deviceID, eventKind, expectedToken)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// RejectActivityToken leaves the clear timer and start identity intact while
+// ActivityKit delivers a replacement. Never retire a concurrently rotated token.
+func (s *Store) RejectActivityToken(rec LiveActivityRecord, now time.Time) error {
+	_, err := s.db.Exec(`UPDATE live_activities SET token_rejected_at = ?
+		WHERE device_id = ? AND event_kind = ? AND state = 'active' AND activity_token = ? AND token_rejected_at IS NULL`,
+		now.UTC(), rec.DeviceID, rec.EventKind, rec.ActivityToken)
+	return err
+}
+
+// UpdateStartedActivity scopes callbacks to the reservation sent in the APNs
+// attributes. A replacement of the same kind has a different started_at.
+func (s *Store) UpdateStartedActivity(deviceID, kind string, started time.Time, token string, now time.Time) error {
+	if token == "" {
+		_, err := s.db.Exec(`UPDATE live_activities SET state='ended', ended_at=?, activity_token='', condition_clear_since=NULL
+			WHERE device_id=? AND event_kind=? AND origin='auto' AND started_at=? AND state!='ended'`, now.UTC(), deviceID, kind, started.UTC())
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE live_activities SET state='active', activity_token=?, token_rejected_at=NULL
+		WHERE device_id=? AND event_kind=? AND origin='auto' AND started_at=? AND state!='ended' AND activity_token!=?`, token, deviceID, kind, started.UTC(), token)
 	return err
 }
 
@@ -519,6 +543,7 @@ func (s *Store) SetLiveActivityToken(deviceID, eventKind, token, explicitOrigin 
 		VALUES (?, ?, ?, ?, 'active', ?, ?, NULL, NULL)
 		ON CONFLICT(device_id, event_kind) DO UPDATE SET
 			activity_token = excluded.activity_token,
+			token_rejected_at = CASE WHEN live_activities.activity_token = excluded.activity_token THEN live_activities.token_rejected_at END,
 			origin = CASE
 				WHEN ? = 'manual' THEN 'manual'
 				WHEN live_activities.state != 'ended' THEN live_activities.origin
@@ -536,6 +561,11 @@ func (s *Store) SetLiveActivityToken(deviceID, eventKind, token, explicitOrigin 
 	return tx.Commit()
 }
 
+// DismissManualActivity cannot clear an automatic replacement that has not reached the phone yet.
+func (s *Store) DismissManualActivity(deviceID, kind string, now time.Time) error {
+	return s.recordDismissal(deviceID, kind, "manual", now)
+}
+
 // MarkLiveActivityDismissed records a user dismissal so the server stops
 // sending updates and honors the cooldown window. If eventKind is empty, marks
 // all active/starting activities for that device ended.
@@ -551,16 +581,21 @@ func (s *Store) MarkLiveActivityDismissed(deviceID, eventKind string, now time.T
 		`, now.UTC(), deviceID)
 		return err
 	}
+	return s.recordDismissal(deviceID, eventKind, "auto", now)
+}
+
+func (s *Store) recordDismissal(deviceID, eventKind, origin string, now time.Time) error {
 	_, err := s.db.Exec(`
 		INSERT INTO live_activities (device_id, event_kind, activity_token, origin, state, started_at, ended_at)
-		SELECT ?, ?, '', 'auto', 'ended', ?, ?
+		SELECT ?, ?, '', ?, 'ended', ?, ?
 		WHERE EXISTS (SELECT 1 FROM push_devices WHERE device_id = ?)
 		ON CONFLICT(device_id, event_kind) DO UPDATE SET
 			state = 'ended',
 			activity_token = '',
 			ended_at = excluded.ended_at,
 			condition_clear_since = NULL
-	`, deviceID, eventKind, now.UTC(), now.UTC(), deviceID)
+		WHERE excluded.origin != 'manual' OR origin = 'manual' OR state = 'ended'
+	`, deviceID, eventKind, origin, now.UTC(), now.UTC(), deviceID)
 	return err
 }
 
@@ -568,7 +603,7 @@ func (s *Store) MarkLiveActivityDismissed(deviceID, eventKind string, now time.T
 func (s *Store) ListLiveActivitiesForDevice(deviceID string) ([]LiveActivityRecord, error) {
 	rows, err := s.db.Query(`
 		SELECT device_id, event_kind, activity_token, origin, state,
-		       started_at, last_pushed_at, condition_clear_since, ended_at
+		       started_at, last_pushed_at, condition_clear_since, ended_at, token_rejected_at
 		FROM live_activities
 		WHERE device_id = ?
 		ORDER BY event_kind
@@ -584,7 +619,7 @@ func (s *Store) ListLiveActivitiesForDevice(deviceID string) ([]LiveActivityReco
 		var lastPushed, clearSince, endedAt sql.NullTime
 		if err := rows.Scan(
 			&r.DeviceID, &r.EventKind, &r.ActivityToken, &r.Origin, &r.State,
-			&r.StartedAt, &lastPushed, &clearSince, &endedAt,
+			&r.StartedAt, &lastPushed, &clearSince, &endedAt, &r.TokenRejectedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan live activity: %w", err)
 		}

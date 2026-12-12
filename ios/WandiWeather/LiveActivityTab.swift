@@ -5,7 +5,7 @@ struct WatchesTab: View {
     @State private var previewKind: WandiWeatherActivityAttributes.EventKind?
 
     private var selectedPreviewKind: WandiWeatherActivityAttributes.EventKind {
-        previewKind ?? store.activeActivityKind ?? store.weather.recommendedLiveActivityKind
+        previewKind ?? store.activeActivityKind ?? store.recommendedWatch ?? .rain
     }
 
     var body: some View {
@@ -134,10 +134,8 @@ struct WatchesTab: View {
     // MARK: - Wallpaper-Framed Lock Screen Preview
 
     private func lockScreenPreviewCard(w: WidgetResponse, theme: AtmosphericTheme) -> some View {
-        let (attrs, state) = w.liveActivityPayload(
-            for: selectedPreviewKind,
-            source: store.apnsServerConfigured == true ? "apns" : "local"
-        )
+        let attrs = WandiWeatherActivityAttributes(location: w.location, eventKind: selectedPreviewKind)
+        let state = store.watchContent(for: selectedPreviewKind)
 
         return ZStack {
             WatercolorBackdropView(

@@ -99,16 +99,20 @@ type pushRegisterRequest struct {
 }
 
 type pushActivityTokenRequest struct {
-	DeviceID      string `json:"device_id"`
-	EventKind     string `json:"event_kind"`
-	ActivityToken string `json:"activity_token"`
-	Origin        string `json:"origin,omitempty"` // "manual" on explicit pin, empty to preserve
-	Sandbox       *bool  `json:"sandbox,omitempty"`
+	InstanceID    *time.Time `json:"instance_id,omitempty"`
+	DeviceID      string     `json:"device_id"`
+	EventKind     string     `json:"event_kind"`
+	ActivityToken string     `json:"activity_token"`
+	Origin        string     `json:"origin,omitempty"` // "manual" on explicit pin, empty to preserve
+	Sandbox       *bool      `json:"sandbox,omitempty"`
 }
 
 type pushDismissRequest struct {
-	DeviceID  string `json:"device_id"`
-	EventKind string `json:"event_kind,omitempty"`
+	ActivityToken string     `json:"activity_token,omitempty"`
+	Manual        bool       `json:"manual,omitempty"`
+	InstanceID    *time.Time `json:"instance_id,omitempty"`
+	DeviceID      string     `json:"device_id"`
+	EventKind     string     `json:"event_kind,omitempty"`
 }
 
 func (s *Server) handleAPIPushRegister(w http.ResponseWriter, r *http.Request) {
@@ -228,7 +232,13 @@ func (s *Server) handleAPIPushActivityToken(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := s.store.SetLiveActivityToken(req.DeviceID, req.EventKind, req.ActivityToken, req.Origin, req.Sandbox, s.nowTime().UTC(), maxRegisteredDevices); err != nil {
+	var err error
+	if req.InstanceID != nil {
+		err = s.store.UpdateStartedActivity(req.DeviceID, req.EventKind, *req.InstanceID, req.ActivityToken, s.nowTime())
+	} else {
+		err = s.store.SetLiveActivityToken(req.DeviceID, req.EventKind, req.ActivityToken, req.Origin, req.Sandbox, s.nowTime().UTC(), maxRegisteredDevices)
+	}
+	if err != nil {
 		if errors.Is(err, store.ErrDeviceCapReached) {
 			http.Error(w, "device limit reached", http.StatusTooManyRequests)
 			return
@@ -267,11 +277,35 @@ func (s *Server) handleAPIPushStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	states := make(map[string]string, len(acts))
+	instances := make(map[string]string, len(acts))
 	for _, a := range acts {
 		states[a.EventKind] = a.State
+		if a.Origin == "auto" {
+			instances[a.EventKind] = a.StartedAt.UTC().Format(time.RFC3339Nano)
+		}
 	}
+	resp := map[string]any{"ok": true, "activities": states}
+	if r.URL.Query().Get("content") == "1" {
+		resp["instances"] = instances
+		dev, err := s.store.GetPushDevice(deviceID)
+		if err != nil {
+			http.Error(w, "failed to load preferences", http.StatusInternalServerError)
+			return
+		}
+		if dev == nil {
+			defaults := store.DefaultPushDevice(deviceID)
+			dev = &defaults
+		}
+		snap, err := s.BuildPushSnapshot()
+		if err != nil {
+			http.Error(w, "failed to load weather", http.StatusInternalServerError)
+			return
+		}
+		resp["watches"], resp["recommended"] = apns.Watches(*dev, snap, s.nowTime())
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "activities": states})
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleAPIPushDismiss(w http.ResponseWriter, r *http.Request) {
@@ -300,7 +334,17 @@ func (s *Server) handleAPIPushDismiss(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.store.MarkLiveActivityDismissed(req.DeviceID, req.EventKind, s.nowTime().UTC()); err != nil {
+	var err error
+	if req.InstanceID != nil {
+		err = s.store.UpdateStartedActivity(req.DeviceID, req.EventKind, *req.InstanceID, "", s.nowTime())
+	} else if req.Manual {
+		err = s.store.DismissManualActivity(req.DeviceID, req.EventKind, s.nowTime())
+	} else if req.ActivityToken != "" {
+		_, err = s.store.EndLiveActivityIfTokenMatches(req.DeviceID, req.EventKind, req.ActivityToken, s.nowTime())
+	} else {
+		err = s.store.MarkLiveActivityDismissed(req.DeviceID, req.EventKind, s.nowTime().UTC())
+	}
+	if err != nil {
 		http.Error(w, "failed to record dismissal", http.StatusInternalServerError)
 		return
 	}

@@ -106,10 +106,26 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		byKind[r.EventKind] = r
 		if r.State == "active" || r.State == "starting" {
 			live[r.EventKind] = r.State
+			if r.TokenRejectedAt != nil {
+				live[r.EventKind] = "starting"
+			}
 		}
 	}
 
 	devSnap := snapshotForDevice(dev, snap)
+	end := func(rec store.LiveActivityRecord, notify bool) error {
+		if notify {
+			e.sendEnd(ctx, dev, rec, devSnap, now)
+		}
+		ended, err := e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
+		if ended {
+			delete(live, rec.EventKind)
+		} else {
+			// A rotated token still occupies the slot. Keep updating other watches.
+			live[rec.EventKind] = "active"
+		}
+		return err
+	}
 
 	// 1. Update or end any currently running / starting activities. A
 	// 'starting' row (push-to-start sent, token not yet reported by iOS) follows
@@ -122,9 +138,11 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		if rec.State == "ended" {
 			continue
 		}
-		if now.Sub(rec.StartedAt) >= e.MaxActivityAge {
-			e.sendEnd(ctx, dev, rec, devSnap, now)
-			delete(live, kind)
+		expiredToken := rec.TokenRejectedAt != nil && now.Sub(*rec.TokenRejectedAt) >= 10*time.Minute
+		if expiredToken || now.Sub(rec.StartedAt) >= e.MaxActivityAge {
+			if err := end(rec, !expiredToken); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -137,8 +155,9 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 					continue
 				}
 				if now.Sub(*rec.ConditionClearSince) >= e.ClearHysteresis {
-					e.sendEnd(ctx, dev, rec, devSnap, now)
-					delete(live, kind)
+					if err := end(rec, true); err != nil {
+						return err
+					}
 					continue
 				}
 			} else if rec.ConditionClearSince != nil {
@@ -147,7 +166,7 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		}
 
 		// Can only push updates once iOS has reported the per-activity token.
-		if rec.State != "active" || rec.ActivityToken == "" {
+		if rec.State != "active" || rec.ActivityToken == "" || rec.TokenRejectedAt != nil {
 			continue
 		}
 		if rec.LastPushedAt == nil || now.Sub(*rec.LastPushedAt) >= e.UpdateInterval {
@@ -161,8 +180,7 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		return nil
 	}
 
-	priority := []string{EventKindEmergency, EventKindRain, EventKindSmoke, EventKindInversion}
-	for _, kind := range priority {
+	for _, kind := range watchPriority {
 		if !canStart(live, kind) || !matchesTrigger(dev, kind, devSnap) {
 			continue
 		}
@@ -213,8 +231,9 @@ func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec st
 	if err := e.sender.SendLiveActivity(ctx, rec.ActivityToken, dev.Sandbox, payload); err != nil {
 		e.recordFailure(dev.DeviceID, "update", rec.EventKind, err, now)
 		if errors.Is(err, ErrInvalidToken) {
-			log.Printf("apns: clearing invalid activity token (%s/%s)", dev.DeviceID, rec.EventKind)
-			_ = e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
+			if err := e.store.RejectActivityToken(rec, now); err != nil {
+				log.Printf("apns: mark rejected token: %v", err)
+			}
 		} else {
 			log.Printf("apns: send update (%s/%s): %v", dev.DeviceID, rec.EventKind, err)
 		}
@@ -240,7 +259,6 @@ func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec store
 			}
 		}
 	}
-	_ = e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
 }
 
 func (e *Evaluator) recordFailure(deviceID, event, kind string, err error, now time.Time) {
@@ -265,6 +283,30 @@ func canStart(live map[string]string, kind string) bool {
 		}
 	}
 	return true
+}
+
+var watchPriority = [...]string{EventKindEmergency, EventKindRain, EventKindSmoke, EventKindInversion}
+
+type Watch struct {
+	Content ContentState `json:"content_state"`
+	Holds   bool         `json:"trigger_holds"`
+}
+
+// Watches builds all four local previews from one device-filtered snapshot.
+// A trigger clearing is not an end instruction: the evaluator owns hysteresis.
+func Watches(dev store.PushDevice, snap WeatherSnapshot, now time.Time) (map[string]Watch, string) {
+	snap = snapshotForDevice(dev, snap)
+	watches := make(map[string]Watch, len(watchPriority))
+	var recommended string
+	for _, kind := range watchPriority {
+		state := BuildContentState(kind, snap, now)
+		state.Source = "local"
+		watches[kind] = Watch{Content: state, Holds: holdsTrigger(dev, kind, snap)}
+		if recommended == "" && matchesTrigger(dev, kind, snap) {
+			recommended = kind
+		}
+	}
+	return watches, recommended
 }
 
 // snapshotForDevice filters alerts to the device's configured emergency radius

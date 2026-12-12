@@ -445,8 +445,7 @@ struct ValleyDashboardView: View {
                 .atmosphericGlassCard(theme: theme, cornerRadius: 16, accentBorder: Color(hex: active.accentHex))
             }
             .buttonStyle(.plain)
-        } else if w.hasActiveWatchCondition, w.alerts.filter(\.urgent).isEmpty {
-            let rec = w.recommendedLiveActivityKind
+        } else if let rec = store.recommendedWatch, w.alerts.filter(\.urgent).isEmpty {
             HStack(spacing: 8) {
                 Image(systemName: rec.sfSymbol)
                     .foregroundStyle(Color(hex: rec.accentHex))

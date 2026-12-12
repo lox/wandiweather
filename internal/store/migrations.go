@@ -595,6 +595,11 @@ ALTER TABLE push_devices ADD COLUMN last_apns_error TEXT NOT NULL DEFAULT '';
 ALTER TABLE push_devices ADD COLUMN last_apns_error_at DATETIME;
 `,
 	},
+	{
+		Version:     33,
+		Description: "Bound the wait for a rotated Live Activity token",
+		SQL:         `ALTER TABLE live_activities ADD COLUMN token_rejected_at DATETIME;`,
+	},
 }
 
 func createForecastDataRegime(tx *sql.Tx) error {

@@ -470,10 +470,11 @@ public struct LiveActivityBannerView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     // The update time shows the card is live; a stale card says so below instead.
                     (Text("\(attributes.location) · \(attributes.eventKind.title)")
-                        + (isStale ? Text("") : Text(" · ") + Text(state.updatedDate, style: .time)))
+                        + (isStale ? Text("") : Text(" · ") + Text(WandiClock.shortTime(state.updatedDate))))
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(accent)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text(state.headline)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white.opacity(isStale ? 0.55 : 1))
@@ -482,7 +483,7 @@ public struct LiveActivityBannerView: View {
                         HStack(spacing: 3) {
                             Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
                             Text("Not updating · data from")
-                            Text(state.updatedDate, style: .time)
+                            Text(WandiClock.shortTime(state.updatedDate))
                         }
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
@@ -534,7 +535,7 @@ public struct LiveActivityBannerView: View {
                 Spacer(minLength: 4)
 
                 if showDismissButton {
-                    Button(intent: DismissLiveActivityIntent(eventKind: attributes.eventKind)) {
+                    Button(intent: DismissLiveActivityIntent(attributes: attributes)) {
                         Text("Dismiss")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white)

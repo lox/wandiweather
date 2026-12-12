@@ -130,7 +130,7 @@ final class ActivityTokenSync {
             }
             guard failures < 3 else { break }
             let origin = WidgetSharedStore.manualActivityIDs.contains(id) ? "manual" : "auto"
-            if await WandiAPIClient.shared.registerActivityToken(eventKind: kind, activityToken: hex, origin: origin) {
+            if await WandiAPIClient.shared.registerActivityToken(eventKind: kind, activityToken: hex, instanceID: activity.attributes.instanceID, origin: origin) {
                 uploadedTokens[id] = hex
             } else {
                 failures += 1
