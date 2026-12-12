@@ -50,7 +50,7 @@ const (
 )
 
 const (
-	// Wandiligong coordinates (matching primary station IWANDI23).
+	// Wandiligong coordinates for solar elevation.
 	wandiligongLat = -36.794
 	wandiligongLon = 146.977
 
