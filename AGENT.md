@@ -77,6 +77,7 @@ Each concept is computed in one place; every surface (web page, `/api/*`, widget
 | Station readings for a request (primary, staleness, today's stats) | `internal/api/observations.go` (`stationObservations`) |
 | Daily outlook: source precedence for temps, rain chance, rain amount and text; today's high/low; tonight's low and tomorrow's high | `internal/forecast/outlook.go` (`BuildOutlook`, built once per request by `Server.buildOutlook`) |
 | Today's high/low rule (bias correction, observed floor/ceiling) | `internal/forecast/todaytemps.go` (`ComputeTodayTemps`, called only by `BuildOutlook`) |
+| Weather now: condition, label, SF Symbol, banner key, palette, smoke, night | `internal/forecast/now.go` (`forecast.Now`, built by `Server.currentNow`; `CurrentNow` for banners, palette and the scheduler) |
 | Accuracy log of the displayed forecast | `Server.logDisplayedForecast` in `internal/api/current_data.go` |
 | Daily UV | `internal/forecast/uv.go`, `dayUV` in `internal/api/forecast_sources.go` |
 

@@ -648,30 +648,6 @@ func TestCurrentCondition_ForecastShowersDryStation(t *testing.T) {
 	}
 }
 
-func TestCurrentConditionLabel_StationRainRate(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range []struct {
-		rate float64
-		tod  forecast.TimeOfDay
-		want string
-	}{
-		{0, forecast.TimeDay, "Clear & Warm"},
-		{0, forecast.TimeDusk, "Clear"},
-		{0, forecast.TimeNight, "Clear"},
-		{0.4, forecast.TimeDay, "Light Rain"},
-		{0.4, forecast.TimeNight, "Light Rain"},
-		{2.5, forecast.TimeDay, "Raining"},
-		{7.5, forecast.TimeDay, "Raining"},
-		{7.6, forecast.TimeDay, "Heavy Rain"},
-	} {
-		cond := forecast.CurrentCondition(forecast.NowInput{RainRateMMH: tt.rate, Temp: 30, HasTemp: true})
-		if got := currentConditionLabel(cond, tt.tod, forecast.SmokeClear, tt.rate); got != tt.want {
-			t.Errorf("rate %.1f %s: label = %q, want %q", tt.rate, tt.tod, got, tt.want)
-		}
-	}
-}
-
 // Regression: at 9:33 PM on 2026-12-06 the label read "Hot" (hot_night) at
 // 19° because the day's 36° max picked the warmth all evening, and the Today
 // card still said "High 33°". Now warmth comes from the current temperature,
@@ -888,7 +864,7 @@ func TestCurrentCondition_SmoothsTemperature(t *testing.T) {
 	if got := getWidget(t, srv); got.Condition.Base != string(forecast.ConditionClearWarm) {
 		t.Fatalf("condition = %+v, want clear_warm from the smoothed 34.7°", got.Condition)
 	}
-	if got := srv.CurrentCondition(); got != forecast.ConditionClearWarm {
+	if got := srv.CurrentNow().Base; got != forecast.ConditionClearWarm {
 		t.Fatalf("banner condition = %q, want clear_warm", got)
 	}
 }
@@ -924,7 +900,7 @@ func TestCurrentCondition_StaleBOMHourly(t *testing.T) {
 
 			srv := NewServer(st, "8080", loc, nil, t.TempDir())
 			srv.now = func() time.Time { return now }
-			if got := srv.CurrentCondition(); got != tt.want {
+			if got := srv.CurrentNow().Base; got != tt.want {
 				t.Fatalf("condition = %q, want %q", got, tt.want)
 			}
 		})
@@ -1072,7 +1048,7 @@ func TestCurrentCondition_BOMOutageUsesOpenMeteoCloud(t *testing.T) {
 			if got.Condition.Base != string(tt.wantBase) || got.Condition.Label != tt.wantLabel {
 				t.Fatalf("condition = %+v, want %s / %s", got.Condition, tt.wantBase, tt.wantLabel)
 			}
-			if c := srv.CurrentCondition(); c != tt.wantBase {
+			if c := srv.CurrentNow().Base; c != tt.wantBase {
 				t.Fatalf("banner condition = %q, want %q", c, tt.wantBase)
 			}
 		})

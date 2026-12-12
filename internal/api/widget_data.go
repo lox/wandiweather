@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/lox/wandiweather/internal/forecast"
 )
 
 const (
@@ -205,11 +204,9 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 		return nil, err
 	}
 
-	baseCondition := current.BaseCondition
-	tod := forecast.GetTimeOfDay(now)
-	smoke := smokeLevelFromReading(current.AirQuality)
-	condKey := string(forecast.ConditionWithTimeAndSmoke(baseCondition, tod, smoke))
-	palette := forecast.GetPalette(baseCondition, tod)
+	nowCond := current.Now
+	condKey := string(nowCond.Key())
+	palette := nowCond.Palette()
 
 	updatedAt := current.LastUpdated
 	if updatedAt.IsZero() {
@@ -221,12 +218,12 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 		UpdatedAt: updatedAt,
 		Condition: WidgetCondition{
 			Key:       condKey,
-			Base:      string(baseCondition),
-			TimeOfDay: string(tod),
-			Smoke:     string(smoke),
-			Label:     current.ConditionLabel,
-			IsNight:   current.IsNight,
-			SFSymbol:  conditionSFSymbol(baseCondition, current.IsNight, smoke, current.HasPrecipRate),
+			Base:      string(nowCond.Base),
+			TimeOfDay: string(nowCond.TimeOfDay),
+			Smoke:     string(nowCond.Smoke),
+			Label:     nowCond.Label(),
+			IsNight:   nowCond.IsNight(),
+			SFSymbol:  nowCond.SFSymbol(),
 		},
 		Palette: WidgetPalette{
 			Background: palette.Background,
@@ -463,48 +460,4 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 	}
 
 	return resp, nil
-}
-
-func conditionSFSymbol(cond forecast.WeatherCondition, isNight bool, smoke forecast.SmokeLevel, isRaining bool) string {
-	if isRaining {
-		if cond == forecast.ConditionStorm {
-			return "cloud.bolt.rain.fill"
-		}
-		if cond == forecast.ConditionHeavyRain {
-			return "cloud.heavyrain.fill"
-		}
-		return "cloud.rain.fill"
-	}
-	if smoke == forecast.SmokeVisible || smoke == forecast.SmokeDense {
-		return "smoke.fill"
-	}
-	switch cond {
-	case forecast.ConditionStorm:
-		return "cloud.bolt.rain.fill"
-	case forecast.ConditionHeavyRain:
-		return "cloud.heavyrain.fill"
-	case forecast.ConditionLightRain:
-		return "cloud.drizzle.fill"
-	case forecast.ConditionFog:
-		return "cloud.fog.fill"
-	case forecast.ConditionFrost:
-		return "snowflake"
-	case forecast.ConditionHot:
-		if isNight {
-			return "moon.stars.fill"
-		}
-		return "sun.max.trianglebadge.exclamationmark.fill"
-	case forecast.ConditionMostlyCloudy:
-		return "cloud.fill"
-	case forecast.ConditionPartlyCloudy:
-		if isNight {
-			return "cloud.moon.fill"
-		}
-		return "cloud.sun.fill"
-	default:
-		if isNight {
-			return "moon.stars.fill"
-		}
-		return "sun.max.fill"
-	}
 }

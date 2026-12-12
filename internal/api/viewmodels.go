@@ -32,6 +32,9 @@ type CurrentData struct {
 	UrgentAlerts   []emergency.Alert
 	FireDanger     *emergency.FireDangerForecast
 	HasValleyTemp  bool                      `json:"-"`
+	// Now is the weather now; BaseCondition, ConditionLabel and IsNight
+	// are read from it.
+	Now            forecast.Now              `json:"-"`
 	BaseCondition  forecast.WeatherCondition `json:"-"`
 	ConditionLabel string                    `json:"-"`
 	IsNight        bool                      `json:"-"`

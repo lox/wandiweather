@@ -96,8 +96,8 @@ func checkSurfacesAgree(t *testing.T, srv *Server, scenarioName string) {
 	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=3600" {
 		fail("banner_key", "widget key %q is not the banner's condition (Cache-Control %q)", key, cc)
 	}
-	if got := forecast.WeatherCondition(key); srv.CurrentCondition() != forecast.WeatherCondition(field(cond, "base").(string)) {
-		fail("scheduler_key", "scheduler pre-generates %q, widget key %q", srv.CurrentCondition(), got)
+	if got := srv.CurrentNow().Key(); string(got) != key {
+		fail("scheduler_key", "scheduler pre-generates %q, widget key %q", got, key)
 	}
 	w = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/partials/current", nil))

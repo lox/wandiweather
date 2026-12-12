@@ -19,7 +19,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) {
 }
 
 func (s *Server) resolvePalette(r *http.Request) forecast.Palette {
-	return s.resolvePaletteFor(r, s.CurrentCondition())
+	return s.resolvePaletteFor(r, s.CurrentNow().Base)
 }
 
 func (s *Server) resolvePaletteFor(r *http.Request, condition forecast.WeatherCondition) forecast.Palette {

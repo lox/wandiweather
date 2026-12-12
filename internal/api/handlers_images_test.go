@@ -62,8 +62,8 @@ func TestGetCurrentSmokeLevel_IgnoresStaleStoredAirQuality(t *testing.T) {
 		t.Fatalf("UpsertAirQualityReadings: %v", err)
 	}
 
-	if got := srv.getCurrentSmokeLevel(now); got != forecast.SmokeClear {
-		t.Fatalf("getCurrentSmokeLevel() = %v, want %v", got, forecast.SmokeClear)
+	if got := srv.CurrentNow().Smoke; got != forecast.SmokeClear {
+		t.Fatalf("CurrentNow().Smoke = %v, want %v", got, forecast.SmokeClear)
 	}
 }
 
@@ -122,8 +122,8 @@ func TestGetCurrentSmokeLevel_UsesSharedAirQualityResolution(t *testing.T) {
 				t.Fatalf("UpsertAirQualityReadings: %v", err)
 			}
 
-			if got := srv.getCurrentSmokeLevel(now); got != tt.want {
-				t.Fatalf("getCurrentSmokeLevel() = %v, want %v", got, tt.want)
+			if got := srv.CurrentNow().Smoke; got != tt.want {
+				t.Fatalf("CurrentNow().Smoke = %v, want %v", got, tt.want)
 			}
 		})
 	}

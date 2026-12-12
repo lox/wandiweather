@@ -137,7 +137,6 @@ func (s *Server) buildCurrentData(now time.Time, observations *stationObservatio
 
 	loc := s.loc
 	now = now.In(loc)
-	data.IsNight = forecast.GetTimeOfDay(now) == forecast.TimeNight
 
 	// Add moon phase data
 	phase := forecast.GetMoonPhase(now)
@@ -219,7 +218,10 @@ func (s *Server) buildCurrentData(now time.Time, observations *stationObservatio
 		}
 	}
 
-	data.BaseCondition = forecast.CurrentCondition(s.currentNowInput(data.Primary, now))
+	data.Now = s.currentNow(data.Primary, data.AirQuality, now)
+	data.BaseCondition = data.Now.Base
+	data.ConditionLabel = data.Now.Label()
+	data.IsNight = data.Now.IsNight()
 	if outlook != nil && outlook.HaveTodayTemps {
 		data.TodayForecast = s.todayForecast(outlook, now)
 		s.logDisplayedForecast(outlook, statsStationID, now)
@@ -245,8 +247,6 @@ func (s *Server) buildCurrentData(now time.Time, observations *stationObservatio
 	if fdr, err := s.store.GetTodayFireDanger(s.loc); err == nil {
 		data.FireDanger = fdr
 	}
-
-	data.ConditionLabel = currentConditionLabel(data.BaseCondition, forecast.GetTimeOfDay(now), smokeLevelFromReading(data.AirQuality), data.PrecipRate)
 
 	return data, nil
 }
@@ -352,33 +352,6 @@ func (s *Server) logDisplayedForecast(outlook *forecast.Outlook, statsStationID 
 	if err := s.store.UpsertDisplayedForecast(df); err != nil {
 		log.Printf("api: log displayed forecast: %v", err)
 	}
-}
-
-// lightRainRateMMH is the upper bound of light rain (Bureau of Meteorology).
-const lightRainRateMMH = 2.5
-
-// currentConditionLabel describes the sky now from the same inputs, in the
-// same precedence, as the condition key and conditionSFSymbol, so the label
-// never contradicts the icon. Rain is described from the station's rain rate
-// (mm/h). A clear sky reads "Clear" while the sun is down, without the
-// warm/cool wording. Forecast wording belongs on the Today card.
-func currentConditionLabel(cond forecast.WeatherCondition, tod forecast.TimeOfDay, smoke forecast.SmokeLevel, rainRate float64) string {
-	if rainRate > 0 {
-		switch {
-		case rainRate >= forecast.HeavyRainRateMMH:
-			return "Heavy Rain"
-		case rainRate < lightRainRateMMH:
-			return "Light Rain"
-		}
-		return "Raining"
-	}
-	if smoke == forecast.SmokeVisible || smoke == forecast.SmokeDense {
-		return "Smoky"
-	}
-	if tod != forecast.TimeDay && (cond == forecast.ConditionClearWarm || cond == forecast.ConditionClearCool) {
-		return "Clear"
-	}
-	return conditionToReadable(cond)
 }
 
 func windDirCompass(deg int64) string {
