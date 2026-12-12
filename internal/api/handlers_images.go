@@ -383,6 +383,14 @@ func (s *Server) CurrentNow() forecast.Now {
 	return s.currentNow(s.freshPrimary(now), s.currentAirQuality(now), now)
 }
 
+// PrewarmNow is CurrentNow with smoke from the stored air-quality reading
+// only, for the scheduler's banner prewarm: a live Ecowitt refresh holds the
+// client lock that page requests wait on.
+func (s *Server) PrewarmNow() forecast.Now {
+	now := s.nowTime()
+	return s.currentNow(s.freshPrimary(now), s.storedAirQuality(now), now)
+}
+
 // freshPrimary is the primary station's latest reading, or nil when it is
 // missing or stale.
 func (s *Server) freshPrimary(now time.Time) *models.Observation {

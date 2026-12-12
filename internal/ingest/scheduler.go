@@ -388,8 +388,6 @@ func (s *Scheduler) checkWeatherImage() {
 		return
 	}
 
-	// In the background: resolving now can wait on the live air-quality API,
-	// which must not hold up the scheduler loop.
 	go func() {
 		now := time.Now().In(s.loc)
 		cur := s.currentNow()
