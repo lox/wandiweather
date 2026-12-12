@@ -71,15 +71,18 @@
         .plot { display:block; width:100%; touch-action:pan-y; cursor:crosshair; }
         .plot text { fill:var(--muted); font-size:11px; }
         output { display:block; font-size:.82rem; margin-top:8px; min-height:2.9em; }
-        .row { width:100%; border-radius:10px; padding:10px 6px; }
+        .row, .peak-labels { display:grid; grid-template-columns:1fr 1fr 1fr 1.45fr; gap:2px; text-align:right; align-items:center; width:100%; border-radius:10px; padding:0 6px; }
+        .row { min-height:44px; }
+        .peak-labels { color:var(--muted); font-size:.75rem; margin-top:14px; }
+        .row span:first-child, .peak-labels span:first-child { text-align:left; }
+        .row span:last-child { font-weight:600; font-size:.77rem; }
         .row[aria-pressed=true], .row:hover, .nav button:hover { background:var(--chip); }
-        .row > span:first-child { width:4em; text-align:left; }
-        .row small { margin:0; width:8em; text-align:right; }
-        .row b { color:var(--text); }
-        .rail { flex:1; height:1px; background:var(--track); position:relative; }
-        .rail i { position:absolute; transform:translate(-50%,-50%); width:10px; height:10px; border-radius:50%; background:var(--blend); }
-        .rail .raw { background:var(--card); border:2px solid var(--muted); width:12px; height:12px; }
-        .rail .zero { width:2px; height:17px; border-radius:0; background:var(--station); }
+        #peak-result { justify-content:space-around; text-align:center; margin:16px 0 0; }
+        #peak-result b { margin:2px 0; font-size:1.4rem; }
+        #peak-result .station b { color:var(--station); }
+        #peak-result .raw b { color:var(--muted); }
+        #curve output { min-height:1.45em; font-size:.77rem; text-align:center; color:var(--muted); }
+        #peak-rise:not(:empty) { text-align:center; text-wrap:balance; background:var(--chip); border-radius:10px; padding:8px; color:var(--text); }
         .nav button { width:44px; height:44px; font-size:1.2rem; }
         .nav button:disabled { opacity:.4; cursor:default; }
         .nav { text-align:center; font-size:.87rem; }
@@ -103,13 +106,12 @@
             {{if .ReplayUnavailable}}<p>Historical replay is unavailable. Showing served forecasts.</p>{{end}}
             {{with .Hourly}}
             {{if $.Replay}}
-            <small>Historical replay only. We reran the local blend using data available at the time. <a href="?source=served">Served: {{$.Recorded}} recorded, {{$.Served.All.Count}} blend forecasts checked.</a></small>
+            <small>Replay uses today’s model with past weather data.</small>
             {{else}}
             <small>First forecast served per issue hour and target. We check the previous day against the station each morning at 6 AM.</small>
             {{end}}
             {{if $.ShowScores}}
-            <p class="headline">{{if $.Replay}}In replay, the{{else}}The{{end}} local blend was within 2° of the station <span class="orange">{{printf "%.0f" .All.BlendPct}}%</span> of the time.</p>
-            <small>{{.All.Count}} paired forecasts across {{.All.Days}} days · {{.First}} to {{.Last}}</small>
+            <p class="headline">Within 2° of the station</p>
             <div>
                 <div class="bar"><span>Local blend</span><div class="track"><i style="width:{{.All.BlendPct}}%"></i></div><b>{{printf "%.0f" .All.BlendPct}}%</b></div>
                 <div class="bar"><span>Raw ECMWF</span><div class="track"><i style="width:{{.All.RawPct}}%"></i></div><b>{{printf "%.0f" .All.RawPct}}%</b></div>
@@ -127,6 +129,7 @@
             <div id="lead"></div>
             {{end}}
             <details><summary>How we check each forecast</summary>
+                {{if $.ShowScores}}<small>{{.All.Count}} paired forecasts across {{.All.Days}} days · {{.First}} to {{.Last}}</small>{{end}}
                 <small>Both forecasts use the same issue hour, target and station reading within five minutes of the target. Several issues can predict the same hour. We count misses in either direction as positive distances.</small>
                 <small>The local blend combines ECMWF and UKMO. A recent station reading influences the first few hours. We count hours ahead from the start of the issue hour. We leave out raw ECMWF fallbacks and missing readings.</small>
                 <small>Replay covers up to 14 days, including today. It uses the current model at whole hours, separately from served forecasts and experimental shadow scores.</small>
@@ -137,7 +140,7 @@
         <section>
             <div class="head"><h2>{{template "icon" "clock"}} When it misses</h2>{{template "score-source" $}}</div>
             <p class="headline" id="pattern"></p>
-            <small>Average forecast minus station temperature by local time. Warm and cold misses can cancel out.</small>
+            <small>Above zero is too warm. Below zero is too cold.</small>
             {{template "model-key"}}
             <div id="hour"></div>
         </section>
@@ -152,18 +155,21 @@
             <div class="head"><div class="switch" role="group" aria-label="Forecast issue hour"><button data-issue="7">7 AM</button><button data-issue="14">2 PM</button></div><small id="window"></small></div>
             <div id="peak-summary" aria-live="polite"></div>
             <div id="peak-list"></div>
-            <small>We compare the warmest forecast hour with the first station peak in the same window. The station can peak between hours. Only complete curves from a single issue count.</small>
+            <details id="peak-method"><summary>Timing and forecast limits</summary>
+                <div id="peak-stats"></div>
+                <small>We compare the warmest forecast hour with the first station high in the same window. The station can peak between hours.</small>
+                <small>We keep the local forecast within 4° of ECMWF each hour. We only compare peak temperatures when we have the full forecast with and without that limit.</small>
+            </details>
             {{else}}No complete afternoon forecasts to compare yet.{{end}}
         </section>
         {{if .Peaks}}
         <section id="day">
             <div class="head"><h2>{{template "icon" "calendar"}} A day in detail</h2>{{template "score-source" $}}</div>
             <div class="nav"><button aria-label="Previous day" id="prev">‹</button><b id="date"></b><button aria-label="Next day" id="next">›</button></div>
-            <p class="headline" id="peak-result"></p>
-            <small id="peak-rise"></small>
-            <small id="peak-limit"></small>
-            <div class="key"><span class="station">Station</span><span>Local blend</span><span class="raw">Raw ECMWF</span></div>
+            <div class="key" id="peak-result" aria-live="polite"></div>
             <div id="curve"></div>
+            <small id="peak-rise"></small>
+            <details id="peak-limit"><summary>Did the 4° limit help?</summary><small></small></details>
         </section>
         {{end}}{{end}}
         <section id="rain">
@@ -186,7 +192,6 @@
             <small>1–3 hours: {{.Short.Days}} days · 4–24 hours: {{.Long.Days}} days</small>
             <progress aria-label="Days covered in both lead ranges" value="{{if lt .Short.Days .Long.Days}}{{.Short.Days}}{{else}}{{.Long.Days}}{{end}}" max="7"></progress>
             <small>Peak checks: {{len (index .Peaks 7)}} at 7 AM, {{len (index .Peaks 14)}} at 2 PM. We show averages after 14 days per issue time.</small>
-            <details><summary>How we check the 4° limit</summary><small>The local blend stays within 4° of ECMWF each hour. We also calculate the peak without that limit. Only days with both complete curves count. Older served forecasts don’t have the unlimited curve.</small></details>
         </section>
         {{end}}
     </div>

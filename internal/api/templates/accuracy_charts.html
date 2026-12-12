@@ -60,6 +60,17 @@
             if (Object.hasOwn(keys, e.key)) { e.preventDefault(); select(keys[e.key]); }
         };
         select(selected);
+        if (id !== 'biasChart') {
+            const reset = () => {
+                if (svg.matches(':focus')) return;
+                host.querySelector('output').textContent = '';
+                svg.querySelector('g').replaceChildren();
+            };
+            svg.onfocus = () => select(selected);
+            svg.onblur = reset;
+            svg.onpointerleave = e => { if (e.pointerType === 'mouse') reset(); };
+            reset();
+        }
     }
 
     {{if .ChartLabels}}
@@ -82,7 +93,7 @@
             (i,b,r)=>`${i+1}h ahead · Blend ${temp(b)} · ECMWF ${temp(r)} · ${count(lead[i])}`, lead.findIndex(s=>s.Count));
         const pairs = hours.map(averages);
         const worst = pairs.reduce((best,p,i)=>Math.abs(p[0]) > Math.abs(pairs[best][0]) ? i : best, hours.findIndex(s=>s.Count));
-        el('pattern').textContent = `Largest average bias: ${bias(pairs[worst][0])} at ${clock(worst)} for the blend.`;
+        el('pattern').textContent = `At ${clock(worst)}, the local blend averaged ${bias(pairs[worst][0])}`;
         plot('hour', 'Average bias by hour', pairs, [0,6,12,18,23].map(h=>[h,clock(h)]),
             (i,b,r)=>b == null ? `${clock(i)} · No checks` : `${clock(i)} · Blend ${bias(b)} · ECMWF ${bias(r)} · ${count(hours[i])}`, worst);
     {{end}}
@@ -98,19 +109,23 @@
         el('prev').disabled = i === 0;
         el('next').disabled = i === days.length-1;
         el('date').textContent = `${dayLabel(d.Date)} · ${d.Issued} forecast`;
-        el('peak-result').textContent = `Station ${temp(d.actual)} at ${time(d.minute)}. Blend ${temp(d.blend)} at ${clock(d.bHour)}, ECMWF ${temp(d.raw)} at ${clock(d.rHour)}.`;
+        el('peak-result').innerHTML = `
+            <span class="station">Observed<b class="number">${temp(d.actual)}</b>${time(d.minute)}</span>
+            <span>Local blend<b class="number orange">${temp(d.blend)}</b>${clock(d.bHour)}</span>
+            <span class="raw">ECMWF<b class="number">${temp(d.raw)}</b>${clock(d.rHour)}</span>`;
         const rise = peak => temp(Math.max(0, peak-d.AtIssue));
         el('peak-rise').textContent = d.AtIssue == null ? '' :
-            `Rise from ${temp(d.AtIssue)} at ${d.Issued} to the peak after 3 PM: ${rise(d.blend)} forecast, ${rise(d.actual)} observed.`;
+            `Rise from ${temp(d.AtIssue)}: ${rise(d.actual)} actual · ${rise(d.blend)} forecast`;
         let limit = '';
         if (d.changed) {
             const result = d.effect === 0 ? 'Both forecasts missed by the same amount.' :
                 `The limit made the forecast ${temp(Math.abs(d.effect))} ${d.effect > 0 ? 'closer to' : 'further from'} the station high.`;
             limit = `Without the 4° limit: ${temp(d.UncappedPeak)}. ${result}`;
         } else if (d.UncappedPeak != null) {
-            limit = 'The 4° limit left the peak unchanged.';
+            limit = 'The peak temperature was the same with or without the limit.';
         }
-        el('peak-limit').textContent = limit;
+        el('peak-limit').hidden = !limit;
+        el('peak-limit').querySelector('small').textContent = limit;
         el('peak-list').querySelectorAll('button').forEach((button,j)=>button.setAttribute('aria-pressed',j===i));
         const first = d.Curve[0][0];
         const ticks = d.Curve.flatMap(([h],j)=>j%3===0 ? [[j,clock(h)]] : []);
@@ -127,6 +142,8 @@
         const list = el('peak-list');
         list.replaceChildren();
         const summary = el('peak-summary');
+        const stats = el('peak-stats');
+        el('peak-method').hidden = !days.length;
         if (!days.length) { summary.textContent = 'No complete afternoon forecasts yet.'; return; }
         for (const d of days) {
             [d.minute,d.actual] = maxPoint(d.Trace,1);
@@ -141,26 +158,26 @@
             const minutes = Math.round(mean(d=>d[key]*60-d.minute));
             return minutes ? `${Math.abs(minutes)} min ${minutes<0?'early':'late'}` : 'on time';
         };
-        summary.innerHTML = replay || days.length>=14 ?
-            `<p class="headline">The blend was within 2° on ${within} of ${days.length} days.</p>
-             <small>Average peak bias: blend ${bias(mean(d=>d.blend-d.actual))}, ECMWF ${bias(mean(d=>d.raw-d.actual))}. Average timing: blend ${timing('bHour')}, ECMWF ${timing('rHour')}.</small>` :
-            `<p>${days.length} of 14 days checked. Select a day to see its curve.</p>`;
-        const errors = days.flatMap(d=>[d.blend-d.actual,d.raw-d.actual]);
+        const ready = replay || days.length >= 14;
+        summary.innerHTML = ready ? `<p class="headline">Within 2° on ${within} of ${days.length} days</p>` :
+            `<p>${days.length} of 14 days checked</p>`;
+        stats.innerHTML = ready ? `<table><thead><tr><th>On average</th><th>High</th><th>Timing</th></tr></thead>
+            <tbody><tr><td>Local blend</td><td>${bias(mean(d=>d.blend-d.actual))}</td><td>${timing('bHour')}</td></tr>
+            <tr><td>ECMWF</td><td>${bias(mean(d=>d.raw-d.actual))}</td><td>${timing('rHour')}</td></tr></tbody></table>` : '';
         const paired = days.filter(d=>d.UncappedPeak != null);
         if (paired.length) {
             const changed = paired.filter(d=>d.changed);
             const better = changed.filter(d=>d.effect>0).length;
             const worse = changed.filter(d=>d.effect<0).length;
-            summary.innerHTML += `<small>The 4° limit changed the peak on ${changed.length} of ${paired.length} days: ${better} closer, ${worse} further away, ${changed.length-better-worse} tied.</small>`;
+            stats.innerHTML += `<small>The 4° limit changed the peak temperature on ${changed.length} of ${paired.length} days: ${better} closer, ${worse} further away, ${changed.length-better-worse} tied.</small>`;
         }
-        const min = Math.min(-1,...errors), max = Math.max(1,...errors);
-        const pos = v => (v-min)/(max-min)*100;
-        summary.innerHTML += '<small>Left of the station mark is too cold. Solid dots show the blend, rings show ECMWF.</small>';
+        list.innerHTML = '<div class="peak-labels"><span>Date</span><span>Actual</span><span>Forecast</span><span>Difference</span></div>';
         days.forEach((d,i)=>{
             const row = document.createElement('button');
             row.className = 'row';
-            row.innerHTML = `<span>${dayLabel(d.Date)}</span><span class="rail"><i class="zero" style="left:${pos(0)}%"></i><i class="raw" style="left:${pos(d.raw-d.actual)}%"></i><i style="left:${pos(d.blend-d.actual)}%"></i></span><small><b>${d.actual}°</b> ${time(d.minute)}</small>`;
-            row.setAttribute('aria-label',`${dayLabel(d.Date)}: station ${d.actual}° at ${time(d.minute)}, blend ${temp(d.blend)}, ECMWF ${temp(d.raw)}`);
+            const miss = bias(d.blend-d.actual);
+            row.innerHTML = `<span>${dayLabel(d.Date)}</span><b>${temp(d.actual)}</b><span class="orange">${temp(d.blend)}</span><span>${miss}</span>`;
+            row.setAttribute('aria-label',`${dayLabel(d.Date)}: station ${d.actual}° at ${time(d.minute)}, blend ${temp(d.blend)}, ${miss}, ECMWF ${temp(d.raw)}`);
             row.onclick = ()=>{ showDay(i); el('day').scrollIntoView({block:'nearest'}); };
             list.append(row);
         });
