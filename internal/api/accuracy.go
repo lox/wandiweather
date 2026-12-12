@@ -65,14 +65,15 @@ func (c comparison) BlendMiss() float64 { return c.Blend / float64(c.Count) }
 func (c comparison) RawMiss() float64   { return c.Raw / float64(c.Count) }
 
 type peakDay struct {
-	Date, Issued string
-	Curve        [][4]float64 // local hour, blend, raw ECMWF, matched reading
-	Trace        [][2]float64 // local minutes after midnight, station temperature
+	Date, Issued          string
+	AtIssue, UncappedPeak *float64
+	Curve                 [][4]float64 // local hour, blend, raw ECMWF, matched reading
+	Trace                 [][2]float64 // local minutes after midnight, station temperature
 }
 
 func summarizeHourly(loc *time.Location, checks []store.HourlyCheck, obs []store.TemperatureReading) *hourlyReport {
 	report := &hourlyReport{Peaks: make(map[int][]peakDay)}
-	curves := make(map[time.Time][][4]float64)
+	curves := make(map[time.Time][]store.HourlyCheck)
 	var dates []string
 	for _, c := range checks {
 		if !c.Blended || !c.Observed.Valid {
@@ -97,7 +98,7 @@ func summarizeHourly(loc *time.Location, checks []store.HourlyCheck, obs []store
 			s.add(date, math.Abs(b), math.Abs(r))
 		}
 		if (issue.Hour() == 7 || issue.Hour() == 14) && date == issue.Format(time.DateOnly) && target.Hour() >= 9 && target.Hour() <= 20 {
-			curves[issue] = append(curves[issue], [4]float64{float64(target.Hour()), c.Displayed, c.ECMWF, c.Observed.Float64})
+			curves[issue] = append(curves[issue], c)
 		}
 	}
 	if len(dates) == 0 {
@@ -137,7 +138,19 @@ func summarizeHourly(loc *time.Location, checks []store.HourlyCheck, obs []store
 		}
 		if complete {
 			h := issue.Hour()
-			report.Peaks[h] = append(report.Peaks[h], peakDay{date, issue.Format("3:04 PM"), curve, trace})
+			day := peakDay{Date: date, Issued: issue.Format("3:04 PM"), Trace: trace}
+			if temp, ok := forecast.IssueTemperature(obs, issue); ok && h == 14 {
+				day.AtIssue = &temp
+			}
+			// The limit can move the peak to a different hour. Compare whole curves.
+			day.UncappedPeak = curve[0].Uncapped
+			for _, c := range curve {
+				day.Curve = append(day.Curve, [4]float64{float64(c.Target.In(loc).Hour()), c.Displayed, c.ECMWF, c.Observed.Float64})
+				if day.UncappedPeak != nil && (c.Uncapped == nil || *c.Uncapped > *day.UncappedPeak) {
+					day.UncappedPeak = c.Uncapped
+				}
+			}
+			report.Peaks[h] = append(report.Peaks[h], day)
 		}
 	}
 	for _, days := range report.Peaks {

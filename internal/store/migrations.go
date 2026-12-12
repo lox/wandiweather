@@ -616,6 +616,11 @@ CREATE TABLE displayed_hourly_temperatures (
     PRIMARY KEY (station_id, target, issue_hour)
 );`,
 	},
+	{
+		Version:     35,
+		Description: "Keep the hourly blend before the correction limit",
+		SQL:         `ALTER TABLE displayed_hourly_temperatures ADD COLUMN uncapped REAL;`,
+	},
 }
 
 func createForecastDataRegime(tx *sql.Tx) error {

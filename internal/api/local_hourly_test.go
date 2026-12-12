@@ -52,7 +52,7 @@ func TestLocalHourlyResponses(t *testing.T) {
 						continue
 					}
 					if i == 1 {
-						temp = 12
+						temp = 16
 					}
 				}
 				period := models.ForecastPeriod{
@@ -114,6 +114,10 @@ func TestLocalHourlyResponses(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM displayed_hourly_temperatures WHERE ecmwf=10 AND ((displayed=14 AND blended) OR (displayed=10 AND NOT blended))`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("recorded %d: %v", n, err)
 	}
+	// The corrected pair averages 13°, plus 3° of station adjustment. Only 14° is served.
+	if err := db.QueryRow(`SELECT count(*) FROM displayed_hourly_temperatures WHERE (blended AND uncapped=16) OR (NOT blended AND uncapped IS NULL)`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("uncapped blend and raw fallback: %d: %v", n, err)
+	}
 	t.Setenv("DISABLE_LOCAL_HOURLY", "1")
 	srv = NewServer(s, "", loc, nil, t.TempDir())
 	srv.now = func() time.Time { return issue }
@@ -128,6 +132,35 @@ func TestLocalHourlyResponses(t *testing.T) {
 	srv.now = func() time.Time { return issue }
 	if strings.Contains(get("/api/hourly"), "local_blend") {
 		t.Fatal("used stale UKMO")
+	}
+}
+
+func TestHourlyPeakComparison(t *testing.T) {
+	t.Parallel()
+	issue := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
+	obs := []store.TemperatureReading{
+		{ObservedAt: issue.Add(-5 * time.Minute), CreatedAt: issue, Temp: 28},
+		{ObservedAt: issue, CreatedAt: issue.Add(time.Minute), Temp: 31}, // arrived too late
+	}
+	var checks []store.HourlyCheck
+	for i, free := range []float64{32, 35, 31, 29, 26, 23} {
+		at := issue.Add(time.Duration(i+1) * time.Hour)
+		checks = append(checks, store.HourlyCheck{
+			Issued: issue, Observed: sql.NullFloat64{Float64: 34, Valid: true},
+			DisplayedTemperature: store.DisplayedTemperature{Target: at, Blended: true, ECMWF: 28, Displayed: min(32, free), Uncapped: &free},
+		})
+		for m := 0; m < 60; m += 15 {
+			obs = append(obs, store.TemperatureReading{ObservedAt: at.Add(time.Duration(m) * time.Minute), Temp: 34})
+		}
+	}
+	// The capped curve first hits 32° at 3 PM, but the uncapped peak is at 4 PM.
+	days := summarizeHourly(time.UTC, checks, obs).Peaks[14]
+	if len(days) != 1 || days[0].AtIssue == nil || *days[0].AtIssue != 28 || days[0].UncappedPeak == nil || *days[0].UncappedPeak != 35 {
+		t.Fatalf("want a 28° baseline and 35° uncapped high: %+v", days)
+	}
+	checks[2].Uncapped = nil
+	if days := summarizeHourly(time.UTC, checks, obs).Peaks[14]; len(days) != 1 || days[0].UncappedPeak != nil {
+		t.Fatal("a partial uncapped curve must not count for or against the limit")
 	}
 }
 

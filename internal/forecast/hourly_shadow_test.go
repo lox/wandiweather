@@ -81,12 +81,12 @@ func TestLocalHourlyTemperature(t *testing.T) {
 	now := at.Add(30 * time.Minute)
 	obs := []store.TemperatureReading{{ObservedAt: now, CreatedAt: now, Temp: 16}}
 	m := calibration.Model(now, obs, e, u)
-	if got, ok := m.Temperature(at.Add(time.Hour)); !ok || got != 17.8 {
-		t.Fatalf("next hour %v %v", got, ok)
+	if got, free := m.Temperature(at.Add(time.Hour)); free == nil || got != 17.8 || *free != got {
+		t.Fatalf("next hour %v", got)
 	}
 	// At 15:00 only 5/8 of the residual remains on a 12 degree base.
-	if got, ok := m.Temperature(at.Add(2*time.Hour)); !ok || got != 13.3 {
-		t.Fatalf("second hour %v %v", got, ok)
+	if got, free := m.Temperature(at.Add(2 * time.Hour)); free == nil || got != 13.3 {
+		t.Fatalf("second hour %v", got)
 	}
 	for _, delta := range []float64{-12, 12} {
 		target := at.Add(5 * time.Hour)
@@ -95,18 +95,18 @@ func TestLocalHourlyTemperature(t *testing.T) {
 		if delta > 0 {
 			want = 14
 		}
-		if got, ok := m.Temperature(target); !ok || got != want {
-			t.Fatalf("capped %v %v want %v", got, ok, want)
+		if got, free := m.Temperature(target); free == nil || got != want || *free != 10+delta/2 {
+			t.Fatalf("capped %v want %v, expected uncapped %v", got, want, 10+delta/2)
 		}
 	}
-	if _, ok := m.Temperature(at.Add(25 * time.Hour)); ok {
+	if _, free := m.Temperature(at.Add(25 * time.Hour)); free != nil {
 		t.Fatal("extrapolated beyond 24 hours")
 	}
 	stale := calibration.Model(now.Add(11*time.Minute), obs, e, u)
-	if _, ok := stale.Temperature(at.Add(time.Hour)); ok {
+	if _, free := stale.Temperature(at.Add(time.Hour)); free != nil {
 		t.Fatal("used stale reading")
 	}
-	if _, ok := stale.Temperature(at.Add(6 * time.Hour)); !ok {
+	if _, free := stale.Temperature(at.Add(6 * time.Hour)); free == nil {
 		t.Fatal("lost long lead without current station")
 	}
 }
