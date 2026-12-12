@@ -1,0 +1,157 @@
+{{define "accuracy-charts"}}
+<script>
+(() => {
+    const el = id => document.getElementById(id);
+    const clock = h => (h % 12 || 12) + (h < 12 ? ' AM' : ' PM');
+    const temp = v => v == null ? '–' : v.toFixed(1) + '°';
+    const bias = v => Math.abs(v) < .05 ? 'on target' : temp(Math.abs(v)) + (v < 0 ? ' cold' : ' warm');
+
+    // All plots have two aligned series. A day also has a finer station trace.
+    function plot(id, label, points, ticks, describe, selected, trace = []) {
+        const host = el(id);
+        const values = points.flat().filter(v => v != null).concat(trace.map(p => p[1]));
+        const min = Math.min(...values), max = Math.max(...values);
+        const signed = id === 'hour' || id === 'biasChart';
+        const low = trace.length ? Math.floor(min) : signed ? -2 * Math.ceil(Math.max(1,-min,max)/2) : 0;
+        const step = signed ? -low/2 : Math.max(1, Math.ceil((max - low) / 4));
+        const width = 364;
+        const span = Math.max(1, points.length - 1, trace.at(-1)?.[0] ?? 0);
+        const x = i => 34 + 300 * i / span;
+        const y = v => 144 - (v - low) * 32 / step;
+        let grid = '';
+        for (let i = 0; i <= 4; i++) {
+            const v = low + i * step;
+            grid += `<path d="M34 ${y(v)}H334" stroke="var(--${v === 0 ? 'muted' : 'track'})"/>
+                     <text x="28" y="${y(v)+4}" text-anchor="end">${v}°</text>`;
+        }
+        for (const [i, text] of ticks) grid += `<text x="${x(i)}" y="164" text-anchor="middle">${text}</text>`;
+        function line(rows, color, dashed = false) {
+            let path = '', dots = '';
+            rows.forEach(([i,v], j) => {
+                if (v == null) return;
+                const start = rows[j-1]?.[1] == null;
+                path += (start ? 'M' : 'L') + x(i).toFixed(1) + ' ' + y(v).toFixed(1);
+                if (start && rows[j+1]?.[1] == null) dots += `<circle cx="${x(i)}" cy="${y(v)}" r="3" fill="var(--${color})"/>`;
+            });
+            return `<path fill="none" d="${path}" stroke="var(--${color})" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="${dashed ? '4 4' : 'none'}"/>` + dots;
+        }
+        const colors = id === 'biasChart' ? ['accent','blend'] : ['blend','muted'];
+        host.innerHTML = `<output></output><svg class="plot" viewBox="0 0 ${width} 174" tabindex="0" role="slider" aria-label="${label}" aria-valuemin="1" aria-valuemax="${points.length}">
+            ${grid}${line(trace,'station')}${line(points.map((p,i)=>[i,p[1]]),colors[1],true)}${line(points.map((p,i)=>[i,p[0]]),colors[0])}<g></g></svg>`;
+        const svg = host.querySelector('svg');
+        function select(i) {
+            selected = Math.max(0, Math.min(points.length-1, i));
+            const pair = points[selected];
+            const text = describe(selected, ...pair);
+            host.querySelector('output').textContent = text;
+            svg.setAttribute('aria-valuenow', selected+1);
+            svg.setAttribute('aria-valuetext', text);
+            svg.querySelector('g').innerHTML = `<path d="M${x(selected)} 10V144" stroke="var(--muted)" stroke-dasharray="2 3"/>` +
+                pair.map((v,j) => v == null ? '' : `<circle cx="${x(selected)}" cy="${y(v)}" r="4" fill="var(--${colors[j]})" stroke="var(--card)"/>`).join('');
+        }
+        function scrub(e) {
+            const rect = svg.getBoundingClientRect();
+            select(Math.round(((e.clientX - rect.left) * width / rect.width - 34) / 300 * span));
+        }
+        svg.onpointermove = e => { if (e.pointerType === 'mouse' || e.buttons) scrub(e); };
+        svg.onpointerup = scrub;
+        svg.onkeydown = e => {
+            const keys = {ArrowLeft:selected-1, ArrowRight:selected+1, Home:0, End:points.length-1};
+            if (Object.hasOwn(keys, e.key)) { e.preventDefault(); select(keys[e.key]); }
+        };
+        select(selected);
+    }
+
+    {{if .ChartLabels}}
+    const labels = {{json .ChartLabels}};
+    const wuData = {{json .ChartWUMax}};
+    const bomData = {{json .ChartBOMMax}};
+    const last = labels.length-1;
+    plot('biasChart', 'Next-day high error', wuData.map((v,i)=>[v,bomData[i]]),
+        last ? [[0,labels[0]],[last,labels[last]]] : [[0,labels[0]]],
+        (i,w,b)=>`${labels[i]} · WU ${temp(w)} · BOM ${temp(b)}`, last);
+    {{end}}
+
+    {{with .Hourly}}
+    const replay = {{$.Replay}};
+    {{if $.ShowScores}}
+        const lead = {{json .Lead}}, hours = {{json .Hour}};
+        const averages = s => s.Count ? [s.Blend/s.Count, s.Raw/s.Count] : [null,null];
+        const count = s => `${s.Count} checks · ${s.Days} days`;
+        plot('lead', 'Average miss by lead time', lead.map(averages), [1,6,12,18,24].map(h=>[h-1,h+'h']),
+            (i,b,r)=>`${i+1}h ahead · Blend ${temp(b)} · ECMWF ${temp(r)} · ${count(lead[i])}`, lead.findIndex(s=>s.Count));
+        const pairs = hours.map(averages);
+        const worst = pairs.reduce((best,p,i)=>Math.abs(p[0]) > Math.abs(pairs[best][0]) ? i : best, hours.findIndex(s=>s.Count));
+        el('pattern').textContent = `Largest average bias: ${bias(pairs[worst][0])} at ${clock(worst)} for the blend.`;
+        plot('hour', 'Average bias by hour', pairs, [0,6,12,18,23].map(h=>[h,clock(h)]),
+            (i,b,r)=>b == null ? `${clock(i)} · No checks` : `${clock(i)} · Blend ${bias(b)} · ECMWF ${bias(r)} · ${count(hours[i])}`, worst);
+    {{end}}
+    {{if .Peaks}}
+    const peaks = {{json .Peaks}};
+    const maxPoint = (rows, col) => rows.reduce((a,b)=> b[col] > a[col] ? b : a);
+    const dayLabel = date => new Date(date+'T12:00:00').toLocaleDateString('en-AU',{day:'numeric',month:'short'});
+    const time = minutes => clock(Math.floor(minutes/60)).replace(' ', ':'+String(minutes%60).padStart(2,'0')+' ');
+    let days, current;
+    function showDay(i) {
+        current = i;
+        const d = days[i];
+        el('prev').disabled = i === 0;
+        el('next').disabled = i === days.length-1;
+        el('date').textContent = `${dayLabel(d.Date)} · ${d.Issued} forecast`;
+        el('peak-result').textContent = `Station ${temp(d.actual)} at ${time(d.minute)}. Blend ${temp(d.blend)} at ${clock(d.bHour)}, ECMWF ${temp(d.raw)} at ${clock(d.rHour)}.`;
+        el('peak-list').querySelectorAll('button').forEach((button,j)=>button.setAttribute('aria-pressed',j===i));
+        const first = d.Curve[0][0];
+        const ticks = d.Curve.flatMap(([h],j)=>j%3===0 ? [[j,clock(h)]] : []);
+        plot('curve','Forecast temperatures',d.Curve.map(([h,b,r])=>[b,r]),ticks,
+            (j,b,r)=>`${clock(first+j)} · Station ${temp(d.Curve[j][3])} · Blend ${temp(b)} · ECMWF ${temp(r)}`,
+            d.bHour-first,d.Trace.map(([m,v])=>[m/60-first,v]));
+    }
+    function showIssue(h) {
+        const date = days?.[current]?.Date;
+        document.querySelectorAll('[data-issue]').forEach(button=>button.setAttribute('aria-pressed',+button.dataset.issue===h));
+        days = peaks[h] || [];
+        el('window').textContent = (h===7 ? '9 AM' : '3 PM') + ' to 8:59 PM';
+        el('day').hidden = !days.length;
+        const list = el('peak-list');
+        list.replaceChildren();
+        const summary = el('peak-summary');
+        if (!days.length) { summary.textContent = 'No complete afternoon forecasts yet.'; return; }
+        for (const d of days) {
+            [d.minute,d.actual] = maxPoint(d.Trace,1);
+            [d.bHour,d.blend] = maxPoint(d.Curve,1);
+            [d.rHour,,d.raw] = maxPoint(d.Curve,2);
+        }
+        const mean = f => days.reduce((sum,d)=>sum+f(d),0)/days.length;
+        const within = days.filter(d=>Math.abs(d.blend-d.actual)<=2).length;
+        const timing = key => {
+            const minutes = Math.round(mean(d=>d[key]*60-d.minute));
+            return minutes ? `${Math.abs(minutes)} min ${minutes<0?'early':'late'}` : 'on time';
+        };
+        summary.innerHTML = replay || days.length>=14 ?
+            `<p class="headline">The blend was within 2° on ${within} of ${days.length} days.</p>
+             <small>Average peak bias: blend ${bias(mean(d=>d.blend-d.actual))}, ECMWF ${bias(mean(d=>d.raw-d.actual))}. Average timing: blend ${timing('bHour')}, ECMWF ${timing('rHour')}.</small>` :
+            `<p>${days.length} of 14 days checked. Select a day to see its curve.</p>`;
+        const errors = days.flatMap(d=>[d.blend-d.actual,d.raw-d.actual]);
+        const min = Math.min(-1,...errors), max = Math.max(1,...errors);
+        const pos = v => (v-min)/(max-min)*100;
+        summary.innerHTML += '<small>Left of the station mark is too cold. Solid dots show the blend, rings show ECMWF.</small>';
+        days.forEach((d,i)=>{
+            const row = document.createElement('button');
+            row.className = 'row';
+            row.innerHTML = `<span>${dayLabel(d.Date)}</span><span class="rail"><i class="zero" style="left:${pos(0)}%"></i><i class="raw" style="left:${pos(d.raw-d.actual)}%"></i><i style="left:${pos(d.blend-d.actual)}%"></i></span><small><b>${d.actual}°</b> ${time(d.minute)}</small>`;
+            row.setAttribute('aria-label',`${dayLabel(d.Date)}: station ${d.actual}° at ${time(d.minute)}, blend ${temp(d.blend)}, ECMWF ${temp(d.raw)}`);
+            row.onclick = ()=>{ showDay(i); el('day').scrollIntoView({block:'nearest'}); };
+            list.append(row);
+        });
+        const index = days.findIndex(d=>d.Date===date);
+        showDay(index<0 ? days.length-1 : index);
+    }
+    document.querySelectorAll('[data-issue]').forEach(button=>button.onclick=()=>showIssue(+button.dataset.issue));
+    el('prev').onclick = ()=>showDay(current-1);
+    el('next').onclick = ()=>showDay(current+1);
+    showIssue(peaks[7] ? 7 : 14);
+    {{end}}
+    {{end}}
+})();
+</script>
+{{end}}

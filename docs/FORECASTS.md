@@ -42,7 +42,7 @@ Corrections applied:
    - The "So far" pill and `/api/widget` `observed_max`/`observed_min` stay calendar-day values.
 3. **Nowcasting** is **not applied**: `nowcastEnabled = false` in `nowcast.go` until it is validated against `nowcast_log`. When enabled it would adjust day 0's max from the 10–11 AM average at IWANDI25.
 
-`/accuracy`'s corrected accuracy prefers the first day-1 forecast shown for each date and falls back to day 0. `displayed_forecasts.corrected_temp_min` logs the forecast low before observations replace or cap it, so an observed low is never graded as a forecast. Graded highs and lows (`daily_summaries`) are still calendar-day values.
+`/accuracy` prefers the first day-1 forecast shown for each date and otherwise uses the earliest saved forecast. `displayed_forecasts.corrected_temp_min` logs the forecast low before observations replace or cap it, so an observed low is never graded as a forecast. Graded highs and lows (`daily_summaries`) are still calendar-day values.
 
 **Hidden explanation**: Click "Bias calc" on the Today card to see calculation details.
 
@@ -95,7 +95,9 @@ Pushes, previews and pins use [the same server-built content](../internal/apns/p
 
 ## Accuracy
 
-Live accuracy is on `/accuracy`, which compares WU and BOM (`bom_daily_api`) at D+1 against the primary station.
+`/accuracy` compares the local blend and raw ECMWF against the same primary station reading, excluding raw fallbacks. It defaults to served forecasts once both lead ranges (1–3 and 4–24 hours) have seven distinct target days in the last 30 days. Until then it shows a labelled 14-day historical replay when available. `?source=served` and `?source=replay` select either sample directly. Daily and rain history still compare WU and BOM (`bom_daily_api`) at D+1.
+
+Peak comparisons require a single issue with every forecast hour from 9 am (7 am issue) or 3 pm (2 pm issue) through 8 pm. The station trace runs through 8:59 pm. Days with gaps over 30 minutes or more than 15 minutes missing at either end are excluded. Served peak averages need 14 complete days per issue time.
 
 For hourly verification, [`recordHourly`](../internal/api/local_hourly.go) samples eligible future temperatures up to 24 hours ahead from successful GET responses on the site, `/api/hourly` and `/api/widget`. `DISABLE_LOCAL_HOURLY=1` disables sampling as well as blending. [`RecordHourly`](../internal/store/displayed_hourly.go) keeps the first value per station, issue hour and target alongside raw ECMWF and whether the blend applied. This measures what people saw separately from the model replay below.
 

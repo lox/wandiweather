@@ -1,0 +1,76 @@
+{{define "daily-history"}}
+<section id="daily">
+    <div class="head"><h2>{{template "icon" "calendar"}} Daily highs and lows</h2><small>Last 30 days</small></div>
+    {{with .CorrectedStats}}
+    {{if lt .Count 14}}
+    <p class="headline">{{.Count}} of 14 days checked</p>
+    <progress value="{{.Count}}" max="14" aria-label="Days of displayed daily forecasts"></progress>
+    <small>Early results only. Average miss: high {{printf "%.1f" .MAEMax.Float64}}°, low {{printf "%.1f" .MAEMin.Float64}}°.</small>
+    {{else}}
+    <p class="headline">Our highs missed by {{printf "%.1f" .MAEMax.Float64}}° and lows by {{printf "%.1f" .MAEMin.Float64}}° on average over {{.Count}} days.</p>
+    {{end}}
+    <small>We prefer the first next-day forecast shown, otherwise the earliest saved forecast. The station high and low cover the calendar day.</small>
+    {{else}}No daily forecasts shown here have been checked yet.{{end}}
+    {{range .LeadTimeData}}{{if and (eq .LeadTime 1) .WUDays}}
+    <div class="tiles">
+        <div>Raw WU high, next day<b class="number">{{printf "%.1f" .WUMAEMax}}°</b>average miss · {{.WUDays}} days</div>
+        <div>BOM<b class="number">Paused</b>Historical forecasts only</div>
+    </div>
+    {{end}}{{end}}
+    {{if or .History .CorrectedStats}}
+    <details><summary>Daily history</summary>
+        {{with .CorrectedStats}}
+        <small>High / low as shown. D+0 means the same day, D+1 the day before.</small>
+        <table>
+            <thead><tr><th>Day</th><th>Lead</th><th>Shown</th><th>Actual</th></tr></thead>
+            <tbody>{{range .History}}
+                <tr><td>{{.Date}}</td><td>D+{{.Lead}}</td>
+                    <td>{{printf "%.1f" .High}}° / {{printf "%.1f" .Low}}°</td>
+                    <td>{{printf "%.1f" .ActualHigh}}° / {{printf "%.1f" .ActualLow}}°</td></tr>
+            {{end}}</tbody>
+        </table>
+        {{end}}
+        {{if .History}}
+        <small>Next-day forecasts before local corrections. High error is forecast minus actual.</small>
+        <div id="biasChart"></div>
+        <table>
+            <thead><tr><th>Day</th><th>Source</th><th>Forecast</th><th>Actual</th><th>High error</th></tr></thead>
+            <tbody>{{range .History}}
+                <tr><td>{{.Date}} {{.RegimeBadge}}</td><td class="source {{.Source}}">{{.Source}}</td>
+                    <td>{{printf "%.0f" .ForecastMax}}° / {{printf "%.0f" .ForecastMin}}°</td>
+                    <td>{{printf "%.0f" .ActualMax}}° / {{printf "%.0f" .ActualMin}}°</td>
+                    <td class="{{.MaxBiasClass}}">{{printf "%+.1f" .BiasMax}}°</td></tr>
+            {{end}}</tbody>
+        </table>
+        {{end}}
+    </details>
+    {{end}}
+    {{if or .WUStats .BOMStats}}
+    <details><summary>Sources, lead times and weather</summary>
+        <small>All-time next-day errors. Sources cover different days. D+1 means tomorrow.</small>
+        <div class="tiles">
+            {{with .WUStats}}<div><div class="source-label wu">WU (D+1)</div>{{template "source-errors" .}}</div>{{end}}
+            {{with .BOMStats}}<div><div class="source-label bom">BOM (D+1)</div>{{template "source-errors" .}}</div>{{end}}
+        </div>
+        <small>Average miss over the last 30 days, high / low (days).</small>
+        <table>
+            <thead><tr><th>Lead</th><th>WU</th><th>BOM</th></tr></thead>
+            <tbody>{{range .LeadTimeData}}<tr><td>D+{{.LeadTime}}</td>{{template "daily-errors" .}}</tr>{{end}}</tbody>
+            {{if .RegimeStats}}
+            <thead><tr><th>Weather</th><th>WU</th><th>BOM</th></tr></thead>
+            <tbody>{{range .RegimeStats}}<tr><td>{{.Label}}</td>{{template "daily-errors" .}}</tr>{{end}}</tbody>
+            {{end}}
+        </table>
+    </details>
+    {{end}}
+</section>
+{{end}}
+
+{{define "source-errors"}}
+    <small>High ±{{printf "%.1f" .MAEMax.Float64}}° · Low ±{{printf "%.1f" .MAEMin.Float64}}°</small>
+    <small>High bias {{printf "%+.1f" .AvgMaxBias.Float64}}° · {{.Count}} days</small>
+{{end}}
+{{define "daily-errors"}}
+    <td>{{if .WUDays}}±{{printf "%.1f" .WUMAEMax}}° / ±{{printf "%.1f" .WUMAEMin}}° ({{.WUDays}}){{else}}–{{end}}</td>
+    <td>{{if .BOMDays}}±{{printf "%.1f" .BOMMAEMax}}° / ±{{printf "%.1f" .BOMMAEMin}}° ({{.BOMDays}}){{else}}–{{end}}</td>
+{{end}}

@@ -2,489 +2,198 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Forecast Accuracy - WandiWeather</title>
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="icon" href="/favicon-32x32.png" sizes="32x32" type="image/png">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <meta name="theme-color" content="{{.Palette.Background}}">
     <style>
         :root {
             --bg: {{.Palette.Background}};
             --card: {{.Palette.Card}};
-            --card-border: {{.Palette.CardBorder}};
             --text: {{.Palette.Text}};
-            --text-muted: {{.Palette.TextMuted}};
+            --muted: {{.Palette.TextMuted}};
             --accent: {{.Palette.Accent}};
-            --accent-alt: {{.Palette.AccentAlt}};
-            --chip: color-mix(in srgb, var(--bg) 55%, var(--card));
-            --good: color-mix(in srgb, #15803d 80%, var(--text));
-            --warn: color-mix(in srgb, #b45309 85%, var(--text));
-            --bad: color-mix(in srgb, #dc2626 85%, var(--text));
+            --blend: {{.Palette.AccentAlt}};
+            --station: color-mix(in srgb, var(--text) 65%, #5684b2);
+            --track: color-mix(in srgb, var(--text) 13%, transparent);
+            --chip: color-mix(in srgb, var(--text) 7%, transparent);
         }
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            font-variant-numeric: tabular-nums;
-            background: var(--bg);
-            color: var(--text);
-            min-height: 100vh;
-            padding: 1rem;
-            line-height: 1.45;
-        }
-        .container { max-width: 680px; margin: 0 auto; }
-
-        header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 1.25rem;
-        }
-        h1 { font-size: 1.2rem; font-weight: 600; letter-spacing: -0.015em; }
-        .back { color: var(--accent); text-decoration: none; font-size: 0.88rem; font-weight: 500; }
-        .back:hover { text-decoration: underline; }
-
-        .intro {
-            background: var(--card);
-            border: 1px solid var(--card-border);
-            border-radius: 12px;
-            padding: 1rem 1.15rem;
-            margin-bottom: 1.25rem;
-        }
-        .intro p { color: var(--text-muted); font-size: 0.88rem; line-height: 1.5; }
-        .intro strong { color: var(--text); }
-
-        .section-title {
-            font-size: 0.74rem;
-            font-weight: 600;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            margin-bottom: 0.65rem;
-            margin-top: 1.4rem;
-        }
-
-        .stats-card {
-            background: var(--card);
-            border: 1px solid var(--card-border);
-            border-radius: 12px;
-            padding: 1rem;
-        }
-
-        .source-compare {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 0.85rem;
-        }
-        .source-box {
-            text-align: center;
-            padding: 0.8rem;
-            background: var(--chip);
-            border: 1px solid var(--card-border);
-            border-radius: 9px;
-        }
-        .source-label {
-            font-size: 0.7rem;
-            font-weight: 600;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            margin-bottom: 0.45rem;
-        }
-        .source-label.wu { color: var(--accent); }
-        .source-label.bom { color: var(--accent-alt); }
-
-        .stat-value { font-size: 1.65rem; font-weight: 400; }
-        .stat-value.good { color: var(--good); }
-        .stat-value.warn { color: var(--warn); }
-        .stat-value.bad { color: var(--bad); }
-        .stat-label { font-size: 0.72rem; color: var(--text-muted); margin-top: 0.2rem; }
-        .stat-sublabel { font-size: 0.68rem; color: var(--text-muted); opacity: 0.85; }
-        .stat-count { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.85rem; text-align: center; }
-
-        .stat-row {
-            display: flex;
-            justify-content: space-around;
-            margin-top: 0.75rem;
-        }
-        .stat-mini { text-align: center; }
-        .stat-mini .value { font-size: 1.05rem; font-weight: 500; }
-        .stat-mini .label { font-size: 0.66rem; color: var(--text-muted); }
-
-        .lead-table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 0.82rem;
-            margin-top: 0.35rem;
-        }
-        .lead-table th {
-            text-align: center;
-            color: var(--text-muted);
-            font-weight: 600;
-            padding: 0.45rem;
-            border-bottom: 1px solid var(--card-border);
-        }
-        .lead-table th.wu { color: var(--accent); }
-        .lead-table th.bom { color: var(--accent-alt); }
-        .lead-table td {
-            padding: 0.45rem;
-            text-align: center;
-            border-bottom: 1px solid var(--card-border);
-        }
-        .lead-table tr:last-child td { border-bottom: 0; }
-        .lead-table .lead { color: var(--text-muted); text-align: left; }
-
-        .history-table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 0.84rem;
-        }
-        .history-table th {
-            text-align: left;
-            color: var(--text-muted);
-            font-weight: 600;
-            padding: 0.55rem 0.6rem;
-            border-bottom: 1px solid var(--card-border);
-            font-size: 0.72rem;
-            text-transform: uppercase;
-            letter-spacing: 0.03em;
-        }
-        .history-table td {
-            padding: 0.5rem 0.6rem;
-            border-bottom: 1px solid var(--card-border);
-        }
-        .history-table tr:last-child td { border-bottom: 0; }
-        .history-table .date { color: var(--text-muted); }
-        .history-table .source { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; }
-        .history-table .source.wu { color: var(--accent); }
-        .history-table .source.bom { color: var(--accent-alt); }
-        .history-table .actual { color: var(--text); font-weight: 500; }
-        .history-table .forecast { color: var(--text-muted); }
-        .history-table .bias { font-weight: 600; }
-        .history-table .bias.good { color: var(--good); }
-        .history-table .bias.ok { color: var(--warn); }
-        .history-table .bias.bad { color: var(--bad); }
-
-        .table-wrap {
-            background: var(--card);
-            border: 1px solid var(--card-border);
-            border-radius: 12px;
-            overflow-x: auto;
-        }
-
-        .footer {
-            text-align: center;
-            font-size: 0.75rem;
-            color: var(--text-muted);
-            margin-top: 1.75rem;
-            padding-top: 1rem;
-            border-top: 1px solid var(--card-border);
-        }
-        .footer a { color: var(--accent); text-decoration: none; }
-        .footer a:hover { text-decoration: underline; }
-
-        .no-data {
-            color: var(--text-muted);
-            font-style: italic;
-        }
+        * { box-sizing:border-box; margin:0; }
+        body { background:var(--bg); color:var(--text); font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums; max-width:1100px; margin:auto; padding:18px clamp(12px,3vw,32px); }
+        header, .head, h2, .nav, .bar, .row { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+        h1 { font-size:1.32rem; }
+        h2, .intro, small, footer, th, .key { color:var(--muted); font-size:.81rem; }
+        .intro { margin:4px 0 16px; }
+        h2 { justify-content:start; }
+        .icon { width:16px; height:16px; }
+        .head { flex-wrap:wrap; margin-bottom:10px; }
+        .columns, .column { display:grid; gap:16px; align-items:start; grid-template-columns:minmax(0,1fr); }
+        @media(min-width:780px) { .columns { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+        @media(max-width:779px) { .column { display:contents; } #daily, #rain, #coverage { order:1; } }
+        section { min-width:0; padding:16px; border-radius:22px; background:var(--card); box-shadow:inset 0 1px #ffffff29,inset 0 0 0 .75px var(--chip),0 6px 14px #00000012; }
+        a, summary { color:var(--accent); text-decoration:none; font-weight:600; }
+        button, summary { cursor:pointer; }
+        button { font:inherit; color:inherit; border:none; background:none; padding:0; }
+        :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+        .switch, .tag, .nav button { background:var(--chip); border-radius:30px; font-size:.78rem; color:var(--muted); font-weight:600; }
+        .switch { display:flex; padding:3px; }
+        .switch > * { padding:8px 12px; border-radius:30px; color:inherit; }
+        [aria-current], .switch [aria-pressed=true] { background:var(--card); color:var(--text); box-shadow:0 1px 3px #0002; }
+        .tag { padding:3px 9px; }
+        .headline, .number { font-size:1.14rem; line-height:1.32; font-weight:600; color:var(--text); text-wrap:pretty; }
+        .headline { margin:10px 0 5px; }
+        .number { display:block; margin:5px 0; }
+        .orange, .bom, .bad { color:var(--blend); }
+        .wu { color:var(--accent); }
+        .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr)); gap:10px; margin:14px 0; }
+        .tiles > div { background:var(--chip); border-radius:14px; padding:12px; font-size:.78rem; color:var(--muted); }
+        .tiles small, small, progress { display:block; margin-top:6px; }
+        .tiles small, .tag, .key { font-size:.74rem; }
+        .bar { display:grid; grid-template-columns:7.5em 1fr 3em; margin-top:8px; font-size:.83rem; text-align:right; }
+        .bar span { text-align:left; }
+        .track, .track i { display:block; height:8px; border-radius:8px; background:var(--track); }
+        .track i { background:var(--muted); }
+        .bar:first-child i { background:var(--blend); }
+        progress { width:100%; height:9px; accent-color:var(--accent); }
+        summary, .row { padding:11px 0; font-size:.83rem; }
+        details { border-top:1px solid var(--track); margin-top:12px; }
+        table { width:100%; border-collapse:collapse; font-size:clamp(.68rem,3vw,.8rem); }
+        td, th { padding:7px 2px; border-bottom:1px solid var(--track); text-align:right; }
+        td:first-child, th:first-child { text-align:left; }
+        .source { text-transform:uppercase; }
+        .key { display:flex; gap:5px 14px; flex-wrap:wrap; margin:8px 0; }
+        .key span:before { display:inline-block; content:''; width:16px; margin-right:4px; vertical-align:middle; border-top:3px solid var(--blend); }
+        .key .raw:before { border-top:2px dashed var(--muted); }
+        .key .station:before { border-color:var(--station); }
+        .plot { display:block; width:100%; touch-action:pan-y; cursor:crosshair; }
+        .plot text { fill:var(--muted); font-size:11px; }
+        output { display:block; font-size:.82rem; margin-top:8px; min-height:2.9em; }
+        .row { width:100%; border-radius:10px; padding:10px 6px; }
+        .row[aria-pressed=true], .row:hover, .nav button:hover { background:var(--chip); }
+        .row > span:first-child { width:4em; text-align:left; }
+        .row small { margin:0; width:8em; text-align:right; }
+        .row b { color:var(--text); }
+        .rail { flex:1; height:1px; background:var(--track); position:relative; }
+        .rail i { position:absolute; transform:translate(-50%,-50%); width:10px; height:10px; border-radius:50%; background:var(--blend); }
+        .rail .raw { background:var(--card); border:2px solid var(--muted); width:12px; height:12px; }
+        .rail .zero { width:2px; height:17px; border-radius:0; background:var(--station); }
+        .nav button { width:44px; height:44px; font-size:1.2rem; }
+        .nav button:disabled { opacity:.4; cursor:default; }
+        .nav { text-align:center; font-size:.87rem; }
+        footer { text-align:center; padding:24px 0; }
+        [hidden] { display:none; }
     </style>
 </head>
 <body>
-    <div class="container">
-        <header>
-            <h1>Forecast Accuracy</h1>
-            <a href="/" class="back">← Back</a>
-        </header>
-        
-        <div class="intro">
-            <p>
-                Comparing <strong>Weather Underground</strong> (WU) and <strong>BOM</strong> next-day forecasts 
-                against actual observations from local weather stations in the Wandiligong valley.
-            </p>
-        </div>
-        
-        {{if or .WUStats .BOMStats}}
-        <div class="section-title">Forecast Accuracy Comparison (All-Time)</div>
-        <div class="stats-card">
-            <div class="source-compare">
-                {{if .WUStats}}
-                <div class="source-box">
-                    <div class="source-label wu">WU (D+1)</div>
-                    <div class="stat-value {{if le .WUStats.MAEMax.Float64 3.0}}warn{{else}}bad{{end}}">±{{printf "%.1f" .WUStats.MAEMax.Float64}}°</div>
-                    <div class="stat-label">Max temp error</div>
-                    <div class="stat-sublabel">avg {{printf "%+.1f" .WUStats.AvgMaxBias.Float64}}° bias</div>
-                    <div class="stat-row">
-                        <div class="stat-mini">
-                            <div class="value {{if le .WUStats.MAEMin.Float64 2.0}}good{{else}}warn{{end}}">±{{printf "%.1f" .WUStats.MAEMin.Float64}}°</div>
-                            <div class="label">Min error</div>
-                        </div>
-                    </div>
-                </div>
-                {{else}}
-                <div class="source-box">
-                    <div class="source-label wu">WU (D+1)</div>
-                    <div class="no-data">No data</div>
-                </div>
-                {{end}}
-                
-                {{if .BOMStats}}
-                <div class="source-box">
-                    <div class="source-label bom">BOM (D+1)</div>
-                    <div class="stat-value {{if le .BOMStats.MAEMax.Float64 3.0}}warn{{else}}bad{{end}}">±{{printf "%.1f" .BOMStats.MAEMax.Float64}}°</div>
-                    <div class="stat-label">Max temp error</div>
-                    <div class="stat-sublabel">avg {{printf "%+.1f" .BOMStats.AvgMaxBias.Float64}}° bias</div>
-                    <div class="stat-row">
-                        <div class="stat-mini">
-                            <div class="value {{if le .BOMStats.MAEMin.Float64 2.0}}good{{else}}warn{{end}}">±{{printf "%.1f" .BOMStats.MAEMin.Float64}}°</div>
-                            <div class="label">Min error</div>
-                        </div>
-                    </div>
-                </div>
-                {{else}}
-                <div class="source-box">
-                    <div class="source-label bom">BOM (D+1)</div>
-                    <div class="no-data">No data</div>
-                </div>
-                {{end}}
+    <header><h1>Forecast Accuracy</h1><a href="/">← Back</a></header>
+    <p class="intro">How close our forecasts came to the Wandiligong station{{if .Station}} ({{.Station}}){{end}}.</p>
+    <main class="columns">
+    <div class="column">
+        <section>
+            <div class="head">
+                <h2>{{template "icon" "clock"}} Hourly forecast</h2>
+                <nav class="switch" aria-label="Hourly results">
+                    <a href="?source=served" {{if not .Replay}}aria-current="page"{{end}}>Served</a>
+                    <a href="?source=replay" {{if .Replay}}aria-current="page"{{end}}>Replay</a>
+                </nav>
             </div>
-            <div class="stat-count">WU: {{if .WUStats}}{{.WUStats.Count}} days{{else}}no data{{end}} · BOM: {{if .BOMStats}}{{.BOMStats.Count}} days{{else}}no data{{end}}</div>
-        </div>
-        {{else}}
-        <div class="stats-card">
-            <p style="color: var(--text-muted); text-align: center;">Not enough data yet. Check back after a few days of verification.</p>
-        </div>
-        {{end}}
-        
-        {{if .CorrectedStats}}
-        <div class="section-title">Bias-Corrected Forecast Accuracy (Last 30 Days)</div>
-        <div class="stats-card">
-            <div class="source-compare">
-                <div class="source-box" style="grid-column: span 2;">
-                    <div class="source-label" style="color: var(--good);">CORRECTED</div>
-                    <div class="stat-value {{if le .CorrectedStats.MAEMax.Float64 2.0}}good{{else if le .CorrectedStats.MAEMax.Float64 3.0}}warn{{else}}bad{{end}}">±{{printf "%.1f" .CorrectedStats.MAEMax.Float64}}°</div>
-                    <div class="stat-label">Max temp error</div>
-                    <div class="stat-sublabel">avg {{printf "%+.1f" .CorrectedStats.AvgMaxBias.Float64}}° bias</div>
-                    <div class="stat-row">
-                        <div class="stat-mini">
-                            <div class="value {{if le .CorrectedStats.MAEMin.Float64 1.5}}good{{else if le .CorrectedStats.MAEMin.Float64 2.0}}warn{{else}}bad{{end}}">±{{printf "%.1f" .CorrectedStats.MAEMin.Float64}}°</div>
-                            <div class="label">Min error</div>
-                        </div>
-                    </div>
-                </div>
+            {{if .ReplayUnavailable}}<p>Historical replay is unavailable. Showing served forecasts.</p>{{end}}
+            {{with .Hourly}}
+            {{if $.Replay}}
+            <small>Historical replay only. We reran the local blend using data available at the time. <a href="?source=served">Served: {{$.Recorded}} recorded, {{$.Served.All.Count}} blend forecasts checked.</a></small>
+            {{else}}
+            <small>First forecast served per issue hour and target. We check the previous day against the station each morning at 6 AM.</small>
+            {{end}}
+            {{if $.ShowScores}}
+            <p class="headline">{{if $.Replay}}In replay, the{{else}}The{{end}} local blend was within 2° of the station <span class="orange">{{printf "%.0f" .All.BlendPct}}%</span> of the time.</p>
+            <small>{{.All.Count}} paired forecasts across {{.All.Days}} days · {{.First}} to {{.Last}}</small>
+            <div>
+                <div class="bar"><span>Local blend</span><div class="track"><i style="width:{{.All.BlendPct}}%"></i></div><b>{{printf "%.0f" .All.BlendPct}}%</b></div>
+                <div class="bar"><span>Raw ECMWF</span><div class="track"><i style="width:{{.All.RawPct}}%"></i></div><b>{{printf "%.0f" .All.RawPct}}%</b></div>
             </div>
-            <div class="stat-count">{{.CorrectedStats.Count}} days · Earliest advance forecast (BOM max + WU min with rolling bias correction)</div>
-        </div>
-        {{end}}
-        
-        {{if .LeadTimeData}}
-        <div class="section-title">Accuracy by Lead Time (Last 30 Days)</div>
-        <div class="stats-card">
-            <table class="lead-table">
-                <thead>
-                    <tr>
-                        <th>Lead</th>
-                        <th class="wu">WU Max</th>
-                        <th class="bom">BOM Max</th>
-                        <th class="wu">WU Min</th>
-                        <th class="bom">BOM Min</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {{range .LeadTimeData}}
-                    <tr>
-                        <td class="lead">D+{{.LeadTime}}</td>
-                        <td>{{if gt .WUDays 0}}±{{printf "%.1f" .WUMAEMax}}°{{else}}-{{end}}</td>
-                        <td>{{if gt .BOMDays 0}}±{{printf "%.1f" .BOMMAEMax}}°{{else}}-{{end}}</td>
-                        <td>{{if gt .WUDays 0}}±{{printf "%.1f" .WUMAEMin}}°{{else}}-{{end}}</td>
-                        <td>{{if gt .BOMDays 0}}±{{printf "%.1f" .BOMMAEMin}}°{{else}}-{{end}}</td>
-                    </tr>
-                    {{end}}
-                </tbody>
-            </table>
-        </div>
-        {{end}}
-        
-        {{if .RegimeStats}}
-        <div class="section-title">Accuracy by Weather Regime (Last 30 Days)</div>
-        <div class="stats-card">
-            <table class="lead-table">
-                <thead>
-                    <tr>
-                        <th>Regime</th>
-                        <th class="wu">WU Max</th>
-                        <th class="bom">BOM Max</th>
-                        <th class="wu">WU Min</th>
-                        <th class="bom">BOM Min</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {{range .RegimeStats}}
-                    <tr>
-                        <td class="lead">{{if .Badge}}{{.Badge}} {{end}}{{.Label}}</td>
-                        <td>{{if gt .WUDays 0}}±{{printf "%.1f" .WUMAEMax}}°{{else}}-{{end}}</td>
-                        <td>{{if gt .BOMDays 0}}±{{printf "%.1f" .BOMMAEMax}}°{{else}}-{{end}}</td>
-                        <td>{{if gt .WUDays 0}}±{{printf "%.1f" .WUMAEMin}}°{{else}}-{{end}}</td>
-                        <td>{{if gt .BOMDays 0}}±{{printf "%.1f" .BOMMAEMin}}°{{else}}-{{end}}</td>
-                    </tr>
-                    {{end}}
-                </tbody>
-            </table>
-        </div>
-        {{end}}
-        
-        {{if .RainStats}}
-        <div class="section-title">Rain Prediction Accuracy (Last 30 Days)</div>
-        <div class="stats-card">
-            <div class="source-compare">
-                {{range .RainStats}}
-                <div class="source-box">
-                    <div class="source-label {{.Source}}">{{if eq .Source "wu"}}WU (D+1){{else}}BOM (D+1){{end}}</div>
-                    <div class="stat-value {{.DetectionClass}}">{{printf "%.0f" .DetectionPct}}%</div>
-                    <div class="stat-label">rain days detected</div>
-                    <div class="stat-row">
-                        <div class="stat-mini">
-                            <div class="value {{.FalseAlarmClass}}">{{printf "%.0f" .FalseAlarmPct}}%</div>
-                            <div class="label">False alarm</div>
-                        </div>
-                        <div class="stat-mini">
-                            <div class="value {{.AccuracyClass}}">{{printf "%.0f" .AccuracyPct}}%</div>
-                            <div class="label">Overall</div>
-                        </div>
-                    </div>
-                    <div class="stat-row">
-                        <div class="stat-mini">
-                            <div class="value">±{{printf "%.1f" .MAEPrecip}}mm</div>
-                            <div class="label">Wet-day MAE</div>
-                        </div>
-                    </div>
-                    <div class="stat-sublabel" style="margin-top: 0.5rem;">{{.Hits}} hits · {{.Misses}} misses · {{.FalseAlarms}} false · {{.CorrectDry}} dry</div>
-                </div>
-                {{end}}
+            {{else if $.Replay}}<p>No matching model runs and readings yet.</p>
+            {{else}}<p class="headline">{{$.Recorded}} forecasts recorded, {{.All.Count}} blend forecasts checked.</p>
+            <small>We’ll compare the models after seven distinct days in each range. <a href="?source=replay">See historical replay</a></small>{{end}}
+            <div class="tiles">
+                <div><b>Next 1–3 hours</b>{{if or $.Replay (ge .Short.Days 7)}}{{template "miss" .Short}}{{end}}<small>{{.Short.Count}} checks · {{.Short.Days}} days</small></div>
+                <div><b>4–24 hours ahead</b>{{if or $.Replay (ge .Long.Days 7)}}{{template "miss" .Long}}{{end}}<small>{{.Long.Count}} checks · {{.Long.Days}} days</small></div>
             </div>
-            <div class="stat-count">{{range $i, $rs := .RainStats}}{{if $i}} · {{end}}{{if eq $rs.Source "wu"}}WU{{else}}BOM{{end}}: {{$rs.Days}} days ({{$rs.RainDays}} rain){{end}}</div>
-        </div>
-        {{end}}
-        
-        {{if .ChartLabels}}
-        <div class="section-title">Max Temp Bias Over Time</div>
-        <div class="stats-card">
-            <div class="chart-container" style="height: 200px;">
-                <canvas id="biasChart"></canvas>
-            </div>
-        </div>
-        {{end}}
-        
-        {{if .History}}
-        <div class="section-title">Daily Verification</div>
-        <div class="table-wrap">
-            <table class="history-table">
-                <thead>
-                    <tr>
-                        <th>Date</th>
-                        <th>Src</th>
-                        <th></th>
-                        <th>Forecast</th>
-                        <th>Actual</th>
-                        <th>Error</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {{range .History}}
-                    <tr>
-                        <td class="date">{{.Date}}</td>
-                        <td class="source {{.Source}}">{{.Source}}</td>
-                        <td class="regime-badge" title="{{.Regime}}">{{.RegimeBadge}}</td>
-                        <td class="forecast">{{printf "%.0f" .ForecastMax}}° / {{printf "%.0f" .ForecastMin}}°</td>
-                        <td class="actual">{{printf "%.0f" .ActualMax}}° / {{printf "%.0f" .ActualMin}}°</td>
-                        <td class="bias {{.MaxBiasClass}}">{{printf "%+.0f" .BiasMax}}°</td>
-                    </tr>
-                    {{end}}
-                </tbody>
-            </table>
-        </div>
-        {{end}}
-        
-        <div class="footer">
-            <a href="/">WandiWeather</a> · Verification since Dec 2025
-            <br>BOM forecast data: <a href="https://www.bom.gov.au" target="_blank" rel="noopener">Bureau of Meteorology</a>
-        </div>
+            {{if $.ShowScores}}
+            <h2>Average miss by hours ahead</h2>
+            {{template "model-key"}}
+            <div id="lead"></div>
+            {{end}}
+            <details><summary>How we check each forecast</summary>
+                <small>Both forecasts use the same issue hour, target and station reading within five minutes of the target. Several issues can predict the same hour. We count misses in either direction as positive distances.</small>
+                <small>The local blend combines ECMWF and UKMO. A recent station reading influences the first few hours. We count hours ahead from the start of the issue hour. We leave out raw ECMWF fallbacks and missing readings.</small>
+                <small>Replay covers up to 14 days, including today. It uses the current model at whole hours, separately from served forecasts and experimental shadow scores.</small>
+            </details>
+            {{else}}Hourly verification is unavailable.{{end}}
+        </section>
+        {{with .Hourly}}{{if $.ShowScores}}
+        <section>
+            <div class="head"><h2>{{template "icon" "clock"}} When it misses</h2>{{template "score-source" $}}</div>
+            <p class="headline" id="pattern"></p>
+            <small>Average forecast minus station temperature by local time. Warm and cold misses can cancel out.</small>
+            {{template "model-key"}}
+            <div id="hour"></div>
+        </section>
+        {{end}}{{end}}
+        {{template "daily-history" .}}
     </div>
-    {{if .ChartLabels}}
-    <script>
-    (function() {
-        const styles = getComputedStyle(document.documentElement);
-        const textColor = styles.getPropertyValue('--text-muted').trim() || '#64748b';
-        const gridColor = styles.getPropertyValue('--card-border').trim() || '#d5dce5';
-        const wuColor = styles.getPropertyValue('--accent').trim() || '#1d63b8';
-        const bomColor = styles.getPropertyValue('--accent-alt').trim() || '#c2410c';
-
-        const ctx = document.getElementById('biasChart').getContext('2d');
-        const labels = {{json .ChartLabels}};
-        const wuData = {{json .ChartWUMax}};
-        const bomData = {{json .ChartBOMMax}};
-
-        new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: labels,
-                datasets: [
-                    {
-                        label: 'WU',
-                        data: wuData,
-                        backgroundColor: wuColor + '88',
-                        borderColor: wuColor,
-                        borderWidth: 1
-                    },
-                    {
-                        label: 'BOM',
-                        data: bomData,
-                        backgroundColor: bomColor + '88',
-                        borderColor: bomColor,
-                        borderWidth: 1
-                    }
-                ]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: {
-                        display: true,
-                        position: 'top',
-                        labels: { color: textColor, boxWidth: 12 }
-                    },
-                    tooltip: {
-                        callbacks: {
-                            label: function(context) {
-                                if (typeof context.raw !== 'number') return context.dataset.label + ': no data';
-                                return context.dataset.label + ': ' + (context.raw > 0 ? '+' : '') + context.raw.toFixed(1) + '°C';
-                            }
-                        }
-                    }
-                },
-                scales: {
-                    x: {
-                        ticks: { color: textColor },
-                        grid: { color: gridColor }
-                    },
-                    y: {
-                        ticks: {
-                            color: textColor,
-                            callback: function(value) { return (value > 0 ? '+' : '') + value + '°'; }
-                        },
-                        grid: { color: gridColor },
-                        title: {
-                            display: true,
-                            text: 'Forecast - Actual',
-                            color: textColor
-                        }
-                    }
-                }
-            }
-        });
-    })();
-    </script>
-    {{end}}
+    <div class="column">
+        {{with .Hourly}}
+        <section>
+            <div class="head"><h2>{{template "icon" "sun"}} Afternoon peak</h2>{{template "score-source" $}}</div>
+            {{if .Peaks}}
+            <div class="head"><div class="switch" role="group" aria-label="Forecast issue hour"><button data-issue="7">7 AM</button><button data-issue="14">2 PM</button></div><small id="window"></small></div>
+            <div id="peak-summary" aria-live="polite"></div>
+            <div id="peak-list"></div>
+            <small>We compare the warmest forecast hour with the first station peak in the same window. The station can peak between hours. Only complete curves from a single issue count.</small>
+            {{else}}No complete afternoon forecasts to compare yet.{{end}}
+        </section>
+        {{if .Peaks}}
+        <section id="day">
+            <div class="head"><h2>{{template "icon" "calendar"}} A day in detail</h2>{{template "score-source" $}}</div>
+            <div class="nav"><button aria-label="Previous day" id="prev">‹</button><b id="date"></b><button aria-label="Next day" id="next">›</button></div>
+            <p class="headline" id="peak-result"></p>
+            <div class="key"><span class="station">Station</span><span>Local blend</span><span class="raw">Raw ECMWF</span></div>
+            <div id="curve"></div>
+        </section>
+        {{end}}{{end}}
+        <section id="rain">
+            <div class="head"><h2>{{template "icon" "drop"}} Rain, next day</h2><small>Last 30 days</small></div>
+            {{range .RainStats}}{{if eq .Source "wu"}}
+            <p class="headline">Weather Underground got rain or dry right on {{.Correct}} of {{.Days}} days.</p>
+            {{if .RainDays}}<small>On wet days the amount was off by {{printf "%.1f" .MAEPrecip}} mm on average.</small>{{end}}{{end}}{{end}}
+            <div class="tiles">{{range .RainStats}}
+                <div><div class="source-label {{.Source}}">{{upper .Source}} (D+1)</div>
+                {{if .RainDays}}<b class="number">{{.Hits}} of {{.RainDays}}</b> wet days caught · ±{{printf "%.1f" .MAEPrecip}}mm average miss{{else}}No wet days{{end}}
+                <small>{{.Days}} days · Missed: {{.Misses}} · False alarms: {{.FalseAlarms}} · Correct dry: {{.CorrectDry}}</small></div>
+            {{else}}No verified rain forecasts yet.{{end}}</div>
+            <small>Wet means more than 0.2 mm at the gauge. We count a forecast of at least 30% as rain, or more than 0.2 mm when no chance is given.</small>
+        </section>
+        {{with .Served}}
+        <section id="coverage">
+            <h2>{{template "icon" "calendar"}} Served forecasts · last 30 days</h2>
+            <p class="headline">{{.All.Count}} paired checks across {{.All.Days}} days</p>
+            <small>{{$.Recorded}} recorded, including future hours and {{$.Fallbacks}} raw fallbacks.</small>
+            <small>1–3 hours: {{.Short.Days}} days · 4–24 hours: {{.Long.Days}} days</small>
+            <progress aria-label="Days covered in both lead ranges" value="{{if lt .Short.Days .Long.Days}}{{.Short.Days}}{{else}}{{.Long.Days}}{{end}}" max="7"></progress>
+            <small>Peak checks: {{len (index .Peaks 7)}} at 7 AM, {{len (index .Peaks 14)}} at 2 PM. We show averages after 14 days per issue time.</small>
+            <details><summary>What we can’t tell yet</summary><small>Wet and cloudy nights need separate checks. We also don’t save the uncapped blend, so we can’t tell how much the 4° limit helped or hurt forecasts people saw.</small></details>
+        </section>
+        {{end}}
+    </div>
+    </main>
+    <footer><a href="/">WandiWeather</a> · <a href="https://open-meteo.com/">Open-Meteo</a> (ECMWF, UKMO) · Weather Underground · <a href="https://www.bom.gov.au/">Bureau of Meteorology</a></footer>
+    {{template "accuracy-charts" .}}
 </body>
 </html>
+
+{{define "miss"}}{{if .Count}}<b class="number orange">{{printf "%.1f" .BlendMiss}}° avg miss</b>ECMWF {{printf "%.1f" .RawMiss}}°{{end}}{{end}}
+{{define "score-source"}}<span class="tag">{{if .Replay}}Replay{{else}}Served{{end}}</span>{{end}}
+{{define "model-key"}}<div class="key"><span>Local blend</span><span class="raw">Raw ECMWF</span></div>{{end}}

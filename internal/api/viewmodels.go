@@ -224,20 +224,21 @@ type AirQualityChartData struct {
 
 // AccuracyData contains forecast verification statistics.
 type AccuracyData struct {
-	Palette        forecast.Palette
-	WUStats        *models.VerificationStats
-	BOMStats       *models.VerificationStats
-	CorrectedStats *store.CorrectedAccuracyStats
-	UniqueDays     int
-	History        []VerificationRow
-	ChartLabels    []string
-	ChartWUMax     []*float64
-	ChartWUMin     []*float64
-	ChartBOMMax    []*float64
-	ChartBOMMin    []*float64
-	LeadTimeData   []LeadTimeRow
-	RegimeStats    []RegimeRow
-	RainStats      []RainStatsDisplay
+	Palette                   forecast.Palette
+	Station                   string
+	Hourly, Served            *hourlyReport
+	Recorded, Fallbacks       int
+	Replay, ReplayUnavailable bool
+	WUStats                   *models.VerificationStats
+	BOMStats                  *models.VerificationStats
+	CorrectedStats            *store.CorrectedAccuracyStats
+	History                   []VerificationRow
+	ChartLabels               []string
+	ChartWUMax                []*float64
+	ChartBOMMax               []*float64
+	LeadTimeData              []LeadTimeRow
+	RegimeStats               []RegimeRow
+	RainStats                 []RainStatsDisplay
 }
 
 // VerificationRow represents a single verification entry.
@@ -250,16 +251,12 @@ type VerificationRow struct {
 	ActualMin    float64
 	BiasMax      float64
 	MaxBiasClass string
-	Regime       string
 	RegimeBadge  string
 }
 
 // RegimeRow represents regime-based accuracy statistics.
 type RegimeRow struct {
-	Regime    string
 	Label     string
-	Badge     string
-	Color     string
 	WUMAEMax  float64
 	WUMAEMin  float64
 	BOMMAEMax float64
@@ -280,20 +277,15 @@ type LeadTimeRow struct {
 }
 
 type RainStatsDisplay struct {
-	Source          string
-	Days            int
-	RainDays        int
-	Hits            int
-	FalseAlarms     int
-	Misses          int
-	CorrectDry      int
-	DetectionPct    float64
-	FalseAlarmPct   float64
-	AccuracyPct     float64
-	MAEPrecip       float64
-	DetectionClass  string
-	FalseAlarmClass string
-	AccuracyClass   string
+	Source      string
+	Days        int
+	RainDays    int
+	Hits        int
+	FalseAlarms int
+	Misses      int
+	CorrectDry  int
+	Correct     int
+	MAEPrecip   float64
 }
 
 // DataPageData contains data health and statistics.
