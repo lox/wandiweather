@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -194,7 +195,12 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	current, err := s.buildCurrentData(now, observations)
+	// One outlook feeds both today and daily, so they cannot disagree.
+	outlook, err := s.buildOutlook(now, observations)
+	if err != nil {
+		log.Printf("widget: build outlook: %v", err)
+	}
+	current, err := s.buildCurrentData(now, observations, outlook)
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +426,8 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 	}
 
 	// Multi-day forecast (up to 5 days)
-	if fc, err := s.buildForecastData(now, observations); err == nil && fc != nil {
+	if outlook != nil {
+		fc := s.buildForecastData(now, outlook)
 		limit := min(5, len(fc.Days))
 		uvOutlook := s.uvOutlook(now)
 		for _, d := range fc.Days[:limit] {

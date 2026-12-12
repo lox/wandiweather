@@ -167,18 +167,9 @@ type HourlyForecastPoint struct {
 
 // ForecastDay represents a single day's forecast.
 type ForecastDay struct {
-	Date               time.Time
-	DayName            string
-	DateStr            string
-	IsToday            bool
-	WU                 *models.Forecast
-	BOM                *models.Forecast
-	WUCorrectedMax     *float64 `json:"wu_corrected_max,omitempty"`
-	WUCorrectedMin     *float64 `json:"wu_corrected_min,omitempty"`
-	BOMCorrectedMax    *float64 `json:"bom_corrected_max,omitempty"`
-	BOMCorrectedMin    *float64 `json:"bom_corrected_min,omitempty"`
-	DisplayMax         *float64 `json:"display_max,omitempty"`
-	DisplayMin         *float64 `json:"display_min,omitempty"`
+	// Day is the outlook's day; its fields are promoted into the JSON and
+	// templates.
+	forecast.Day
 	GeneratedNarrative string   `json:"generated_narrative"`
 	PrecipDisplay      string   `json:"precip_display,omitempty"`
 	BarLeftPct         float64  `json:"-"`
@@ -188,9 +179,6 @@ type ForecastDay struct {
 	EffectiveMax       *float64 `json:"-"`
 	EffectivePrecipPct int64    `json:"-"`
 	HasPrecipChance    bool     `json:"-"`
-	// wuNightText marks today's WU narrative as WU's night text, which WU
-	// substitutes for the day part from mid-afternoon.
-	wuNightText bool
 }
 
 // ChartData contains data for the dashboard charts.

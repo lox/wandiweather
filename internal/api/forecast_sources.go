@@ -90,7 +90,7 @@ func (l freshPrecipRangeLookup) GetLastForecastPrecipRange(source string, validD
 	return l.store.GetLastForecastPrecipRangeSince(source, validDate, l.minFetchedAt)
 }
 
-func (s *Server) freshPrecipLookup(now time.Time) precipRangeLookup {
+func (s *Server) freshPrecipLookup(now time.Time) forecast.PrecipRangeLookup {
 	if s.store == nil {
 		return nil
 	}

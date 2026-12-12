@@ -10,7 +10,6 @@ import (
 	"github.com/lox/wandiweather/internal/emergency"
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/models"
-	"github.com/lox/wandiweather/internal/store"
 )
 
 var staleObservationThreshold = 60 * time.Minute
@@ -63,11 +62,16 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.buildCurrentData(now, obs)
+	outlook, err := s.buildOutlook(now, obs)
+	if err != nil {
+		log.Printf("build outlook: %v", err)
+	}
+	return s.buildCurrentData(now, obs, outlook)
 }
 
-// buildCurrentData aggregates current weather data from gathered readings.
-func (s *Server) buildCurrentData(now time.Time, observations *stationObservations) (*CurrentData, error) {
+// buildCurrentData aggregates current weather data from gathered readings
+// and the request's outlook (nil when forecasts could not be loaded).
+func (s *Server) buildCurrentData(now time.Time, observations *stationObservations, outlook *forecast.Outlook) (*CurrentData, error) {
 	data := &CurrentData{
 		Stations:    make(map[string]*models.Observation),
 		StationMeta: make(map[string]models.Station),
@@ -133,7 +137,6 @@ func (s *Server) buildCurrentData(now time.Time, observations *stationObservatio
 
 	loc := s.loc
 	now = now.In(loc)
-	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	data.IsNight = forecast.GetTimeOfDay(now) == forecast.TimeNight
 
 	// Add moon phase data
@@ -217,116 +220,9 @@ func (s *Server) buildCurrentData(now time.Time, observations *stationObservatio
 	}
 
 	data.BaseCondition = forecast.CurrentCondition(s.currentNowInput(data.Primary, now))
-	forecasts, err := s.latestFreshForecasts(now)
-	if err == nil {
-		correctionStats, _ := s.store.GetAllCorrectionStats()
-		nowcaster := forecast.NewNowcaster(s.store, s.loc)
-		biasCorrector := forecast.NewBiasCorrector(s.store)
-
-		todayStr := todayDate.Format("2006-01-02")
-
-		// Find today's forecasts from both sources
-		// Prefer forecasts that have valid temp data (skip day-0 entries with NULL temps)
-		var wuForecast, bomForecast *models.Forecast
-		for _, fc := range forecasts[models.SourceWU] {
-			if fc.ValidDate.Format("2006-01-02") == todayStr && (fc.TempMax.Valid || fc.TempMin.Valid) {
-				f := fc
-				wuForecast = &f
-				break
-			}
-		}
-		for _, fc := range forecasts[models.SourceBOMDaily] {
-			if fc.ValidDate.Format("2006-01-02") == todayStr && (fc.TempMax.Valid || fc.TempMin.Valid) {
-				f := fc
-				bomForecast = &f
-				break
-			}
-		}
-
-		if wuForecast != nil || bomForecast != nil {
-			tempInput := observations.withObservations(forecast.TodayTempInput{
-				WUForecast:      wuForecast,
-				BOMForecast:     bomForecast,
-				CorrectionStats: correctionStats,
-				BiasCorrector:   biasCorrector,
-				Nowcaster:       nowcaster,
-				Hour:            now.Hour(),
-				LogNowcast:      true, // Log nowcast for the main display
-			})
-
-			tempResult := forecast.ComputeTodayTemps(tempInput)
-
-			tf := &TodayForecast{
-				TempMax:           tempResult.TempMax,
-				TempMin:           tempResult.TempMin,
-				TempMaxPreNowcast: tempResult.TempMaxPreNowcast,
-				NowcastApplied:    tempResult.NowcastApplied,
-				NowcastAdjustment: tempResult.NowcastAdjustment,
-				Explanation:       tempResult.Explanation,
-			}
-
-			// Prefer BOM daily rain chance/amount (Wandiligong), falling back to WU
-			if chance, ok := chooseDailyPrecipChance(bomForecast, wuForecast); ok {
-				tf.PrecipChance = chance
-				tf.HasPrecip = chance > 10
-			}
-			if bomForecast != nil && bomForecast.PrecipAmount.Valid {
-				tf.PrecipAmount = bomForecast.PrecipAmount.Float64
-			} else if wuForecast != nil && wuForecast.PrecipAmount.Valid {
-				tf.PrecipAmount = wuForecast.PrecipAmount.Float64
-			}
-			if uv, ok := dayUV(bomForecast, s.uvOutlook(now), todayDate, loc); ok {
-				tf.UVMax = &uv.Max
-				tf.UVCategory = uv.Category
-				tf.UVStartTime = uv.Start
-				tf.UVEndTime = uv.End
-			}
-
-			// Build narrative
-			day := &ForecastDay{Date: todayDate, WU: wuForecast, BOM: bomForecast, wuNightText: s.wuIsNightText(wuForecast)}
-			tf.PrecipDisplay = buildPrecipDisplay(day, s.freshPrecipLookup(now))
-			if tempResult.HaveMax {
-				day.DisplayMax = &tf.TempMax
-			}
-			if tempResult.HaveMin {
-				day.DisplayMin = &tf.TempMin
-			}
-			s.setTodayPeriodNarrative(tf, day, forecasts, correctionStats, now)
-
-			data.TodayForecast = tf
-
-			// Log displayed forecast for accuracy tracking
-			if wuForecast != nil && bomForecast != nil {
-				dayOfForecast := bomForecast.DayOfForecast
-				df := models.DisplayedForecast{
-					DisplayedAt:   now.UTC(),
-					ValidDate:     todayDate,
-					DayOfForecast: dayOfForecast,
-					StationID:     sql.NullString{String: statsStationID, Valid: statsStationID != ""},
-				}
-				exp := tf.Explanation
-				df.WUForecastID = sql.NullInt64{Int64: wuForecast.ID, Valid: true}
-				df.BOMForecastID = sql.NullInt64{Int64: bomForecast.ID, Valid: true}
-				df.RawTempMax = sql.NullFloat64{Float64: exp.MaxRaw, Valid: exp.MaxSource != ""}
-				df.RawTempMin = sql.NullFloat64{Float64: exp.MinRaw, Valid: exp.MinSource != ""}
-				df.CorrectedTempMax = sql.NullFloat64{Float64: exp.MaxFinal, Valid: exp.MaxSource != ""}
-				df.CorrectedTempMin = sql.NullFloat64{Float64: exp.MinForecast, Valid: exp.MinSource != ""}
-				df.BiasAppliedMax = sql.NullFloat64{Float64: exp.MaxBiasApplied, Valid: exp.MaxBiasDayUsed >= 0}
-				df.BiasAppliedMin = sql.NullFloat64{Float64: exp.MinBiasApplied, Valid: exp.MinBiasDayUsed >= 0}
-				df.BiasDayUsedMax = sql.NullInt64{Int64: int64(exp.MaxBiasDayUsed), Valid: exp.MaxBiasDayUsed >= 0}
-				df.BiasDayUsedMin = sql.NullInt64{Int64: int64(exp.MinBiasDayUsed), Valid: exp.MinBiasDayUsed >= 0}
-				df.BiasSamplesMax = sql.NullInt64{Int64: int64(exp.MaxBiasSamples), Valid: exp.MaxBiasDayUsed >= 0}
-				df.BiasSamplesMin = sql.NullInt64{Int64: int64(exp.MinBiasSamples), Valid: exp.MinBiasDayUsed >= 0}
-				df.BiasFallbackMax = sql.NullBool{Bool: exp.MaxBiasFallback, Valid: exp.MaxBiasDayUsed >= 0}
-				df.BiasFallbackMin = sql.NullBool{Bool: exp.MinBiasFallback, Valid: exp.MinBiasDayUsed >= 0}
-				df.SourceMax = sql.NullString{String: exp.MaxSource, Valid: exp.MaxSource != ""}
-				df.SourceMin = sql.NullString{String: exp.MinSource, Valid: exp.MinSource != ""}
-
-				if err := s.store.UpsertDisplayedForecast(df); err != nil {
-					log.Printf("api: log displayed forecast: %v", err)
-				}
-			}
-		}
+	if outlook != nil && outlook.HaveTodayTemps {
+		data.TodayForecast = s.todayForecast(outlook, now)
+		s.logDisplayedForecast(outlook, statsStationID, now)
 	}
 
 	// Get emergency alerts from database (populated by scheduler up to MaxWatchRadiusKM),
@@ -355,20 +251,42 @@ func (s *Server) buildCurrentData(now time.Time, observations *stationObservatio
 	return data, nil
 }
 
-// setTodayPeriodNarrative sets the Today card's period and its text: today's
-// forecast in the morning, the rest of today in the afternoon, and tonight
-// (sky and rain from the BOM hourly forecast, tonight's low and tomorrow's
-// high from the 5-day outlook) in the evening.
-func (s *Server) setTodayPeriodNarrative(tf *TodayForecast, day *ForecastDay, forecasts map[string][]models.Forecast, correctionStats map[string]map[string]map[int]*store.CorrectionStats, now time.Time) {
+// todayForecast is the Today card: today's temps, rain and UV from the
+// outlook, and the text for the part of the day that is left.
+func (s *Server) todayForecast(outlook *forecast.Outlook, now time.Time) *TodayForecast {
+	day := outlook.Today()
+	temps := outlook.TodayTemps
+	tf := &TodayForecast{
+		TempMax:           temps.TempMax,
+		TempMin:           temps.TempMin,
+		TempMaxPreNowcast: temps.TempMaxPreNowcast,
+		NowcastApplied:    temps.NowcastApplied,
+		NowcastAdjustment: temps.NowcastAdjustment,
+		Explanation:       temps.Explanation,
+		PrecipAmount:      day.PrecipAmount(),
+		PrecipDisplay:     day.PrecipDisplay(s.freshPrecipLookup(now)),
+	}
+	if chance, ok := day.PrecipChance(); ok {
+		tf.PrecipChance = chance
+		tf.HasPrecip = chance > 10
+	}
+	if uv, ok := dayUV(day.BOM, s.uvOutlook(now), outlook.TodayDate, s.loc); ok {
+		tf.UVMax = &uv.Max
+		tf.UVCategory = uv.Category
+		tf.UVStartTime = uv.Start
+		tf.UVEndTime = uv.End
+	}
+
 	tf.Period = todayPeriod(now)
 	switch tf.Period {
 	case periodToday:
-		tf.Narrative = buildGeneratedNarrative(day)
+		tf.Narrative = day.Narrative()
 	case periodRestOfToday:
-		tf.Narrative = restOfTodayNarrative(day)
+		tf.Narrative = day.RestOfTodayNarrative()
 	case periodTonight:
-		if tomorrow := buildForecastDayMap(forecasts, correctionStats, now)[now.AddDate(0, 0, 1).Format("2006-01-02")]; tomorrow != nil {
-			hi, lo, haveHi, haveLo := chooseTemps(tomorrow)
+		// Tonight's low and tomorrow's high are tomorrow in the outlook.
+		if tomorrow := outlook.Tomorrow(); tomorrow != nil {
+			hi, lo, haveHi, haveLo := tomorrow.Temps()
 			if haveLo {
 				tf.TonightLow = &lo
 			}
@@ -384,10 +302,56 @@ func (s *Server) setTodayPeriodNarrative(tf *TodayForecast, day *ForecastDay, fo
 		if tf.Narrative == "" {
 			// Nothing describes tonight; keep describing the rest of today.
 			tf.Period = periodRestOfToday
-			tf.Narrative = restOfTodayNarrative(day)
+			tf.Narrative = day.RestOfTodayNarrative()
 		}
 	}
 	tf.PeriodLabel = periodLabel(tf.Period)
+	return tf
+}
+
+// logDisplayedForecast records the Today card's temps for accuracy
+// tracking: the displayed_forecasts row for today's WU and BOM rows (the
+// first display wins) and any nowcast applied.
+func (s *Server) logDisplayedForecast(outlook *forecast.Outlook, statsStationID string, now time.Time) {
+	temps := outlook.TodayTemps
+	if temps.Nowcast != nil {
+		bom := outlook.Today().BOM
+		if err := forecast.NewNowcaster(s.store, s.loc).LogNowcast(statsStationID, bom.TempMax.Float64, temps.Nowcast); err != nil {
+			log.Printf("api: log nowcast: %v", err)
+		}
+	}
+
+	day := outlook.Today()
+	wu, bom := day.WU, day.BOM
+	if wu == nil || bom == nil || !(wu.TempMax.Valid || wu.TempMin.Valid) || !(bom.TempMax.Valid || bom.TempMin.Valid) {
+		return
+	}
+	exp := temps.Explanation
+	df := models.DisplayedForecast{
+		DisplayedAt:      now.UTC(),
+		ValidDate:        outlook.TodayDate,
+		DayOfForecast:    bom.DayOfForecast,
+		StationID:        sql.NullString{String: statsStationID, Valid: statsStationID != ""},
+		WUForecastID:     sql.NullInt64{Int64: wu.ID, Valid: true},
+		BOMForecastID:    sql.NullInt64{Int64: bom.ID, Valid: true},
+		RawTempMax:       sql.NullFloat64{Float64: exp.MaxRaw, Valid: exp.MaxSource != ""},
+		RawTempMin:       sql.NullFloat64{Float64: exp.MinRaw, Valid: exp.MinSource != ""},
+		CorrectedTempMax: sql.NullFloat64{Float64: exp.MaxFinal, Valid: exp.MaxSource != ""},
+		CorrectedTempMin: sql.NullFloat64{Float64: exp.MinForecast, Valid: exp.MinSource != ""},
+		BiasAppliedMax:   sql.NullFloat64{Float64: exp.MaxBiasApplied, Valid: exp.MaxBiasDayUsed >= 0},
+		BiasAppliedMin:   sql.NullFloat64{Float64: exp.MinBiasApplied, Valid: exp.MinBiasDayUsed >= 0},
+		BiasDayUsedMax:   sql.NullInt64{Int64: int64(exp.MaxBiasDayUsed), Valid: exp.MaxBiasDayUsed >= 0},
+		BiasDayUsedMin:   sql.NullInt64{Int64: int64(exp.MinBiasDayUsed), Valid: exp.MinBiasDayUsed >= 0},
+		BiasSamplesMax:   sql.NullInt64{Int64: int64(exp.MaxBiasSamples), Valid: exp.MaxBiasDayUsed >= 0},
+		BiasSamplesMin:   sql.NullInt64{Int64: int64(exp.MinBiasSamples), Valid: exp.MinBiasDayUsed >= 0},
+		BiasFallbackMax:  sql.NullBool{Bool: exp.MaxBiasFallback, Valid: exp.MaxBiasDayUsed >= 0},
+		BiasFallbackMin:  sql.NullBool{Bool: exp.MinBiasFallback, Valid: exp.MinBiasDayUsed >= 0},
+		SourceMax:        sql.NullString{String: exp.MaxSource, Valid: exp.MaxSource != ""},
+		SourceMin:        sql.NullString{String: exp.MinSource, Valid: exp.MinSource != ""},
+	}
+	if err := s.store.UpsertDisplayedForecast(df); err != nil {
+		log.Printf("api: log displayed forecast: %v", err)
+	}
 }
 
 // lightRainRateMMH is the upper bound of light rain (Bureau of Meteorology).

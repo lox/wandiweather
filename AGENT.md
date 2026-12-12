@@ -67,6 +67,21 @@ fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --daily"
 - `docs/plans/` - Active implementation plans
 - `docs/pws/` - Weather Underground API reference
 
+## Where Each Concept Lives
+
+Each concept is computed in one place; every surface (web page, `/api/*`, widget JSON, images, APNs) reads it from there. Change the rule in its home, not in a surface.
+
+| Concept | Home |
+|---------|------|
+| Source and location identifiers | `internal/models/sources.go` |
+| Station readings for a request (primary, staleness, today's stats) | `internal/api/observations.go` (`stationObservations`) |
+| Daily outlook: source precedence for temps, rain chance, rain amount and text; today's high/low; tonight's low and tomorrow's high | `internal/forecast/outlook.go` (`BuildOutlook`, built once per request by `Server.buildOutlook`) |
+| Today's high/low rule (bias correction, observed floor/ceiling) | `internal/forecast/todaytemps.go` (`ComputeTodayTemps`, called only by `BuildOutlook`) |
+| Accuracy log of the displayed forecast | `Server.logDisplayedForecast` in `internal/api/current_data.go` |
+| Daily UV | `internal/forecast/uv.go`, `dayUV` in `internal/api/forecast_sources.go` |
+
+`/api/widget` is a public contract (installed iOS builds, Home Assistant): add fields, never rename, remove or retype them.
+
 ## Key Tables
 
 | Table | Purpose |

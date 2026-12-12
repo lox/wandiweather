@@ -165,6 +165,21 @@ func seedScenario(t testing.TB, sc scenario, day, now time.Time) *Server {
 		}
 	}
 
+	// Day-1 bias stats, so every day's temps go through bias correction
+	// (day 1 exactly, the other days by fallback). The biases differ per
+	// source and target so a precedence mix-up changes the output.
+	for _, c := range []store.CorrectionStats{
+		{Source: "wu", Target: "tmax", MeanBias: -2.6},
+		{Source: "wu", Target: "tmin", MeanBias: 1.3},
+		{Source: "bom_daily_api", Target: "tmax", MeanBias: -1.4},
+		{Source: "bom_daily_api", Target: "tmin", MeanBias: 0.7},
+	} {
+		c.DayOfForecast, c.Regime, c.WindowDays, c.SampleSize, c.UpdatedAt = 1, "all", 30, 14, fetched.UTC()
+		if err := st.UpsertCorrectionStats(c); err != nil {
+			t.Fatalf("UpsertCorrectionStats: %v", err)
+		}
+	}
+
 	// Hourly forecasts come from Open-Meteo ECMWF, the live hourly source
 	// since BOM blocked automated requests (Dec 2026).
 	for h := 0; h < 96; h++ {

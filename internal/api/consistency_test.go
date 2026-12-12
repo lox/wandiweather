@@ -144,8 +144,9 @@ func TestStaleReadingIsNotNow(t *testing.T) {
 		"widget today":    field(widget, "today", "forecast_max"),
 		"5-day Today row": field(findItem(field(widget, "daily"), "is_today"), "temp_max"),
 	} {
-		if v != 25.0 {
-			t.Errorf("%s high = %v, want 25 (BOM's max)", name, v)
+		// BOM's 25 less its -1.4 bias, rounded.
+		if v != 26.0 {
+			t.Errorf("%s high = %v, want 26 (BOM's corrected max)", name, v)
 		}
 	}
 }
