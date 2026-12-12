@@ -100,6 +100,9 @@ func (d *DailyJobs) logHourlyShadow(date time.Time) error {
 	if err != nil {
 		return fmt.Errorf("observations: %w", err)
 	}
+	if err := d.store.RecordHourlyActuals(primary.StationID, forecast.HourlyActuals(day, obs)); err != nil {
+		log.Printf("daily: record hourly actuals: %v", err)
+	}
 	ec, err := d.store.TemperatureRuns(models.SourceOpenMeteoECMWF, start, end)
 	if err != nil {
 		return fmt.Errorf("ECMWF: %w", err)
@@ -115,7 +118,7 @@ func (d *DailyJobs) logHourlyShadow(date time.Time) error {
 			return
 		}
 		n := float64(s.Count)
-		log.Printf("daily: hourly shadow date=%s station=%s lead=%s pairs=%d MAE_C ecmwf=%.3f ukmo=%.3f local_ecmwf=%.3f local_ukmo=%.3f blend=%.3f", day.Format(time.DateOnly), primary.StationID, lead, s.Count, s.RawEC/n, s.RawUK/n, s.LocalEC/n, s.LocalUK/n, s.Blend/n)
+		log.Printf("daily: hourly shadow date=%s station=%s lead=%s pairs=%d MAE_C ecmwf=%.3f ukmo=%.3f local_ecmwf=%.3f local_ukmo=%.3f blend=%.3f capped=%.3f", day.Format(time.DateOnly), primary.StationID, lead, s.Count, s.RawEC/n, s.RawUK/n, s.LocalEC/n, s.LocalUK/n, s.Blend/n, s.Capped/n)
 	}
 	logScore("1-3h", short)
 	logScore("4-24h", long)

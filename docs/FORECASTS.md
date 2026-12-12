@@ -81,12 +81,13 @@ Code: the daily outlook (precedence, today's temps, text) is [`internal/forecast
 
 Live accuracy is on `/accuracy`, which compares WU and BOM (`bom_daily_api`) at D+1 against the primary station.
 
-The 6 am daily job also replays yesterday's hourly temperatures in Melbourne time. Search the logs for `daily: hourly shadow`. Each line reports the number of matched issue/target pairs and mean absolute error in °C for raw ECMWF and UKMO, each locally corrected model and their equal blend. The 1–3 and 4–24 hour groups overlap in target hours. Zero pairs means no comparison was possible. These scores stay in logs and never change the public forecast.
+The 6 am job replays yesterday's hourly temperatures in Melbourne time. Search for `daily: hourly shadow` in the logs. Each line reports matched issue/target pairs and mean absolute error in °C for raw ECMWF and UKMO, each locally corrected model, their equal blend and the blend capped at ±4°C from ECMWF. The 1–3 and 4–24 hour groups overlap in target hours. Zero pairs means no comparison was possible.
 
 At each issue hour, [the replay](../internal/forecast/hourly_shadow.go) uses the latest fetch from each model (maximum age 14 hours). It learns each model's average error at each local hour over the preceding 30 days, requiring three samples available by issue time. Only the 1–3 hour forecasts need a current primary station reading (maximum age 10 minutes). The remaining difference from the station fades to zero at four hours. Verification uses the nearest clean instant reading within five minutes of the target.
 
 ## Database Tables
 
+- `displayed_hourly_temperatures` - First recorded temperature per station, issue hour and target, alongside raw ECMWF. The daily job fills in the observed temperature unless the forecast was issued within five minutes of the target or no clean reading was available.
 - `forecasts` - Raw daily forecast data with `source` column (`wu`, `bom_daily_api`, legacy `bom`)
 - `forecast_periods` - Provider-neutral hourly and day/night forecast periods (BOM hourly, Open-Meteo)
 - `forecast_verification` - Compares forecasts to actual observations

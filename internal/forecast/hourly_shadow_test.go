@@ -41,12 +41,12 @@ func TestHourlyShadow(t *testing.T) {
 	// Both models learn 12 at 23:00 and 11 at midnight. The station is
 	// 4 degrees warmer at issue, so the one-hour forecast is 11+3 = 14.
 	short, long := HourlyShadow(day, obs, ec, uk)
-	if short != (ShadowScore{Count: 1, RawEC: 1, RawUK: 0, LocalEC: 1, LocalUK: 1, Blend: 1}) {
+	if short != (ShadowScore{Count: 1, RawEC: 1, RawUK: 0, LocalEC: 1, LocalUK: 1, Blend: 1, Capped: 1}) {
 		t.Fatalf("short %+v long %+v", short, long)
 	}
 	// At four hours the residual expires. Local forecasts are 10 and 14,
 	// so their blend predicts 12 against 11.5 observed.
-	if long != (ShadowScore{Count: 1, RawEC: 2.5, RawUK: 7.5, LocalEC: 1.5, LocalUK: 2.5, Blend: 0.5}) {
+	if long != (ShadowScore{Count: 1, RawEC: 2.5, RawUK: 7.5, LocalEC: 1.5, LocalUK: 2.5, Blend: 0.5, Capped: 0.5}) {
 		t.Fatalf("long %+v", long)
 	}
 	if s, l := HourlyShadow(day, obs, ec[1:], uk); s.Count+l.Count != 0 {
@@ -59,5 +59,54 @@ func TestHourlyShadow(t *testing.T) {
 	obs[len(obs)-4].CreatedAt = issue.Add(time.Second)
 	if s, l := HourlyShadow(day, obs, ec, uk); s.Count != 0 || l != long {
 		t.Fatalf("late reading should only exclude short leads: %+v %+v", s, l)
+	}
+}
+
+func TestLocalHourlyTemperature(t *testing.T) {
+	at := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
+	var calibration HourlyCalibration
+	for h := range calibration.samples {
+		calibration.samples[h] = 3
+	}
+	e, u := map[time.Time]float64{}, map[time.Time]float64{}
+	for i := 0; i <= 25; i++ {
+		target := at.Add(time.Duration(i) * time.Hour)
+		e[target] = 10
+		u[target] = 14
+	}
+	e[at.Add(time.Hour)] = 14
+	u[at.Add(time.Hour)] = 18
+	// At 13:30 the interpolated model is 14. A 16 degree reading adds
+	// 7/8 of the two-degree residual at 14:00, never the full warming trend.
+	now := at.Add(30 * time.Minute)
+	obs := []store.TemperatureReading{{ObservedAt: now, CreatedAt: now, Temp: 16}}
+	m := calibration.Model(now, obs, e, u)
+	if got, ok := m.Temperature(at.Add(time.Hour)); !ok || got != 17.8 {
+		t.Fatalf("next hour %v %v", got, ok)
+	}
+	// At 15:00 only 5/8 of the residual remains on a 12 degree base.
+	if got, ok := m.Temperature(at.Add(2*time.Hour)); !ok || got != 13.3 {
+		t.Fatalf("second hour %v %v", got, ok)
+	}
+	for _, delta := range []float64{-12, 12} {
+		target := at.Add(5 * time.Hour)
+		u[target] = 10 + delta
+		want := 6.0
+		if delta > 0 {
+			want = 14
+		}
+		if got, ok := m.Temperature(target); !ok || got != want {
+			t.Fatalf("capped %v %v want %v", got, ok, want)
+		}
+	}
+	if _, ok := m.Temperature(at.Add(25 * time.Hour)); ok {
+		t.Fatal("extrapolated beyond 24 hours")
+	}
+	stale := calibration.Model(now.Add(11*time.Minute), obs, e, u)
+	if _, ok := stale.Temperature(at.Add(time.Hour)); ok {
+		t.Fatal("used stale reading")
+	}
+	if _, ok := stale.Temperature(at.Add(6 * time.Hour)); !ok {
+		t.Fatal("lost long lead without current station")
 	}
 }
