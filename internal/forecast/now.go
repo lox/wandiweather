@@ -1,13 +1,11 @@
 package forecast
 
-// LightRainRateMMH is the upper bound of light rain (Bureau of Meteorology).
-const LightRainRateMMH = 2.5
-
 // Now is the weather now, built once per request by NewNow. The hero label,
 // /api/current, the widget's condition block, the banner and OG images, the
 // page palette and the scheduler's pre-generated banner all read it, so the
 // label, icon, image key and palette cannot disagree.
 type Now struct {
+	Gauge     Gauge
 	Base      WeatherCondition
 	TimeOfDay TimeOfDay
 	Smoke     SmokeLevel

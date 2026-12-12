@@ -18,9 +18,6 @@ const (
 	defaultUpdateInterval  = 4 * time.Minute
 	defaultMaxActivityAge  = 8 * time.Hour
 	defaultConcurrency     = 4
-
-	// RecentRainWindow is how far back WeatherSnapshot.RecentRainMM looks.
-	RecentRainWindow = 30 * time.Minute
 )
 
 // Evaluator checks live Wandiligong weather against registered iOS watch rules
@@ -287,23 +284,6 @@ func snapshotForDevice(dev store.PushDevice, snap WeatherSnapshot) WeatherSnapsh
 	return out
 }
 
-// rainRateMMH is the rain rate averaged over RecentRainWindow. A tipping-bucket
-// gauge's instantaneous rate reads 0 between tips in light rain, so it only
-// counts when the window is incomplete, such as after a gauge gap.
-func rainRateMMH(snap WeatherSnapshot) float64 {
-	rate := 0.0
-	if snap.RecentRainMM != nil {
-		rate = *snap.RecentRainMM / RecentRainWindow.Hours()
-		if snap.RecentRainComplete {
-			return rate
-		}
-	}
-	if snap.PrecipRate != nil && *snap.PrecipRate > rate {
-		rate = *snap.PrecipRate
-	}
-	return rate
-}
-
 // holdsTrigger reports whether an auto-started activity's condition still
 // holds. Rain Watch stays up while any rain fell in RecentRainWindow, so light
 // rain below the start threshold doesn't end and restart it.
@@ -314,7 +294,7 @@ func holdsTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) bool 
 	if kind != EventKindRain || !dev.RainEnabled {
 		return false
 	}
-	return (snap.RecentRainMM != nil && *snap.RecentRainMM > 0.05) ||
+	return snap.RecentRain() ||
 		(snap.PrecipRate != nil && *snap.PrecipRate > 0)
 }
 
@@ -341,7 +321,7 @@ func matchesTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) boo
 		if !dev.RainEnabled {
 			return false
 		}
-		if rainRateMMH(snap) >= dev.RainThresholdMMH {
+		if snap.WatchRate() >= dev.RainThresholdMMH {
 			return true
 		}
 		if snap.NextHeavyRainChance >= 75 && snap.NextHeavyRainMinMM >= 5.0 {

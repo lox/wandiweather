@@ -406,12 +406,32 @@ func (s *Server) freshPrimary(now time.Time) *models.Observation {
 // reading (nil when missing or stale) and the air-quality reading.
 func (s *Server) currentNow(primary *models.Observation, aq *ecowitt.AirQualityReading, now time.Time) forecast.Now {
 	now = now.In(s.loc)
-	return forecast.NewNow(s.currentNowInput(primary, now), forecast.GetTimeOfDay(now), smokeLevelFromReading(aq))
+	gauge := s.rainGauge(primary, now)
+	in := nowInput(s.smoothedTemp(primary, now), s.currentSkyHour(now))
+	in.RainRateMMH, _ = gauge.RainNow(now)
+	n := forecast.NewNow(in, forecast.GetTimeOfDay(now), smokeLevelFromReading(aq))
+	n.Gauge = gauge
+	return n
 }
 
-// currentNowInput gathers the current-condition inputs for currentNow.
-func (s *Server) currentNowInput(primary *models.Observation, now time.Time) forecast.NowInput {
-	return nowInput(primary, s.smoothedTemp(primary, now), s.currentSkyHour(now))
+func (s *Server) rainGauge(primary *models.Observation, now time.Time) forecast.Gauge {
+	var g forecast.Gauge
+	if primary == nil {
+		return g
+	}
+	g.PrecipRate = nullFloatPtr(primary.PrecipRate)
+	mm, last, complete, err := s.store.RainSince(primary.StationID, now.Add(-forecast.RecentRainWindow), now)
+	if err != nil {
+		log.Printf("recent rain: %v", err)
+		return g
+	}
+	if complete || mm > 0 {
+		g.RecentRainMM, g.RecentRainComplete = &mm, complete
+	}
+	if !last.IsZero() {
+		g.LastRainAt = &last
+	}
+	return g
 }
 
 // tempSmoothingWindow is how far back smoothedTemp averages the primary
@@ -455,14 +475,11 @@ func (s *Server) currentSkyHour(now time.Time) *models.ForecastPeriod {
 }
 
 // nowInput builds the current-condition inputs from current data only: the
-// primary station's rain rate, its smoothed temperature, and the current
+// primary station's smoothed temperature and the current
 // forecast hour's sky (and its temperature when the station has none).
 // Forecast narratives and the day's extremes are deliberately not inputs.
-func nowInput(primary *models.Observation, temp sql.NullFloat64, hour *models.ForecastPeriod) forecast.NowInput {
+func nowInput(temp sql.NullFloat64, hour *models.ForecastPeriod) forecast.NowInput {
 	var in forecast.NowInput
-	if primary != nil && primary.PrecipRate.Valid && primary.PrecipRate.Float64 > 0 {
-		in.RainRateMMH = primary.PrecipRate.Float64
-	}
 	if temp.Valid {
 		in.Temp, in.HasTemp = temp.Float64, true
 	}

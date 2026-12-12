@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/store"
 	_ "modernc.org/sqlite"
 )
@@ -202,9 +203,8 @@ func TestEvaluatorLifecycleStartUpdateHysteresisEndAndCooldown(t *testing.T) {
 		Location:          "Wandiligong",
 		UpdatedAt:         now,
 		Temp:              &temp,
-		PrecipRate:        &rate,
+		Gauge:             forecast.Gauge{PrecipRate: &rate},
 		PrecipToday:       &total,
-		IsRaining:         true,
 		TodayPrecipChance: 80,
 		RainEasingLabel:   "10pm",
 	}
@@ -249,7 +249,6 @@ func TestEvaluatorLifecycleStartUpdateHysteresisEndAndCooldown(t *testing.T) {
 	dryRate := 0.0
 	drySnap := rainSnap
 	drySnap.PrecipRate = &dryRate
-	drySnap.IsRaining = false
 	drySnap.TodayPrecipChance = 15
 	drySnap.UpdatedAt = now
 	if err := eval.Evaluate(context.Background(), drySnap); err != nil {
@@ -304,7 +303,7 @@ func TestManualPinReceivesUpdatesWithoutAutoEndingWhenDry(t *testing.T) {
 
 	temp := 18.0
 	zero := 0.0
-	drySnap := WeatherSnapshot{Location: "Wandiligong", UpdatedAt: now, Temp: &temp, PrecipRate: &zero}
+	drySnap := WeatherSnapshot{Location: "Wandiligong", UpdatedAt: now, Temp: &temp, Gauge: forecast.Gauge{PrecipRate: &zero}}
 
 	// Even 30 minutes later while dry, manual pin gets an update rather than auto-ending.
 	now = now.Add(30 * time.Minute)
@@ -366,7 +365,7 @@ func TestRainContentStateDescribesNowFromGaugeHistory(t *testing.T) {
 	now := time.Date(2026, 12, 6, 17, 30, 0, 0, time.UTC)
 	f := func(v float64) *float64 { return &v }
 	at := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
-	base := WeatherSnapshot{UpdatedAt: now, Temp: f(17), PrecipRate: f(0), RecentRainMM: f(0), PrecipToday: f(2.3),
+	base := WeatherSnapshot{UpdatedAt: now, Temp: f(17), Gauge: forecast.Gauge{PrecipRate: f(0), RecentRainMM: f(0)}, PrecipToday: f(2.3),
 		TodayPrecipChance: 80, NextWetChance: 50, NextWetRange: "0–1mm", NextWetStartLabel: "8am", RainEasingLabel: "7am"}
 
 	cases := []struct {
@@ -502,7 +501,7 @@ func registerRainDevice(t *testing.T, st *store.Store, now time.Time) {
 func lightRainSnap(now time.Time, recentMM float64) WeatherSnapshot {
 	temp := 17.0
 	zero := 0.0 // tipping bucket between tips
-	return WeatherSnapshot{Location: "Wandiligong", UpdatedAt: now, Temp: &temp, PrecipRate: &zero, RecentRainMM: &recentMM, RecentRainComplete: true}
+	return WeatherSnapshot{Location: "Wandiligong", UpdatedAt: now, Temp: &temp, Gauge: forecast.Gauge{PrecipRate: &zero, RecentRainMM: &recentMM, RecentRainComplete: true}}
 }
 
 // Dec 7: light rain tipped every 10-15 minutes, so the instantaneous rate read 0

@@ -9,8 +9,47 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lox/wandiweather/internal/apns"
 	"github.com/lox/wandiweather/internal/forecast"
+	"github.com/lox/wandiweather/internal/models"
 )
+
+func TestRainBetweenGaugeTips(t *testing.T) {
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, m, d := time.Now().In(loc).Date()
+	tip := time.Date(y, m, d, 12, 1, 0, 0, loc)
+	for _, age := range []time.Duration{15 * time.Minute, 15*time.Minute + time.Second} {
+		now := tip.Add(age)
+		sc := scenarios[0]
+		sc.offlineFrom = hours(12.01)
+		s := seedScenario(t, sc, now, now)
+		for _, at := range []time.Time{tip, now} {
+			if err := s.store.InsertObservation(models.Observation{StationID: "IWANDI25", ObservedAt: at.UTC(), ObsType: models.ObsTypeInstant, Temp: nullF(20), PrecipRate: nullF(0), PrecipTotal: nullF(0.2)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w := getJSON(t, s, "/api/widget")
+		snap, err := s.BuildPushSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		headline := apns.BuildContentState(apns.EventKindRain, snap, now).Headline
+		wet := age == 15*time.Minute
+		want := "Rain has eased"
+		if wet {
+			want = "Light rain · 0.4 mm/h"
+		}
+		label := field(w, "condition", "label")
+		t.Logf("%s: %v, is_raining=%v, %s", age, label, field(w, "current", "is_raining"), headline)
+		if (label == "Light Rain") != wet || field(w, "current", "is_raining") != wet || headline != want || field(w, "current", "precip_rate") != nil {
+			t.Errorf("want wet=%t, no instantaneous rate and %q", wet, want)
+		}
+		checkSurfacesAgree(t, s, sc.name)
+	}
+}
 
 // knownDivergences lists scenario/check pairs that disagree on main today and
 // that a consolidation step fixes. A listed check that passes fails the test,

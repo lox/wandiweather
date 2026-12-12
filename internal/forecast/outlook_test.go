@@ -231,41 +231,41 @@ func TestDayPrecipDisplay(t *testing.T) {
 		},
 	}
 
-	got := (&Day{
+	got, _ := (&Day{
 		Date: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
 		BOM:  &models.Forecast{Source: "bom_daily_api"},
-	}).PrecipDisplay(store)
+	}).Precip(store)
 	if got != "3–8mm" {
 		t.Fatalf("PrecipDisplay() = %q, want daily API range", got)
 	}
 
-	got = (&Day{
+	got, _ = (&Day{
 		Date: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
-	}).PrecipDisplay(store)
+	}).Precip(store)
 	if got != "3–8mm" {
 		t.Fatalf("PrecipDisplay(nil BOM) = %q, want daily API range", got)
 	}
 
 	store.ranges["bom_daily_api"] = ""
-	got = (&Day{
+	got, _ = (&Day{
 		Date: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
 		BOM:  &models.Forecast{Source: "bom_daily_api"},
 		WU:   &models.Forecast{PrecipAmount: sql.NullFloat64{Float64: 4, Valid: true}},
-	}).PrecipDisplay(store)
+	}).Precip(store)
 	if got != "4mm" {
 		t.Fatalf("PrecipDisplay() = %q, want WU fallback when daily API range missing", got)
 	}
 
 	// Explicit BOM dry day ("0 mm") must omit precip display and not fall back to stale ranges or WU.
 	store.ranges["bom_daily_api"] = "3 to 8 mm"
-	got = (&Day{
+	got, _ = (&Day{
 		Date: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
 		BOM: &models.Forecast{
 			Source:      "bom_daily_api",
 			PrecipRange: sql.NullString{String: "0 mm", Valid: true},
 		},
 		WU: &models.Forecast{PrecipAmount: sql.NullFloat64{Float64: 4, Valid: true}},
-	}).PrecipDisplay(store)
+	}).Precip(store)
 	if got != "" {
 		t.Fatalf("PrecipDisplay(0 mm) = %q, want empty string", got)
 	}
@@ -285,7 +285,7 @@ func TestFormatPrecipRangeAndDayPrecipChance(t *testing.T) {
 		{"< 1 mm", "< 1 mm"},
 	}
 	for _, tc := range rangeCases {
-		if got := formatPrecipRange(tc.in); got != tc.want {
+		if got, _ := formatPrecipRange(tc.in); got != tc.want {
 			t.Errorf("formatPrecipRange(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
@@ -348,10 +348,19 @@ func TestDayPrecipAmountMatchesDisplaySource(t *testing.T) {
 		},
 		WU: &models.Forecast{TempMax: sql.NullFloat64{Float64: 28, Valid: true}},
 	}
-	if got := d.PrecipDisplay(nil); got != "3–8mm" {
+	got, mm := d.Precip(nil)
+	if got != "3–8mm" {
 		t.Fatalf("PrecipDisplay = %q, want 3–8mm", got)
 	}
-	if got := d.PrecipAmount(); got != 5 {
-		t.Errorf("PrecipAmount = %v, want BOM's 5", got)
+	if mm != 5 {
+		t.Errorf("PrecipAmount = %v, want BOM's 5", mm)
+	}
+	d.BOM = nil
+	d.WU.PrecipAmount = sql.NullFloat64{Float64: 4, Valid: true}
+	for r, want := range map[string]float64{"0 mm": 0, "3 to 8 mm": 8} {
+		lookup := fakePrecipRangeLookup{ranges: map[string]string{models.SourceBOMDaily: r}}
+		if label, amount := d.Precip(lookup); amount != want || (label == "") != (want == 0) {
+			t.Errorf("stored %s: got %q, %v mm; want %v mm", r, label, amount, want)
+		}
 	}
 }

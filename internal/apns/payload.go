@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/lox/wandiweather/internal/forecast"
 )
 
 const (
@@ -46,16 +48,8 @@ type WeatherSnapshot struct {
 	UpdatedAt  time.Time
 	Temp       *float64
 	ValleyTemp *float64
-	PrecipRate *float64
-	// RecentRainMM is the rain the primary gauge recorded over the last
-	// RecentRainWindow, or nil when gauge history is unavailable. Watches use
-	// it instead of PrecipRate, which reads 0 between tips in light rain.
-	RecentRainMM *float64
-	// RecentRainComplete is true when RecentRainMM covers the whole window;
-	// otherwise it is a lower bound measured after a gauge gap.
-	RecentRainComplete  bool
+	forecast.Gauge
 	PrecipToday         *float64
-	IsRaining           bool
 	TodayPrecipChance   int64
 	TodayPrecipRange    string
 	TodayNarrative      string
@@ -74,9 +68,7 @@ type WeatherSnapshot struct {
 	// NextWetStartLabel is when the first wet forecast hour (NextWetChance)
 	// starts, such as "3pm", or "" when it is the current hour.
 	NextWetStartLabel string
-	// LastRainAt is when the primary gauge last tipped in the past 3 hours,
-	// and LastRainLabel the same time formatted locally, such as "4:12am".
-	LastRainAt    *time.Time
+	// LastRainLabel is the last tip in three hours, formatted locally.
 	LastRainLabel string
 
 	HasInversion      bool
@@ -380,9 +372,9 @@ func clamp(v, lo, hi float64) float64 {
 // condition's light/heavy split at 7.6 mm/h.
 func rainIntensity(rateMMH float64) (word, symbol string) {
 	switch {
-	case rateMMH >= 7.6:
+	case rateMMH >= forecast.HeavyRainRateMMH:
 		return "Heavy", "cloud.heavyrain.fill"
-	case rateMMH >= 2.5:
+	case rateMMH >= forecast.LightRainRateMMH:
 		return "Moderate", "cloud.rain.fill"
 	default:
 		return "Light", "cloud.drizzle.fill"
@@ -394,17 +386,12 @@ func rainIntensity(rateMMH float64) (word, symbol string) {
 // stopped. Shipped apps render these strings as they are, so headlines stay
 // under about 26 characters and subtitles under about 34 to avoid truncation.
 func rainContentState(snap WeatherSnapshot, now time.Time, tempText string, ts time.Time) ContentState {
-	instant := 0.0
-	if snap.PrecipRate != nil {
-		instant = *snap.PrecipRate
-	}
+	rate, raining := snap.RainNow(now)
 	total := 0.0
 	if snap.PrecipToday != nil {
 		total = *snap.PrecipToday
 	}
 	todayText := fmt.Sprintf("%.1fmm", total)
-	tippedRecently := snap.LastRainAt != nil && now.Sub(*snap.LastRainAt) <= 15*time.Minute
-	recentRain := snap.RecentRainMM != nil && *snap.RecentRainMM > 0.05
 
 	cs := ContentState{
 		TempText:             tempText,
@@ -416,8 +403,7 @@ func rainContentState(snap WeatherSnapshot, now time.Time, tempText string, ts t
 	}
 
 	switch {
-	case instant > 0 || tippedRecently:
-		rate := math.Max(instant, rainRateMMH(snap))
+	case raining:
 		word, symbol := rainIntensity(rate)
 		cs.SFSymbol = symbol
 		cs.Headline = fmt.Sprintf("%s rain · %.1f mm/h", word, rate)
@@ -433,7 +419,7 @@ func rainContentState(snap WeatherSnapshot, now time.Time, tempText string, ts t
 			cs.Subtitle = "Forecast to ease around " + snap.RainEasingLabel
 		}
 
-	case recentRain:
+	case snap.RecentRain():
 		cs.SFSymbol = "cloud.fill"
 		cs.Headline = "Rain has eased"
 		cs.Subtitle = fmt.Sprintf("%.1f mm today", total)
