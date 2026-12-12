@@ -159,6 +159,14 @@ func (s *Server) handleForecastPartial(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	outlook := s.uvOutlook(s.nowTime())
+	for i := range data.Days {
+		d := &data.Days[i]
+		if uv, ok := dayUV(d.BOM, outlook, d.Date, s.loc); ok {
+			d.UVMax = &uv.Max
+			d.UVCategory = uv.Category
+		}
+	}
 	s.renderTemplate(w, "forecast.html", data)
 }
 

@@ -775,7 +775,7 @@ func TestCurrentCondition_EveningAfterHotDay(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		`<div class="hero-cond-main">Clear</div>`,
-		`<span class="card-title">Tonight</span>`,
+		`</svg>Tonight</span>`,
 		`Tonight: cloudy. Showers likely after midnight. Low 8°C.`,
 		`<span class="range-value low">8°</span>`,
 		`<span class="range-label">Low tonight</span>`,

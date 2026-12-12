@@ -1,7 +1,7 @@
 {{if .HasData}}
-<div class="card hourly-card" data-default-readout="{{.SummaryReadout}}">
+<article class="card hourly-card" data-default-readout="{{.SummaryReadout}}">
     <div class="card-head">
-        <span class="card-title">{{.Title}}</span>
+        <span class="card-title">{{template "icon" "clock"}}{{.Title}}</span>
         <span class="card-meta"{{if .Stale}} style="color: color-mix(in srgb, #b45309 85%, var(--text)); font-weight: 600;"{{end}}>{{.SourceMeta}}</span>
     </div>
     <div class="hourly-readout" aria-live="polite">{{.SummaryReadout}}</div>
@@ -9,7 +9,7 @@
         <svg class="hourly-svg" viewBox="{{.ViewBox}}" role="img" aria-label="{{.Title}} temperature and 3-hour rain forecast" preserveAspectRatio="xMidYMid meet">
             <defs>
                 <linearGradient id="hourly-temp-fill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="var(--accent-alt)" stop-opacity="0.22"></stop>
+                    <stop offset="0%" stop-color="var(--accent-alt)" stop-opacity="0.28"></stop>
                     <stop offset="100%" stop-color="var(--accent-alt)" stop-opacity="0.0"></stop>
                 </linearGradient>
             </defs>
@@ -76,5 +76,5 @@
         Weather data by <a href="{{.AttributionURL}}" target="_blank" rel="noopener" style="color: inherit;">{{.AttributionName}}</a>{{if .LicenseURL}} (<a href="{{.LicenseURL}}" target="_blank" rel="noopener" style="color: inherit;">CC BY 4.0</a>){{end}}
     </div>
     {{end}}
-</div>
+</article>
 {{end}}

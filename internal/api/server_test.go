@@ -761,7 +761,7 @@ func TestCurrentPartial_IncludesAirQuality(t *testing.T) {
 	if !strings.Contains(body, "AQI 12") {
 		t.Fatalf("expected AQI in current partial, body=%q", body)
 	}
-	if !strings.Contains(body, "PM2.5 2.8 ug/m3") {
+	if !strings.Contains(body, "PM2.5 2.8 µg/m³") {
 		t.Fatalf("expected PM2.5 in current partial, body=%q", body)
 	}
 	if !strings.Contains(body, "24h AQI 47") {
@@ -806,7 +806,7 @@ func TestCurrentPartial_FallsBackToStoredAirQuality(t *testing.T) {
 	if !strings.Contains(body, "AQI 61") {
 		t.Fatalf("expected stored AQI fallback in current partial, body=%q", body)
 	}
-	if !strings.Contains(body, "PM2.5 18.4 ug/m3") {
+	if !strings.Contains(body, "PM2.5 18.4 µg/m³") {
 		t.Fatalf("expected stored PM2.5 fallback in current partial, body=%q", body)
 	}
 }
@@ -1530,12 +1530,12 @@ func TestCurrentPartial_PostcardHeroDetailsAndNoonMoonFix(t *testing.T) {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
 	dayBody := w.Body.String()
-	for _, want := range []string{"386m", "Raining 4.8 mm/hr", "ENE 14 km/h", "Stations (1)", "24h Charts", `<span class="metric-label">UV</span>`} {
+	for _, want := range []string{"386m", "Raining 4.8 mm/hr", "From ENE", "Gusts 14", "Stations (1)", "24h Charts", "UV index</div>"} {
 		if !strings.Contains(dayBody, want) {
 			t.Errorf("daytime current partial missing %q", want)
 		}
 	}
-	if strings.Contains(dayBody, `<span class="metric-label">Moon</span>`) {
+	if strings.Contains(dayBody, "Moon</div>") {
 		t.Error("daytime current partial should not display Moon when UV is 0")
 	}
 
@@ -1559,7 +1559,7 @@ func TestCurrentPartial_PostcardHeroDetailsAndNoonMoonFix(t *testing.T) {
 	if nw.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", nw.Code)
 	}
-	if !strings.Contains(nw.Body.String(), `<span class="metric-label">Moon</span>`) {
+	if !strings.Contains(nw.Body.String(), "Moon</div>") {
 		t.Error("nighttime current partial should display Moon metric")
 	}
 }
