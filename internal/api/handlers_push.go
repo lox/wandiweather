@@ -108,10 +108,11 @@ type pushActivityTokenRequest struct {
 }
 
 type pushDismissRequest struct {
-	Manual     bool       `json:"manual,omitempty"`
-	InstanceID *time.Time `json:"instance_id,omitempty"`
-	DeviceID   string     `json:"device_id"`
-	EventKind  string     `json:"event_kind,omitempty"`
+	ActivityToken string     `json:"activity_token,omitempty"`
+	Manual        bool       `json:"manual,omitempty"`
+	InstanceID    *time.Time `json:"instance_id,omitempty"`
+	DeviceID      string     `json:"device_id"`
+	EventKind     string     `json:"event_kind,omitempty"`
 }
 
 func (s *Server) handleAPIPushRegister(w http.ResponseWriter, r *http.Request) {
@@ -338,6 +339,8 @@ func (s *Server) handleAPIPushDismiss(w http.ResponseWriter, r *http.Request) {
 		err = s.store.UpdateStartedActivity(req.DeviceID, req.EventKind, *req.InstanceID, "", s.nowTime())
 	} else if req.Manual {
 		err = s.store.DismissManualActivity(req.DeviceID, req.EventKind, s.nowTime())
+	} else if req.ActivityToken != "" {
+		_, err = s.store.EndLiveActivityIfTokenMatches(req.DeviceID, req.EventKind, req.ActivityToken, s.nowTime())
 	} else {
 		err = s.store.MarkLiveActivityDismissed(req.DeviceID, req.EventKind, s.nowTime().UTC())
 	}

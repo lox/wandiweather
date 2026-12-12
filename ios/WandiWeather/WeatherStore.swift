@@ -309,18 +309,18 @@ final class WeatherStore {
 
     private func removeLiveActivities() async {
         let manualIDs = WidgetSharedStore.manualActivityIDs
-        var ending: [(String, WandiWeatherActivityAttributes)] = []
+        var ending: [(String, WandiWeatherActivityAttributes, Data?)] = []
         for activity in Activity<WandiWeatherActivityAttributes>.activities
             where activity.activityState == .active || activity.activityState == .stale {
-            ending.append((activity.id, activity.attributes))
+            ending.append((activity.id, activity.attributes, activity.pushToken))
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         syncActiveLiveActivityState()
-        for (id, attrs) in ending {
+        for (id, attrs, token) in ending {
             // Legacy and manual registrations may create a row. Drain them
             // after removing the card, before sending the dismissal.
             if attrs.instanceID == nil { await ActivityTokenSync.shared.finishUploads(for: id) }
-            await WandiAPIClient.shared.dismissLiveActivity(eventKind: attrs.eventKind, instanceID: attrs.instanceID, manual: manualIDs.contains(id))
+            await WandiAPIClient.shared.dismissLiveActivity(attributes: attrs, token: token, manual: manualIDs.contains(id))
         }
     }
 

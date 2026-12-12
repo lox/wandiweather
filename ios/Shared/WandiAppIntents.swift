@@ -27,8 +27,9 @@ public struct DismissLiveActivityIntent: LiveActivityIntent {
         for activity in Activity<WandiWeatherActivityAttributes>.activities {
             guard activity.attributes.eventKind == targetKind, activity.attributes.instanceID == instanceID else { continue }
             let manual = WidgetSharedStore.manualActivityIDs.contains(activity.id)
+            let token = activity.pushToken
             await activity.end(nil, dismissalPolicy: .immediate)
-            await WandiAPIClient.shared.dismissLiveActivity(eventKind: targetKind, instanceID: instanceID, manual: manual)
+            await WandiAPIClient.shared.dismissLiveActivity(attributes: activity.attributes, token: token, manual: manual)
         }
         return .result()
     }

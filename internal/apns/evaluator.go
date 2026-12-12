@@ -113,6 +113,19 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 	}
 
 	devSnap := snapshotForDevice(dev, snap)
+	end := func(rec store.LiveActivityRecord, notify bool) error {
+		if notify {
+			e.sendEnd(ctx, dev, rec, devSnap, now)
+		}
+		ended, err := e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
+		if ended {
+			delete(live, rec.EventKind)
+		} else {
+			// A rotated token still occupies the slot. Keep updating other watches.
+			live[rec.EventKind] = "active"
+		}
+		return err
+	}
 
 	// 1. Update or end any currently running / starting activities. A
 	// 'starting' row (push-to-start sent, token not yet reported by iOS) follows
@@ -125,19 +138,11 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 		if rec.State == "ended" {
 			continue
 		}
-		if rec.TokenRejectedAt != nil && now.Sub(*rec.TokenRejectedAt) >= 10*time.Minute {
-			ended, err := e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, kind, rec.ActivityToken, now)
-			if err != nil || !ended {
+		expiredToken := rec.TokenRejectedAt != nil && now.Sub(*rec.TokenRejectedAt) >= 10*time.Minute
+		if expiredToken || now.Sub(rec.StartedAt) >= e.MaxActivityAge {
+			if err := end(rec, !expiredToken); err != nil {
 				return err
 			}
-			delete(live, kind)
-			continue
-		}
-		if now.Sub(rec.StartedAt) >= e.MaxActivityAge {
-			if ended, err := e.sendEnd(ctx, dev, rec, devSnap, now); err != nil || !ended {
-				return err
-			}
-			delete(live, kind)
 			continue
 		}
 
@@ -150,10 +155,9 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 					continue
 				}
 				if now.Sub(*rec.ConditionClearSince) >= e.ClearHysteresis {
-					if ended, err := e.sendEnd(ctx, dev, rec, devSnap, now); err != nil || !ended {
+					if err := end(rec, true); err != nil {
 						return err
 					}
-					delete(live, kind)
 					continue
 				}
 			} else if rec.ConditionClearSince != nil {
@@ -238,7 +242,7 @@ func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec st
 	_ = e.store.RecordLiveActivityPush(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
 }
 
-func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec store.LiveActivityRecord, snap WeatherSnapshot, now time.Time) (bool, error) {
+func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec store.LiveActivityRecord, snap WeatherSnapshot, now time.Time) {
 	if rec.ActivityToken == "" {
 		// iOS never reported this push-started activity's token, so the phone
 		// keeps showing it until iOS's own 8-hour limit. Record it for diagnosis.
@@ -255,7 +259,6 @@ func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec store
 			}
 		}
 	}
-	return e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
 }
 
 func (e *Evaluator) recordFailure(deviceID, event, kind string, err error, now time.Time) {

@@ -280,21 +280,25 @@ public actor WandiAPIClient {
 
     public func dismissLiveActivity(
         deviceID: String = WidgetSharedStore.deviceID,
-        eventKind: WandiWeatherActivityAttributes.EventKind? = nil,
-        instanceID: String? = nil,
-        manual: Bool = false,
+        attributes: WandiWeatherActivityAttributes,
+        token: Data?,
+        manual: Bool,
         baseURL: URL = WidgetSharedStore.baseURL
     ) async {
+        // A legacy automatic card without a token cannot identify its server row.
+        guard manual || attributes.instanceID != nil || token?.isEmpty == false else { return }
         struct Body: Encodable {
             let device_id: String
             let event_kind: String
             let instance_id: String?
+            let activity_token: String?
             let manual: Bool
         }
         struct Ack: Decodable { let ok: Bool }
         _ = await postJSON(
             url: baseURL.appendingPathComponent("api/push/dismiss"),
-            body: Body(device_id: deviceID, event_kind: eventKind?.rawValue ?? "", instance_id: instanceID, manual: manual),
+            body: Body(device_id: deviceID, event_kind: attributes.eventKind.rawValue, instance_id: attributes.instanceID,
+                       activity_token: token?.map { String(format: "%02x", $0) }.joined(), manual: manual),
             responseType: Ack.self
         )
     }

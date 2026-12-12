@@ -141,6 +141,14 @@ func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
 		t.Fatalf("statuses = %v, want rain active", got)
 	}
 
+	// An upgraded client dismissing a legacy card only knows its token.
+	stale := `{"device_id":"lox-iphone-1","event_kind":"rain","activity_token":"11223344556677889900"}`
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/push/dismiss", bytes.NewBufferString(stale)))
+	if rec.Code != http.StatusOK || statuses()["rain"] != "active" {
+		t.Fatalf("stale dismissal: %d, statuses %v", rec.Code, statuses())
+	}
+
 	// 4. Dismiss clears token and marks ended
 	disBody := `{"device_id":"lox-iphone-1","event_kind":"rain"}`
 	req4 := httptest.NewRequest(http.MethodPost, "/api/push/dismiss", bytes.NewBufferString(disBody))
