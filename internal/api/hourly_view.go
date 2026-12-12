@@ -198,12 +198,9 @@ func buildHourlyPartialData(data *HourlyForecastData, now time.Time, history []s
 
 		rawX := max(x(now), x(hours[i].Time))
 		rawW := min(x(end), x(hours[j-1].Time.Add(time.Hour))) - rawX
-		gap := 1.5
-		if rawW <= 6 {
-			gap = 0.5
-		}
+		gap := min(1.5, max(0, rawW)/4)
 		barX := rawX + gap
-		barW := math.Max(2, rawW-2*gap)
+		barW := max(0, rawW-2*gap)
 		barH := 0.0
 		if rawW > 0 && chance > 0 {
 			barH = math.Max(4, (float64(chance)/100.0)*hourlyRainMaxH)

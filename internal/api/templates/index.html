@@ -1148,8 +1148,11 @@
         }
 
         function scrubHourly(e) {
-            if (e.pointerType === 'touch' && e.target.closest('.hourly-svg')) {
-                highlightHourlyTarget(document.elementFromPoint(e.clientX, e.clientY));
+            var svg = e.target.closest('.hourly-svg');
+            if (!svg || (e.type === 'pointermove' && e.pointerType !== 'touch')) return;
+            var target = document.elementFromPoint(e.clientX, e.clientY);
+            if (svg.contains(target) && !highlightHourlyTarget(target) && e.type === 'pointerup') {
+                clearHourlyHighlight(svg.closest('.hourly-card'));
             }
         }
         document.body.addEventListener('pointerdown', function(e) {
@@ -1163,8 +1166,8 @@
         });
 
         document.body.addEventListener('click', function(e) {
-            // Touch was handled on release. The click can carry the starting coordinates.
-            if (e.pointerType === 'touch' && e.target.closest('.hourly-svg')) return;
+            // Pointer releases already selected the end of the drag, even for synthetic clicks.
+            if (e.detail && e.target.closest('.hourly-svg')) return;
             if (highlightHourlyTarget(e.target)) return;
             document.querySelectorAll('.hourly-card').forEach(clearHourlyHighlight);
         });
