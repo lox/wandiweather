@@ -10,6 +10,7 @@ import (
 
 // HourlyCalibration contains paired errors by Melbourne clock hour.
 type HourlyCalibration struct {
+	loc     *time.Location
 	bias    [24]temperatures
 	samples [24]int
 }
@@ -69,10 +70,13 @@ func (c HourlyCalibration) Model(issue time.Time, obs []store.TemperatureReading
 }
 
 func (m *HourlyModel) adjusted(target time.Time) (temperatures, bool) {
-	h := target.In(m.issue.Location()).Hour()
 	e, okE := m.ec[target.UTC()]
 	u, okU := m.uk[target.UTC()]
-	if !okE || !okU || m.cal.samples[h] < 3 {
+	if !okE || !okU || m.cal.loc == nil {
+		return temperatures{}, false
+	}
+	h := target.In(m.cal.loc).Hour()
+	if m.cal.samples[h] < 3 {
 		return temperatures{}, false
 	}
 	return temperatures{e + m.cal.bias[h].ec, u + m.cal.bias[h].uk}, true

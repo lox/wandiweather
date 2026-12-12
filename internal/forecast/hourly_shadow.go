@@ -120,5 +120,5 @@ func hourlyBias(issue time.Time, obs []store.TemperatureReading, ec, uk []store.
 			bias[h].uk /= float64(count)
 		}
 	}
-	return HourlyCalibration{bias: bias, samples: n}
+	return HourlyCalibration{loc: issue.Location(), bias: bias, samples: n}
 }

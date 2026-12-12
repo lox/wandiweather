@@ -64,7 +64,7 @@ func TestHourlyShadow(t *testing.T) {
 
 func TestLocalHourlyTemperature(t *testing.T) {
 	at := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
-	var calibration HourlyCalibration
+	calibration := HourlyCalibration{loc: time.UTC}
 	for h := range calibration.samples {
 		calibration.samples[h] = 3
 	}
