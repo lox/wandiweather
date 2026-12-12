@@ -1,129 +1,71 @@
-<header>
-    <div class="location">
-        <span class="location-name">Wandiligong</span>
-        {{if gt .PrimaryElev 0.0}}<span class="location-elev">{{printf "%.0f" .PrimaryElev}}m</span>{{end}}
-    </div>
-    <div class="header-right">
-        {{if .FireDanger}}
-        <span class="fire-danger {{.FireDanger.Rating.CSSClass}}">
-            {{.FireDanger.Rating}}{{if .FireDanger.TotalFireBan}}<span class="tfb-badge">TFB</span>{{end}}
-        </span>
-        {{end}}
-        <div class="time">{{.LastUpdated.Format "Mon 3:04 PM"}}</div>
-    </div>
-</header>
-
-{{if .UrgentAlerts}}
-<div class="emergency-alerts">
-    {{range .UrgentAlerts}}
-    <a href="{{.URL}}" target="_blank" rel="noopener" class="alert-banner {{.SeverityClass}}">
-        <div class="alert-content">
-            <strong>{{.SeverityName}}</strong>
-            <span class="alert-detail">{{.Category}}{{if .SubCategory}}: {{.SubCategory}}{{end}} — {{.Location}} ({{printf "%.0f" .Distance}}km away)</span>
-        </div>
-        <span class="alert-arrow">→</span>
+<div class="topbar" id="topbar">
+    <a class="glass-btn arch-btn" href="/" aria-label="WandiWeather home">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M12 53 L12 26 A20 20 0 0 1 52 26 L52 53 Q52 56 49 56 L15 56 Q12 56 12 53 Z" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="4"/><path d="M15 21 A19 19 0 0 1 26 9" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" opacity=".8"/></svg>
     </a>
-    {{end}}
+    <div class="topbar-title" aria-hidden="true">
+        <strong>Wandiligong</strong>
+        <span>{{if .HasValleyTemp}}{{printf "%.0f" .ValleyTemp}}°{{else}}—°{{end}}{{if .ConditionLabel}} · {{.ConditionLabel}}{{end}}</span>
+    </div>
+    <a class="glass-btn" href="/accuracy">Accuracy</a>
 </div>
-{{end}}
 
-<div class="dashboard-grid">
-    <div class="col-primary">
-        <!-- NOW: Watercolor Postcard Hero -->
-        <div class="hero-card">
-            <div class="hero-painting">
-                <svg class="hero-fallback-art" viewBox="0 0 400 225" preserveAspectRatio="none" aria-hidden="true">
-                    <path d="M0,140 Q95,94 195,126 T400,104 L400,225 L0,225 Z" fill="currentColor" opacity="0.11" />
-                    <path d="M0,168 Q115,134 235,160 T400,142 L400,225 L0,225 Z" fill="currentColor" opacity="0.18" />
-                </svg>
-                <div class="hero-overlay">
-                    {{if .HasValleyTemp}}
-                    <div class="temp-now">{{printf "%.0f" .ValleyTemp}}<span class="unit">°</span></div>
-                    {{else}}
-                    <div class="temp-now">—<span class="unit">°</span></div>
-                    {{end}}
-                    <div class="hero-cond">
-                        {{if .ConditionLabel}}<div class="hero-cond-main">{{.ConditionLabel}}</div>{{end}}
-                        <div class="hero-cond-sub">
-                            {{if .TodayForecast}}H {{printf "%.0f" .TodayForecast.TempMax}}° · L {{printf "%.0f" .TodayForecast.TempMin}}°{{end}}{{if .TempChangeRate}}{{if .TodayForecast}} · {{end}}{{if gt (deref .TempChangeRate) 0.0}}+{{else}}−{{end}}{{printf "%.1f" (abs (deref .TempChangeRate))}}°/hr{{end}}
-                        </div>
-                        {{if .HasPrecipRate}}
-                        <div class="rain-now-badge">Raining {{printf "%.1f" .PrecipRate}} mm/hr{{if and .TodayStats .TodayStats.HasRain}} · {{printf "%.1f" .TodayStats.RainTotal}} mm{{end}}</div>
-                        {{end}}
-                    </div>
-                </div>
+<section class="hero" id="hero">
+    <h1 class="hero-loc">Wandiligong{{if gt .PrimaryElev 0.0}} <span>{{printf "%.0f" .PrimaryElev}}m</span>{{end}}</h1>
+    <div class="temp-now">{{if .HasValleyTemp}}{{printf "%.0f" .ValleyTemp}}{{else}}—{{end}}<span class="unit">°</span></div>
+    {{if .ConditionLabel}}<div class="hero-cond-main">{{.ConditionLabel}}</div>{{end}}
+    <div class="hero-line">
+        {{if .TodayForecast}}H {{printf "%.0f" .TodayForecast.TempMax}}° · L {{printf "%.0f" .TodayForecast.TempMin}}°{{end}}{{if .TempChangeRate}}{{if .TodayForecast}} · {{end}}{{if gt (deref .TempChangeRate) 0.0}}rising{{else}}falling{{end}} {{printf "%.1f" (abs (deref .TempChangeRate))}}°/hr{{end}}
+    </div>
+    <div class="hero-line dim">
+        {{if .FeelsLike}}Feels like {{printf "%.0f" (deref .FeelsLike)}}° · {{end}}{{if and .Primary .Primary.Dewpoint.Valid}}Dew point {{printf "%.0f" .Primary.Dewpoint.Float64}}° · {{end}}{{.LastUpdated.Format "Mon 3:04 PM"}}
+    </div>
+    <div class="pills">
+        {{if .FireDanger}}
+        <span class="pill fire-pill {{.FireDanger.Rating.CSSClass}}"><i class="dot"></i>Fire danger {{.FireDanger.Rating}}{{if .FireDanger.TotalFireBan}}<span class="tfb-badge">Total Fire Ban</span>{{end}}</span>
+        {{end}}
+        {{if .HasPrecipRate}}
+        <span class="pill tone-rain">Raining {{printf "%.1f" .PrecipRate}} mm/hr{{if and .TodayStats .TodayStats.HasRain}} · {{printf "%.1f" .TodayStats.RainTotal}} mm today{{end}}</span>
+        {{end}}
+        {{if .AirQuality}}
+        <span class="pill{{if .HasAirWarning}} tone-warn{{end}}"><i class="dot aq-{{.AirQuality.CategoryClass}}"></i>{{if .AirQuality.HasRealTimeAQI}}Air {{.AirQuality.Category}} · AQI {{.AirQuality.RealTimeAQI}}{{else}}PM2.5 {{printf "%.1f" .AirQuality.PM25}} µg/m³{{end}}</span>
+        {{end}}
+        {{if and .TodayForecast .TodayForecast.UVMax (not .IsNight)}}
+        <span class="pill uv-{{.TodayForecast.UVCategory}}">UV {{printf "%.0f" (deref .TodayForecast.UVMax)}} {{template "uv-label" .TodayForecast.UVCategory}}</span>
+        {{end}}
+        {{if and .Inversion .Inversion.Active}}
+        <span class="pill tone-inv">Inversion {{printf "%+.1f" .Inversion.Strength}}° · Valley {{printf "%.1f" .Inversion.ValleyAvg}}° / Upper {{printf "%.1f" .Inversion.UpperAvg}}°</span>
+        {{end}}
+        {{if and .TodayStats .TodayStats.MinTempValid .TodayStats.MaxTempValid}}
+        <span class="pill">So far <span {{if .TodayStats.MinTempTime}}title="at {{.TodayStats.MinTempTime}}"{{end}}>{{printf "%.0f" .TodayStats.MinTemp}}°</span>–<span {{if .TodayStats.MaxTempTime}}title="at {{.TodayStats.MaxTempTime}}"{{end}}>{{printf "%.0f" .TodayStats.MaxTemp}}°</span>{{if .TodayStats.HasWind}} · {{if gt .TodayStats.MaxGust .TodayStats.MaxWind}}{{printf "%.0f" .TodayStats.MaxGust}}{{else}}{{printf "%.0f" .TodayStats.MaxWind}}{{end}} km/h{{end}}{{if .TodayStats.HasRain}} · {{printf "%.1f" .TodayStats.RainTotal}} mm{{end}}</span>
+        {{end}}
+    </div>
+</section>
+
+<div class="cards">
+    {{if .UrgentAlerts}}
+    <div class="emergency-alerts">
+        {{range .UrgentAlerts}}
+        <a href="{{.URL}}" target="_blank" rel="noopener" class="alert-banner {{.SeverityClass}}">
+            <svg class="alert-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l10 18H2z" fill="currentColor"/><path d="M12 10v5M12 18v.5" stroke="#7f1d1d" stroke-width="2" stroke-linecap="round"/></svg>
+            <div class="alert-content">
+                <strong>{{.SeverityName}}</strong>
+                <span class="alert-detail">{{.Category}}{{if .SubCategory}}: {{.SubCategory}}{{end}} — {{.Location}} ({{printf "%.0f" .Distance}}km away)</span>
             </div>
+            <span class="alert-arrow" aria-hidden="true">›</span>
+        </a>
+        {{end}}
+    </div>
+    {{end}}
 
-            <div class="hero-foot">
-                {{if .Primary}}
-                <div class="metrics-grid">
-                    <div>
-                        <span class="metric-label">Humidity</span>
-                        <span class="metric-value">{{if .Primary.Humidity.Valid}}{{.Primary.Humidity.Int64}}%{{else}}—{{end}}</span>
-                    </div>
-                    <div>
-                        {{if .FeelsLike}}
-                        <span class="metric-label">Feels like</span>
-                        <span class="metric-value">{{printf "%.0f" (deref .FeelsLike)}}°</span>
-                        {{else}}
-                        <span class="metric-label">Dew pt</span>
-                        <span class="metric-value">{{if .Primary.Dewpoint.Valid}}{{printf "%.0f" .Primary.Dewpoint.Float64}}°{{else}}—{{end}}</span>
-                        {{end}}
-                    </div>
-                    <div>
-                        <span class="metric-label">Gusts</span>
-                        <span class="metric-value">{{if .Primary.WindGust.Valid}}{{if .WindDirCompass}}{{.WindDirCompass}} {{end}}{{printf "%.0f" .Primary.WindGust.Float64}} km/h{{else}}—{{end}}</span>
-                    </div>
-                    <div>
-                        {{if and .IsNight .Moon}}
-                        <span class="metric-label">Moon</span>
-                        <span class="metric-value">{{.Moon.Illumination}}%</span>
-                        {{else if .Primary.UV.Valid}}
-                        <span class="metric-label">UV</span>
-                        <span class="metric-value">{{printf "%.0f" .Primary.UV.Float64}}</span>
-                        {{else}}
-                        <span class="metric-label">Dew pt</span>
-                        <span class="metric-value">{{if .Primary.Dewpoint.Valid}}{{printf "%.0f" .Primary.Dewpoint.Float64}}°{{else}}—{{end}}</span>
-                        {{end}}
-                    </div>
-                </div>
-                {{end}}
-
-                {{if or .AirQuality (and .Inversion .Inversion.Active) (and .TodayStats .TodayStats.MinTempValid .TodayStats.MaxTempValid)}}
-                <div class="status-strip">
-                    {{if .AirQuality}}
-                    <div class="status-pill{{if .AirQuality.CategoryClass}} air-quality-{{.AirQuality.CategoryClass}}{{end}}{{if .HasAirWarning}} is-warn{{end}}">
-                        <strong>{{if .AirQuality.HasRealTimeAQI}}Air {{.AirQuality.Category}}{{else}}Air quality{{end}}</strong>
-                        {{if .AirQuality.HasRealTimeAQI}}<span>AQI {{.AirQuality.RealTimeAQI}}</span>{{end}}
-                        <span>PM2.5 {{printf "%.1f" .AirQuality.PM25}} ug/m3</span>
-                        {{if .AirQuality.HasAQI24H}}<span>24h AQI {{printf "%.0f" .AirQuality.AQI24H}}</span>{{end}}
-                        {{if .AirQuality.HasPM25Avg24H}}<span>24h {{printf "%.1f" .AirQuality.PM25Avg24H}} ug/m3</span>{{end}}
-                    </div>
-                    {{end}}
-                    {{if and .Inversion .Inversion.Active}}
-                    <div class="status-pill is-inv">
-                        <strong>Inversion {{printf "%+.1f" .Inversion.Strength}}°</strong>
-                        <span>Valley {{printf "%.1f" .Inversion.ValleyAvg}}° / Upper {{printf "%.1f" .Inversion.UpperAvg}}°</span>
-                    </div>
-                    {{end}}
-                    {{if and .TodayStats .TodayStats.MinTempValid .TodayStats.MaxTempValid}}
-                    <div class="status-pill">
-                        <span>So far <strong {{if .TodayStats.MinTempTime}}title="at {{.TodayStats.MinTempTime}}"{{end}}>{{printf "%.0f" .TodayStats.MinTemp}}°</strong>–<strong {{if .TodayStats.MaxTempTime}}title="at {{.TodayStats.MaxTempTime}}"{{end}}>{{printf "%.0f" .TodayStats.MaxTemp}}°</strong>{{if .TodayStats.HasWind}} · {{if gt .TodayStats.MaxGust .TodayStats.MaxWind}}{{printf "%.0f" .TodayStats.MaxGust}}{{else}}{{printf "%.0f" .TodayStats.MaxWind}}{{end}} km/h{{end}}{{if .TodayStats.HasRain}} · {{printf "%.1f" .TodayStats.RainTotal}}mm{{end}}</span>
-                    </div>
-                    {{end}}
-                </div>
-                {{end}}
-            </div>
-        </div>
-
-        <!-- HOURLY: Temperature curve + BOM 3-hour rain windows -->
-        <div class="hourly-section" hx-get="/partials/hourly" hx-trigger="load, every 1800s" hx-swap="innerHTML"></div>
+    <div class="col col-primary">
+        <!-- HOURLY: Temperature curve + 3-hour rain windows -->
+        <div class="hourly-section order-1" hx-get="/partials/hourly" hx-trigger="load, every 1800s" hx-swap="innerHTML"></div>
 
         <!-- TODAY: Forecast -->
         {{if .TodayForecast}}
-        <div class="card today-card">
+        <article class="card today-card order-2">
             <div class="card-head">
-                <span class="card-title">{{if eq .TodayForecast.Period "today"}}Today's Forecast{{else}}{{.TodayForecast.PeriodLabel}}{{end}}</span>
+                <span class="card-title">{{template "icon" "sun"}}{{if eq .TodayForecast.Period "today"}}Today's Forecast{{else}}{{.TodayForecast.PeriodLabel}}{{end}}</span>
                 <button type="button" id="bias-toggle-btn" class="text-btn" aria-expanded="false" aria-controls="forecast-explain" onclick="toggleBiasCalc()">Bias calc</button>
             </div>
             <div class="forecast-narrative">{{.TodayForecast.Narrative}}</div>
@@ -162,6 +104,12 @@
                 <div class="range-item">
                     <span class="range-value rain">{{.TodayForecast.PrecipChance}}%</span>
                     <span class="range-label">Rain{{with .TodayForecast.PrecipDisplay}} · {{.}}{{end}}</span>
+                </div>
+                {{end}}
+                {{with .TodayForecast.UVMax}}
+                <div class="range-item">
+                    <span class="range-value uv-text-{{$.TodayForecast.UVCategory}}">{{printf "%.0f" (deref .)}}</span>
+                    <span class="range-label">UV {{template "uv-label" $.TodayForecast.UVCategory}}{{if and $.TodayForecast.UVStartTime $.TodayForecast.UVEndTime}} · {{$.TodayForecast.UVStartTime.Format "3:04 PM"}}–{{$.TodayForecast.UVEndTime.Format "3:04 PM"}}{{end}}</span>
                 </div>
                 {{end}}
             </div>
@@ -209,20 +157,100 @@
                 </div>
                 {{end}}
             </div>
-        </div>
+        </article>
         {{end}}
+
+        <div class="tiles order-4">
+            {{if .AirQuality}}
+            <article class="card tile">
+                <div class="card-title">{{template "icon" "aqi"}}Air quality</div>
+                {{if .AirQuality.HasRealTimeAQI}}
+                <div class="tile-value">{{.AirQuality.RealTimeAQI}} <small>{{.AirQuality.Category}}</small></div>
+                {{else}}
+                <div class="tile-value">{{printf "%.1f" .AirQuality.PM25}} <small>µg/m³</small></div>
+                {{end}}
+                <div class="spectrum" data-pm25="{{printf "%.1f" .AirQuality.PM25}}" aria-hidden="true"><i></i></div>
+                <div class="tile-sub">PM2.5 {{printf "%.1f" .AirQuality.PM25}} µg/m³{{if .AirQuality.HasAQI24H}} · 24h AQI {{printf "%.0f" .AirQuality.AQI24H}}{{end}}{{if .AirQuality.HasPM25Avg24H}} · 24h {{printf "%.1f" .AirQuality.PM25Avg24H}} µg/m³{{end}}</div>
+            </article>
+            {{end}}
+
+            {{if .Primary}}
+            <article class="card tile">
+                <div class="card-title">{{template "icon" "wind"}}Wind</div>
+                <div class="tile-row">
+                    <svg class="compass" viewBox="0 0 64 64" aria-hidden="true">
+                        <circle cx="32" cy="32" r="28" class="compass-ring"/>
+                        <text x="32" y="9" class="compass-n">N</text><text x="58" y="34.5">E</text><text x="32" y="60">S</text><text x="6" y="34.5">W</text>
+                        {{if .Primary.WindDir.Valid}}
+                        <g class="compass-needle" style="--dir: {{.Primary.WindDir.Int64}}deg"><line x1="32" y1="47" x2="32" y2="20"/><path d="M32 14.5 l3.75 7 h-7.5z"/><circle cx="32" cy="47" r="1.8"/></g>
+                        {{end}}
+                        <circle cx="32" cy="32" r="15" class="compass-disc"/>
+                        <text x="32" y="33.5" class="compass-speed">{{if .Primary.WindSpeed.Valid}}{{printf "%.0f" .Primary.WindSpeed.Float64}}{{else}}—{{end}}</text>
+                        <text x="32" y="41" class="compass-unit">km/h</text>
+                    </svg>
+                    <div class="tile-sub">
+                        {{if .WindDirCompass}}From {{.WindDirCompass}}<br>{{end}}
+                        Gusts {{if .Primary.WindGust.Valid}}{{printf "%.0f" .Primary.WindGust.Float64}}{{else}}—{{end}}
+                        {{if and .TodayStats .TodayStats.HasWind}}<br>Max {{if gt .TodayStats.MaxGust .TodayStats.MaxWind}}{{printf "%.0f" .TodayStats.MaxGust}}{{else}}{{printf "%.0f" .TodayStats.MaxWind}}{{end}} today{{end}}
+                    </div>
+                </div>
+            </article>
+            {{end}}
+
+            {{if and (not .IsNight) (or (and .Primary .Primary.UV.Valid) (and .TodayForecast .TodayForecast.UVMax))}}
+            <article class="card tile">
+                <div class="card-title">{{template "icon" "sun"}}UV index</div>
+                {{if and .Primary .Primary.UV.Valid}}
+                <div class="tile-value">{{printf "%.0f" .Primary.UV.Float64}} <small>now</small></div>
+                <div class="spectrum uv" style="--pos: {{printf "%.1f" .Primary.UV.Float64}}" aria-hidden="true"><i></i></div>
+                {{end}}
+                {{if and .TodayForecast .TodayForecast.UVMax}}
+                <div class="tile-sub">{{if eq .TodayForecast.Period "tonight"}}Peaked{{else}}Peaks{{end}} {{printf "%.0f" (deref .TodayForecast.UVMax)}}, {{template "uv-label" .TodayForecast.UVCategory}}{{if and .TodayForecast.UVStartTime .TodayForecast.UVEndTime}}<br>Sun protection {{.TodayForecast.UVStartTime.Format "3:04 PM"}}–{{.TodayForecast.UVEndTime.Format "3:04 PM"}}{{end}}</div>
+                {{end}}
+            </article>
+            {{end}}
+
+            {{if .Primary}}
+            <article class="card tile">
+                <div class="card-title">{{template "icon" "humidity"}}Humidity</div>
+                <div class="tile-value">{{if .Primary.Humidity.Valid}}{{.Primary.Humidity.Int64}}%{{else}}—{{end}}</div>
+                <div class="tile-sub">{{if .Primary.Dewpoint.Valid}}Dew point {{printf "%.0f" .Primary.Dewpoint.Float64}}°{{end}}{{if .FeelsLike}}<br>Feels like {{printf "%.0f" (deref .FeelsLike)}}°{{end}}</div>
+            </article>
+            {{end}}
+
+            {{if and .IsNight .Moon}}
+            <article class="card tile">
+                <div class="card-title">{{template "icon" "moon"}}Moon</div>
+                <div class="tile-row">
+                    <svg class="moon" viewBox="0 0 40 40" data-illum="{{.Moon.Illumination}}" data-phase="{{.Moon.Phase}}" aria-hidden="true"><circle cx="20" cy="20" r="16" class="moon-dark"/><path class="moon-lit"/></svg>
+                    <div class="tile-sub"><strong>{{.Moon.Phase}}</strong><br>{{.Moon.Illumination}}% lit</div>
+                </div>
+            </article>
+            {{end}}
+            <article class="card tile tile-rain">
+                <div class="card-title">{{template "icon" "drop"}}Rainfall</div>
+                <div class="tile-value">{{if .TodayStats}}{{if .TodayStats.HasRain}}{{printf "%.1f" .TodayStats.RainTotal}}{{else}}0{{end}}{{else}}—{{end}} <small>mm today</small></div>
+                {{if .HasPrecipRate}}<div class="tile-sub tone-rain-text">Raining {{printf "%.1f" .PrecipRate}} mm/hr</div>{{end}}
+                {{if .RainHistory}}
+                <dl class="tile-rows">
+                    <dt>7 days</dt><dd>{{printf "%.1f" .RainHistory.Week}} mm</dd>
+                    <dt>30 days</dt><dd>{{printf "%.1f" .RainHistory.Month}} mm</dd>
+                    <dt>12 months</dt><dd>{{printf "%.1f" .RainHistory.Year}} mm</dd>
+                </dl>
+                {{end}}
+            </article>
+        </div>
     </div>
 
-    <div class="col-secondary">
-        <div class="forecast-section" hx-get="/partials/forecast" hx-trigger="load, every 3600s" hx-swap="innerHTML"></div>
+    <div class="col col-secondary">
+        <div class="forecast-section order-3" hx-get="/partials/forecast" hx-trigger="load, every 3600s" hx-swap="innerHTML"></div>
 
-        <div class="card telemetry-card">
-            <div class="telemetry-tabs" role="tablist" aria-label="Local valley telemetry">
-                <button type="button" class="telemetry-tab" role="tab" data-tab="stations" aria-selected="true" onclick="selectTelemetryTab('stations')">Stations ({{len .AllStations}})</button>
-                <button type="button" class="telemetry-tab" role="tab" data-tab="chart" aria-selected="false" onclick="selectTelemetryTab('chart')">24h Charts</button>
-                {{if .RainHistory}}
-                <button type="button" class="telemetry-tab" role="tab" data-tab="rain" aria-selected="false" onclick="selectTelemetryTab('rain')">Rain Totals</button>
-                {{end}}
+        <article class="card telemetry-card order-5">
+            <div class="card-title">{{template "icon" "mountain"}}Valley
+                <div class="telemetry-tabs" role="tablist" aria-label="Local valley telemetry">
+                    <button type="button" class="telemetry-tab" role="tab" data-tab="stations" aria-selected="true" onclick="selectTelemetryTab('stations')">Stations ({{len .AllStations}})</button>
+                    <button type="button" class="telemetry-tab" role="tab" data-tab="chart" aria-selected="false" onclick="selectTelemetryTab('chart')">24h Charts</button>
+                </div>
             </div>
 
             <div id="panel-stations" class="telemetry-panel active" role="tabpanel">
@@ -240,7 +268,7 @@
                         </span>
                         <span class="station-col-temp">{{if .Obs}}{{if .Obs.Temp.Valid}}{{printf "%.1f" .Obs.Temp.Float64}}°{{else}}—{{end}}{{else}}—{{end}}</span>
                         <span class="station-col-elev">
-                            <a href="https://www.google.com/maps?q={{.Station.Latitude}},{{.Station.Longitude}}" target="_blank" rel="noopener" title="{{printf "%.3f" .Station.Latitude}}, {{printf "%.3f" .Station.Longitude}}">{{printf "%.0f" .Station.Elevation}}m</a>
+                            <a href="https://www.google.com/maps?q={{.Station.Latitude}},{{.Station.Longitude}}" target="_blank" rel="noopener" title="{{printf "%.3f" .Station.Latitude}}, {{printf "%.3f" .Station.Longitude}}">{{printf "%.0f" .Station.Elevation}} m</a>
                         </span>
                     </div>
                     {{end}}
@@ -252,30 +280,11 @@
                     <div class="chart-loading">Loading 24-hour charts…</div>
                 </div>
             </div>
-
-            {{if .RainHistory}}
-            <div id="panel-rain" class="telemetry-panel" role="tabpanel">
-                <div class="rain-history-grid">
-                    <div class="rain-stat">
-                        <span class="rain-stat-val">{{printf "%.1f" .RainHistory.Week}} mm</span>
-                        <span class="rain-stat-lbl">7 days</span>
-                    </div>
-                    <div class="rain-stat">
-                        <span class="rain-stat-val">{{printf "%.1f" .RainHistory.Month}} mm</span>
-                        <span class="rain-stat-lbl">30 days</span>
-                    </div>
-                    <div class="rain-stat">
-                        <span class="rain-stat-val">{{printf "%.1f" .RainHistory.Year}} mm</span>
-                        <span class="rain-stat-lbl">12 months</span>
-                    </div>
-                </div>
-            </div>
-            {{end}}
-        </div>
+        </article>
     </div>
-</div>
 
-<div class="updated">
+    <footer class="updated order-6">
     Updated {{.LastUpdated.Format "3:04:05 PM"}} · <a href="/accuracy">Forecast accuracy</a> · <a href="mailto:lachlan@ljd.cc">Email me</a>
     <br><a href="/support">Support</a> · <a href="/privacy">Privacy</a> · Data: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (ECMWF and NOAA GFS, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), Weather Underground &amp; <a href="https://emergency.vic.gov.au" target="_blank" rel="noopener">VicEmergency</a> (State of Victoria)
+</footer>
 </div>

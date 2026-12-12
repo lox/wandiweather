@@ -179,6 +179,9 @@ type ForecastDay struct {
 	EffectiveMax       *float64 `json:"-"`
 	EffectivePrecipPct int64    `json:"-"`
 	HasPrecipChance    bool     `json:"-"`
+	// UVMax and UVCategory are the day's UV forecast for the 5-day card.
+	UVMax      *float64 `json:"-"`
+	UVCategory string   `json:"-"`
 }
 
 // ChartData contains data for the dashboard charts.

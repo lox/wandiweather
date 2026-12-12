@@ -1,6 +1,6 @@
-<div class="card forecast-card">
+<article class="card forecast-card">
     <div class="card-head">
-        <span class="card-title">5-Day Outlook</span>
+        <span class="card-title">{{template "icon" "calendar"}}5-Day Outlook</span>
         <span class="card-meta">{{if .SourceMeta}}{{.SourceMeta}}{{else}}BOM + WU bias-corrected{{end}}</span>
     </div>
     <div class="week-list">
@@ -15,6 +15,7 @@
             {{else}}
             <span class="week-rain">Dry</span>
             {{end}}
+            {{if .UVMax}}<span class="week-uv uv-{{.UVCategory}}" title="UV {{printf "%.0f" (deref .UVMax)}}, {{template "uv-label" .UVCategory}}">{{printf "%.0f" (deref .UVMax)}}</span>{{else}}<span></span>{{end}}
             <div class="range-bar-track" aria-hidden="true">
                 {{if .HasRangeBar}}
                 <div class="range-bar-fill" style="left:{{printf "%.1f" .BarLeftPct}}%;width:{{printf "%.1f" .BarWidthPct}}%"></div>
@@ -27,4 +28,4 @@
         </div>
         {{end}}
     </div>
-</div>
+</article>
