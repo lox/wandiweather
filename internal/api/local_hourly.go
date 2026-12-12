@@ -110,6 +110,16 @@ func (s *Server) applyLocalHourly(now time.Time, data *HourlyForecastData, point
 				v := math.Round((*p.FeelsLike+temp-raw)*10) / 10
 				p.FeelsLike = &v
 			}
+			if p.Dewpoint != nil && temp != raw {
+				if p.Humidity != nil && *p.Humidity > 0 && *p.Humidity <= 100 {
+					// Magnus approximation at the provider's relative humidity.
+					gamma := math.Log(float64(*p.Humidity)/100) + 17.62*temp/(243.12+temp)
+					dew := math.Round(10*243.12*gamma/(17.62-gamma)) / 10
+					p.Dewpoint = &dew
+				} else if *p.Dewpoint > temp {
+					p.Dewpoint = nil
+				}
+			}
 		}
 		if p.Time.After(now) {
 			data.sample.points = append(data.sample.points, store.DisplayedTemperature{Target: p.Time, ECMWF: raw, Displayed: *p.Temp, Blended: ok})
@@ -124,12 +134,14 @@ func (s *Server) recordHourly(sample hourlySample) {
 	c := &s.hourly
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if sample.station != c.station || !sample.issue.Truncate(time.Hour).Equal(c.hour) {
-		return
+	// A response can finish after the cache rolls over. SQLite still deduplicates it.
+	var recorded map[time.Time]bool
+	if sample.station == c.station && sample.issue.Truncate(time.Hour).Equal(c.hour) {
+		recorded = c.recorded
 	}
 	var pending []store.DisplayedTemperature
 	for _, p := range sample.points {
-		if !c.recorded[p.Target] {
+		if !recorded[p.Target] {
 			pending = append(pending, p)
 		}
 	}
@@ -140,7 +152,9 @@ func (s *Server) recordHourly(sample hourlySample) {
 		log.Printf("record hourly temperatures: %v", err)
 		return
 	}
-	for _, p := range pending {
-		c.recorded[p.Target] = true
+	if recorded != nil {
+		for _, p := range pending {
+			recorded[p.Target] = true
+		}
 	}
 }

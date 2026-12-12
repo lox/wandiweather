@@ -356,7 +356,7 @@ func (s *Server) handleAPIPushDismiss(w http.ResponseWriter, r *http.Request) {
 // BuildPushSnapshot builds a live apns.WeatherSnapshot by reusing the same
 // store queries that back GET /api/widget, plus full MaxWatchRadiusKM alerts.
 func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
-	w, err := s.getWidgetData(12)
+	w, err := s.getWidgetData(12, false) // Rain Watch only uses hourly precipitation.
 	if err != nil {
 		return apns.WeatherSnapshot{}, err
 	}

@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"html"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -58,9 +59,9 @@ func TestLocalHourlyResponses(t *testing.T) {
 					PeriodStart: target.UTC(), PeriodEnd: target.Add(time.Hour).UTC(),
 					LocationID: sql.NullString{String: models.LocationWandiligong, Valid: true}, RawPeriodKey: target.String(),
 				}
-				for metric, val := range map[string]float64{models.ForecastMetricTemperature: temp, models.ForecastMetricFeelsLike: temp - 2, models.ForecastMetricPrecipChance: 70} {
+				for metric, val := range map[string]float64{models.ForecastMetricTemperature: temp, models.ForecastMetricFeelsLike: temp - 2, models.ForecastMetricPrecipChance: 70, models.ForecastMetricDewpoint: temp, models.ForecastMetricHumidity: 100} {
 					unit := models.ForecastUnitCelsius
-					if metric == models.ForecastMetricPrecipChance {
+					if metric == models.ForecastMetricPrecipChance || metric == models.ForecastMetricHumidity {
 						unit = models.ForecastUnitPercent
 					}
 					period.Components = append(period.Components, models.ForecastComponent{Metric: metric, Value: sql.NullFloat64{Float64: val, Valid: true}, Unit: sql.NullString{String: unit, Valid: true}})
@@ -82,7 +83,7 @@ func TestLocalHourlyResponses(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	if _, err := srv.getWidgetData(3); err != nil {
+	if _, err := srv.BuildPushSnapshot(); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -96,12 +97,15 @@ func TestLocalHourlyResponses(t *testing.T) {
 			t.Fatal(err)
 		}
 		points := append(resp.Hours, resp.Hourly...)
+		if len(points) != 3 || points[1].Dewpoint == nil || *points[1].Dewpoint != 14 {
+			t.Fatalf("%s: saturated air must have dew point equal to temperature", path)
+		}
 		if len(points) != 3 || *points[1].Temp != 14 || *points[1].FeelsLike != 12 || *points[1].PrecipChance != 70 || points[1].PrecipWindowHours != 3 || points[1].TempSource != "local_blend" || points[2].TempSource != "" || *points[2].Temp != 10 || *points[2].FeelsLike != 8 {
 			t.Fatalf("%s: %s", path, get(path))
 		}
 	}
-	if !strings.Contains(get("/partials/hourly"), "Local blend") {
-		t.Fatal("missing local attribution")
+	if body := html.UnescapeString(get("/partials/hourly")); !strings.Contains(body, "Local blend + ECMWF · 10:59 AM") {
+		t.Fatalf("missing mixed forecast label: %s", body)
 	}
 	if err := db.QueryRow(`SELECT count(*) FROM displayed_hourly_temperatures WHERE ecmwf=10 AND ((displayed=14 AND blended) OR (displayed=10 AND NOT blended))`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("recorded %d: %v", n, err)

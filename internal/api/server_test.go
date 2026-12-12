@@ -1381,6 +1381,12 @@ func TestHourlyPartialEndpoint(t *testing.T) {
 		t.Fatalf("/partials/current missing hx-get=\"/partials/hourly\"")
 	}
 
+	for _, link := range []string{`href="https://open-meteo.com"`, `href="https://creativecommons.org/licenses/by/4.0/"`} {
+		if !strings.Contains(w.Body.String(), link) {
+			t.Errorf("current footer missing %s", link)
+		}
+	}
+
 	// Empty DB degrades cleanly with empty HTML (no .hourly-card).
 	req = httptest.NewRequest("GET", "/partials/hourly", nil)
 	w = httptest.NewRecorder()
@@ -1463,8 +1469,6 @@ func TestHourlyPartialEndpoint(t *testing.T) {
 		`class="card hourly-card"`,
 		`Next 6 Hours`,
 		`ECMWF · Open-Meteo · `,
-		`https://open-meteo.com/`,
-		`https://creativecommons.org/licenses/by/4.0/`,
 		`16°–21° · Rain up to 70% (4mm / 3h)`,
 		`class="hourly-temp-line"`,
 		`4mm`,
@@ -1473,6 +1477,9 @@ func TestHourlyPartialEndpoint(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("/partials/hourly missing %q", want)
 		}
+	}
+	if strings.Contains(body, "Weather data by") {
+		t.Error("hourly card repeats the footer attribution")
 	}
 	// Two 3-hour windows (1 wet, 1 dry with 0.04mm trace) should render exactly 1 wet rain chip.
 	if got := strings.Count(body, `class="hourly-rain-chip`); got != 1 {

@@ -103,7 +103,7 @@ func (s *Server) handleAPIHourly(w http.ResponseWriter, r *http.Request) {
 		hours = parsed
 	}
 
-	data, err := s.getHourlyForecastData(s.nowTime(), hours)
+	data, err := s.getHourlyForecastData(s.nowTime(), hours, true)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

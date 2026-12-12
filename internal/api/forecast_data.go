@@ -150,7 +150,7 @@ const (
 	bomPrecipWindowHours       = 3
 )
 
-func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecastData, error) {
+func (s *Server) getHourlyForecastData(now time.Time, hours int, localTemps bool) (*HourlyForecastData, error) {
 	start := now.UTC().Truncate(time.Hour)
 	// Start from the enclosing 3-hour UTC window boundary and fetch up to 2 trailing
 	// hours so both the first and final 3-hour rain blocks have all 3 hours available
@@ -203,7 +203,7 @@ func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecas
 		}
 	}
 
-	if data.FetchedAt != nil && !data.Stale && !data.FetchedAt.After(now) {
+	if localTemps && data.FetchedAt != nil && !data.Stale && !data.FetchedAt.After(now) {
 		s.applyLocalHourly(now.In(s.loc), data, allPoints)
 	}
 	return data, nil

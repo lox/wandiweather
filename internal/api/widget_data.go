@@ -181,7 +181,7 @@ func (s *Server) handleAPIWidget(w http.ResponseWriter, r *http.Request) {
 		hours = parsed
 	}
 
-	resp, err := s.getWidgetData(hours)
+	resp, err := s.getWidgetData(hours, true)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -193,7 +193,7 @@ func (s *Server) handleAPIWidget(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
+func (s *Server) getWidgetData(hourlyHours int, localTemps bool) (*WidgetResponse, error) {
 	now := s.nowTime().In(s.loc)
 
 	observations, err := s.gatherObservations(now)
@@ -426,7 +426,7 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 	}
 
 	// Only the HTTP handler records temperatures, not internal Rain Watch reads.
-	if hourly, err := s.getHourlyForecastData(now, hourlyHours); err == nil && hourly != nil {
+	if hourly, err := s.getHourlyForecastData(now, hourlyHours, localTemps); err == nil && hourly != nil {
 		resp.Hourly = hourly.Hours
 		resp.sample = hourly.sample
 	}

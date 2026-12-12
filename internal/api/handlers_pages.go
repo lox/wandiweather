@@ -175,7 +175,7 @@ func (s *Server) handleForecastPartial(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHourlyPartial(w http.ResponseWriter, r *http.Request) {
-	hourly, err := s.getHourlyForecastData(s.nowTime(), defaultHourlyForecastHours)
+	hourly, err := s.getHourlyForecastData(s.nowTime(), defaultHourlyForecastHours, true)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
