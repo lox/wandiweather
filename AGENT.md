@@ -49,8 +49,8 @@ fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --daily"
 - `internal/ingest/` - Weather data ingestion (PWS, forecasts, BOM, Open-Meteo)
 - `internal/ingest/pws.go` - PWS current observations and history
 - `internal/ingest/forecast.go` - WU forecast fetching (`Fetch5Day`)
-- `internal/ingest/bom.go` - BOM daily and hourly forecast fetching via API
-- `internal/ingest/openmeteo.go` - Open-Meteo shadow hourly forecasts
+- `internal/ingest/bom.go` - BOM daily and hourly clients (polling paused)
+- `internal/ingest/openmeteo.go` - Open-Meteo hourly forecasts and UV
 - `internal/ingest/daily.go` - Daily jobs (summaries, verification, cleanup)
 - `internal/ingest/scheduler.go` - Scheduler with cron-based forecast timing
 - `internal/forecast/` - Forecast correction (bias, regimes, nowcast)
@@ -77,7 +77,12 @@ Each concept is computed in one place; every surface (web page, `/api/*`, widget
 | Station readings for a request (primary, staleness, today's stats) | `internal/api/observations.go` (`stationObservations`) |
 | Daily outlook: source precedence for temps, rain chance, rain amount and text; today's high/low; tonight's low and tomorrow's high | `internal/forecast/outlook.go` (`BuildOutlook`, built once per request by `Server.buildOutlook`) |
 | Today's high/low rule (bias correction, observed floor/ceiling) | `internal/forecast/todaytemps.go` (`ComputeTodayTemps`, called only by `BuildOutlook`) |
-| Weather now: condition, label, SF Symbol, banner key, palette, smoke, night | `internal/forecast/now.go` (`forecast.Now`, built by `Server.currentNow`; `CurrentNow` for banners, palette and the scheduler) |
+| Today card period and tonight's hourly summary | `todayPeriod` and `tonightSummary` in `internal/api/forecast_data.go`. Never parse the narrative for current conditions. |
+| Weather now: condition, label, SF Symbol, banner key, palette, smoke, night | `internal/forecast/now.go` (`forecast.Now`, built by `Server.currentNow`). Banners use `CurrentNow`; scheduler prewarming uses `PrewarmNow` with stored air quality. |
+| Rain between gauge tips vs sustained rain | `Server.rainGauge` in `internal/api/handlers_images.go` gathers readings. `forecast.Gauge` in `internal/forecast/rain.go` separates `RainNow` (display), `WatchRate` (start) and `RecentRain` (hold). |
+| Live Activity triggers, priority, cooldown and end decisions | `internal/apns/evaluator.go`. `Watches` shares the evaluator's device filters and triggers. A cleared trigger alone never tells iOS to end a card. |
+| Live Activity text and metrics | `BuildContentState` in `internal/apns/payload.go` feeds pushes and `/api/push/status?content=1&device_id=…`. `ios/WandiWeather/WeatherStore.swift` uses the response for previews and pins. |
+| Push-start identity and token rotation | `internal/store/push.go` matches the reservation's `started_at` to the instance ID in ActivityKit attributes. Preserve kind-only callbacks from older builds. |
 | Accuracy log of the displayed forecast | `Server.logDisplayedForecast` in `internal/api/current_data.go` |
 | Daily UV | `internal/forecast/uv.go`, `dayUV` in `internal/api/forecast_sources.go` |
 
@@ -88,7 +93,7 @@ Each concept is computed in one place; every surface (web page, `/api/*`, widget
 | Table | Purpose |
 |-------|---------|
 | `observations` | PWS readings with `obs_type` and `quality_flags` for ML filtering |
-| `forecasts` | WU and BOM forecasts with `source` and `location_id` |
+| `forecasts` | WU, BOM and Open-Meteo forecasts with `source` and `location_id` |
 | `daily_summaries` | Computed daily stats with regime flags |
 | `forecast_verification` | Bias tracking per forecast |
 | `ingest_runs` | Audit trail for all API fetches |
@@ -98,13 +103,14 @@ Each concept is computed in one place; every surface (web page, `/api/*`, widget
 
 - Use stdlib where possible (net/http, html/template, database/sql)
 - Templates use HTMX for interactivity
-- Migrations are numbered in `internal/store/migrations.go` (currently v32)
+- Append numbered migrations in `internal/store/migrations.go`.
 - Stations defined in `cmd/wandiweather/main.go`; `IWANDI25` is the primary (ground-truth) station and `IWANDI23` a reference station excluded from valley averaging
 - All ingest operations log to `ingest_runs` for auditing
 - Raw API payloads stored compressed for ML training/debugging
 
 ## Testing
 
+- For forecast changes, run `go test ./internal/api -run 'TestSurfacesAgree|TestRainBetweenGaugeTips|TestStaleReadingIsNotNow'`. For refactors, run `WANDI_SNAPSHOT_DIR=/tmp/before go test -count=1 ./internal/api -run '^TestAPISnapshots$'` on the base and repeat with `/tmp/after` on the branch. Use empty directories, identical scenarios and the same Melbourne date. Inspect `diff -ru /tmp/before /tmp/after` for changes to current, forecast, hourly and widget responses.
 - Before adding a test, name the observable behavior it protects, a credible regression it catches, and an expected result justified independently of the implementation.
 - Write small, fast, deterministic unit tests using in-memory SQLite and `httptest` rather than live upstream APIs; use integration or E2E tests when isolated tests cannot establish the interaction.
 - Assert contracts and externally visible outcomes rather than internal structure, and never duplicate production logic in test expectations or mocks.
@@ -121,8 +127,7 @@ Forecast fetching uses `robfig/cron` for fixed-time collection (Melbourne timezo
 | 5pm  | Evening update |
 | 11pm | Night update |
 | 6am  | Daily jobs (summaries, verification) |
-| :05 hourly | BOM hourly forecast (`bom_hourly_api`, Wandiligong `r32wbd`) |
-| :20 hourly | Open-Meteo shadow forecasts (`open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless`), stored only when a new model run is available |
+| :20 hourly | Open-Meteo ECMWF (hourly), UKMO (comparison) and GFS (UV), stored once per new model run |
 
 Observations poll every 5 minutes. Alerts and fire danger poll every 5 minutes (VicEmergency events feed, North East district).
 

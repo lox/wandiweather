@@ -46,11 +46,11 @@ Two pieces of text are kept separate, as BOM, Apple and WU/TWC do. Daily forecas
 
 ### Now (condition key, icon, label, banner and palette)
 
-Used by the web hero, `/api/widget` `condition`, `/api/current`, `/weather-image`, the OG image and the scheduler's banner pre-generation, all through one resolver (`nowInput` in `internal/api/handlers_images.go`, `forecast.CurrentCondition`). First match wins:
+The web hero, `/api/widget`, `/api/current`, images and scheduler use [`forecast.Now`](../internal/forecast/now.go). [`Server.currentNow`](../internal/api/handlers_images.go) gathers the inputs. Scheduler prewarming reads stored air quality so it never needs a live Ecowitt call. First match wins:
 
 | Step | Source | Result |
 |------|--------|--------|
-| Rain | IWANDI25 rain rate (fresh observation) | `heavy_rain` at 7.6 mm/h or more, else `light_rain` above 0 |
+| Rain | IWANDI25 instantaneous rate or a dated tip in the last 15 minutes | `heavy_rain` at 7.6 mm/h or more, else `light_rain` above 0 |
 | Heat | Current temperature 35° or more | `hot` |
 | Fog or overcast | Current hour of `bom_hourly_api` `icon_descriptor` | `fog`, or `mostly_cloudy` (cloudy, and rain/storm icons, which only imply cloud) |
 | Frost | Current temperature 2° or less (cloud prevents frost, so it ranks below fog and overcast) | `frost` |
@@ -61,6 +61,14 @@ Used by the web hero, `/api/widget` `condition`, `/api/current`, `/weather-image
 - The latest BOM hourly fetch is used when it is under 24 hours old (each fetch covers about 3 days). Without one (as during the BOM outage since Dec 9), the current hour's `open_meteo_ecmwf_ifs` `cloud_cover` sets the sky: 70% or more is `mostly_cloudy`, 30–70% `partly_cloudy`. Cloud cover can't show fog. With neither, or with an unknown BOM icon (logged), the sky counts as clear.
 - Time of day is astronomical (solar elevation). While the sun is down a clear sky is labelled "Clear", without the warm/cool wording.
 - Keys stay within `{condition}_{dawn|day|dusk|night}_{smoke}` for the existing conditions, so no new banners or palettes are needed. `storm` is only reachable through the `?weather=` override.
+
+### Rain now and Rain Watch answer different questions
+
+[`forecast.Gauge`](../internal/forecast/rain.go) keeps a brief pause between tips from looking like the end of a shower. With one 0.2 mm tip eight minutes ago and a zero instantaneous rate, the display shows 0.4 mm/h. It uses the higher of the instantaneous rate and the 30-minute rate, excluding accumulation across gaps from the latter. Once the tip is more than 15 minutes old, zero instantaneous rain no longer counts as rain now.
+
+Automatic starts compare the device threshold with the 30-minute rate. Incomplete history also allows instantaneous evidence. An existing watch can stay open below the start threshold while recent rain remains. The [evaluator](../internal/apns/evaluator.go) applies the clear delay before ending an automatic watch. Manual pins survive a cleared trigger.
+
+Pushes, previews and pins use [the same server-built content](../internal/apns/payload.go). The app requests `/api/push/status?content=1&device_id=…` before replacing a pin. If the request fails, the existing card stays put. A push-started card carries its reservation timestamp so a late callback cannot dismiss its replacement.
 
 ### Forecast period (Today card, `today.narrative`)
 
@@ -75,7 +83,7 @@ Used by the web hero, `/api/widget` `condition`, `/api/current`, `/weather-image
 - Tonight's text drops whichever of the hourly summary or tomorrow's low is missing, and falls back to the rest-of-today text only when both are.
 - `/api/widget` `today` adds `period`, `period_label`, `tonight_low`, `tomorrow_high` and `period_precip_chance`; `forecast_min`/`forecast_max` stay today's. Shipped iOS builds show `today.narrative` verbatim (hourly card header, Live Activity rain subtitle fallback), so they switch to tonight's text without an update.
 
-Code: the daily outlook (precedence, today's temps, text) is [`internal/forecast/outlook.go`](../internal/forecast/outlook.go); the Today card's period and tonight text are in [`internal/api/current_data.go`](../internal/api/current_data.go).
+[`BuildOutlook`](../internal/forecast/outlook.go) chooses daily sources, temperatures and text. [`todayPeriod` and `tonightSummary`](../internal/api/forecast_data.go) select the period and describe tonight. [`current_data.go`](../internal/api/current_data.go) combines them for the Today card.
 
 ## Accuracy
 
@@ -98,7 +106,7 @@ At each issue hour, [the replay](../internal/forecast/hourly_shadow.go) uses the
 
 - [`internal/ingest/forecast.go`](../internal/ingest/forecast.go) - WU forecast fetching (`Fetch5Day`)
 - [`internal/ingest/bom.go`](../internal/ingest/bom.go) - BOM daily and hourly forecast fetching via API
-- [`internal/ingest/openmeteo.go`](../internal/ingest/openmeteo.go) - Open-Meteo shadow forecasts
+- [`internal/ingest/openmeteo.go`](../internal/ingest/openmeteo.go) - Open-Meteo hourly forecasts and UV
 - [`internal/ingest/daily.go`](../internal/ingest/daily.go) - Daily verification job
 - [`internal/forecast/outlook.go`](../internal/forecast/outlook.go) - Daily outlook: per-field source precedence, built once per request
 - [`internal/forecast/todaytemps.go`](../internal/forecast/todaytemps.go) - Today's high and low
