@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/pprof"
+	"os"
 	"sync"
 	"time"
 
@@ -34,6 +35,7 @@ type Server struct {
 	ogImageCache *imagegen.OGImageCache
 	pushEnabled  bool
 	pushLimiter  pushRateLimiter
+	hourly       localHourly
 	now          func() time.Time
 }
 
@@ -62,6 +64,7 @@ func NewServer(store *store.Store, port string, loc *time.Location, airQuality a
 		imageCache:   imagegen.NewCache(imageCacheDir),
 		imageGen:     imageGen,
 		ogImageCache: imagegen.NewOGImageCache(5 * time.Minute),
+		hourly:       localHourly{disabled: os.Getenv("DISABLE_LOCAL_HOURLY") == "1"},
 		now:          time.Now,
 	}
 }

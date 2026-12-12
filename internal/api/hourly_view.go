@@ -265,6 +265,12 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 
 	summary := buildHourlySummary(hasAnyTemp, minTemp, maxTemp, len(wetBlocks) > 0, peakChance, peakAmount)
 	sourceMeta := formatHourlySourceMeta(data.Source, data.FetchedAt, data.Stale)
+	for _, h := range hours {
+		if h.TempSource == localBlend {
+			sourceMeta = "Local blend · Open-Meteo"
+			break
+		}
+	}
 	attrName, attrURL, licenseURL := hourlySourceAttribution(data.Source)
 
 	return HourlyPartialData{

@@ -8,14 +8,16 @@ import (
 	"time"
 )
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+func writeJSON(w http.ResponseWriter, status int, v any) bool {
 	w.Header().Set("Content-Type", "application/json")
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Printf("api: write json response: %v", err)
+		return false
 	}
+	return true
 }
 
 func (s *Server) handleAPICurrent(w http.ResponseWriter, r *http.Request) {
@@ -106,5 +108,7 @@ func (s *Server) handleAPIHourly(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, data)
+	if writeJSON(w, http.StatusOK, data) && r.Method == http.MethodGet {
+		s.recordHourly(data.sample)
+	}
 }

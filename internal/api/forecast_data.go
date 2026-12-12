@@ -203,6 +203,9 @@ func (s *Server) getHourlyForecastData(now time.Time, hours int) (*HourlyForecas
 		}
 	}
 
+	if data.FetchedAt != nil && !data.Stale && !data.FetchedAt.After(now) {
+		s.applyLocalHourly(now.In(s.loc), data, allPoints)
+	}
 	return data, nil
 }
 

@@ -21,6 +21,7 @@ const (
 type WidgetResponse struct {
 	gauge      forecast.Gauge
 	primaryID  string
+	sample     hourlySample
 	Location   string                `json:"location"`
 	UpdatedAt  time.Time             `json:"updated_at"`
 	Condition  WidgetCondition       `json:"condition"`
@@ -187,7 +188,9 @@ func (s *Server) handleAPIWidget(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Cache-Control", "public, max-age=60")
-	writeJSON(w, http.StatusOK, resp)
+	if writeJSON(w, http.StatusOK, resp) && r.Method == http.MethodGet {
+		s.recordHourly(resp.sample)
+	}
 }
 
 func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
@@ -422,9 +425,10 @@ func (s *Server) getWidgetData(hourlyHours int) (*WidgetResponse, error) {
 		})
 	}
 
-	// Hourly forecast (BOM)
+	// Only the HTTP handler records temperatures, not internal Rain Watch reads.
 	if hourly, err := s.getHourlyForecastData(now, hourlyHours); err == nil && hourly != nil {
 		resp.Hourly = hourly.Hours
+		resp.sample = hourly.sample
 	}
 
 	// Multi-day forecast (up to 5 days)
