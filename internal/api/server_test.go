@@ -727,6 +727,44 @@ func TestAccuracyPage_NoData(t *testing.T) {
 	}
 }
 
+func TestAccuracyPageServedPairs(t *testing.T) {
+	s, loc := setupTestStore(t)
+	if err := s.UpsertStation(models.Station{StationID: "IWANDI25", IsPrimary: true, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
+	now := time.Date(2026, 12, 12, 7, 0, 0, 0, loc)
+	srv.SetNowFunc(func() time.Time { return now })
+	for i := 1; i <= 7; i++ {
+		issue := now.AddDate(0, 0, -i)
+		for minute := 120; minute <= 825; minute += 15 {
+			insertObservation(t, s, "IWANDI25", issue.Add(time.Duration(minute)*time.Minute), 20)
+		}
+		var points []store.DisplayedTemperature
+		actual := make(map[time.Time]float64)
+		for lead := 1; lead <= 13; lead++ {
+			target := issue.Add(time.Duration(lead) * time.Hour)
+			points = append(points, store.DisplayedTemperature{Target: target, ECMWF: 16, Displayed: 19, Blended: lead != 1})
+			if lead != 5 || i == 1 {
+				actual[target] = 20
+			}
+		}
+		if err := s.RecordHourly("IWANDI25", issue, points); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordHourlyActuals("IWANDI25", actual); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/accuracy", nil))
+	for _, want := range []string{"78 paired forecasts", "14 checks · 7 days", "64 checks · 7 days", "1.0° avg miss", "ECMWF 4.0°", "Peak checks: 1 at 7 AM, 0 at 2 PM"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
 func TestCurrentPartial_IncludesAirQuality(t *testing.T) {
 	t.Parallel()
 

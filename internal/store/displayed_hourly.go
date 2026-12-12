@@ -1,6 +1,36 @@
 package store
 
-import "time"
+import (
+	"database/sql"
+	"time"
+)
+
+// HourlyCheck keeps both predictions tied to the same station reading.
+type HourlyCheck struct {
+	DisplayedTemperature
+	Issued   time.Time
+	Observed sql.NullFloat64
+}
+
+// HourlyChecks includes pending targets from recent issues for coverage counts.
+func (s *Store) HourlyChecks(station string, start time.Time) ([]HourlyCheck, error) {
+	rows, err := s.db.Query(`SELECT issued_at, target, ecmwf, displayed, blended, observed
+		FROM displayed_hourly_temperatures WHERE station_id = ? AND target >= ?
+		ORDER BY target, issue_hour`, station, start.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var checks []HourlyCheck
+	for rows.Next() {
+		var c HourlyCheck
+		if err := rows.Scan(&c.Issued, &c.Target, &c.ECMWF, &c.Displayed, &c.Blended, &c.Observed); err != nil {
+			return nil, err
+		}
+		checks = append(checks, c)
+	}
+	return checks, rows.Err()
+}
 
 // DisplayedTemperature pairs one served temperature with its raw baseline.
 type DisplayedTemperature struct {

@@ -36,6 +36,7 @@ type Server struct {
 	pushEnabled  bool
 	pushLimiter  pushRateLimiter
 	hourly       localHourly
+	replay       accuracyCache
 	now          func() time.Time
 }
 

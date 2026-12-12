@@ -215,8 +215,15 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Get corrected forecast accuracy stats
-	primaryStation, _ := s.store.GetPrimaryStation()
+	primaryStation, err := s.store.GetPrimaryStation()
+	if err != nil {
+		log.Printf("accuracy station: %v", err)
+	}
 	if primaryStation != nil {
+		data.Station = primaryStation.StationID
+		if err := s.accuracyHourly(data, data.Station, r.URL.Query().Get("source")); err != nil {
+			log.Printf("hourly accuracy: %v", err)
+		}
 		if corrStats, err := s.store.GetCorrectedAccuracyStats(primaryStation.StationID, 30); err != nil {
 			log.Printf("get corrected accuracy stats: %v", err)
 		} else if corrStats.Count > 0 {
@@ -234,7 +241,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	// A source without a verified bias for a day is nil (null in the chart),
 	// not 0, which would read as a perfect forecast.
 	type chartPoint struct {
-		wuMax, wuMin, bomMax, bomMin *float64
+		wuMax, bomMax *float64
 	}
 	chartData := make(map[string]*chartPoint)
 	var dates []string
@@ -252,7 +259,6 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		row := VerificationRow{
 			Date:        dateStr,
 			Source:      accuracySourceLabel(h.Source),
-			Regime:      h.Regime,
 			RegimeBadge: regimeBadge(h.Regime),
 		}
 		if h.ForecastTempMax.Valid {
@@ -277,9 +283,9 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		pt := chartData[dateStr]
 		switch h.Source {
 		case models.SourceWU:
-			pt.wuMax, pt.wuMin = nullFloatPtr(h.BiasTempMax), nullFloatPtr(h.BiasTempMin)
+			pt.wuMax = nullFloatPtr(h.BiasTempMax)
 		case models.SourceBOMDaily:
-			pt.bomMax, pt.bomMin = nullFloatPtr(h.BiasTempMax), nullFloatPtr(h.BiasTempMin)
+			pt.bomMax = nullFloatPtr(h.BiasTempMax)
 		}
 	}
 
@@ -289,11 +295,8 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 		pt := chartData[dateStr]
 		data.ChartLabels = append(data.ChartLabels, dateStr)
 		data.ChartWUMax = append(data.ChartWUMax, pt.wuMax)
-		data.ChartWUMin = append(data.ChartWUMin, pt.wuMin)
 		data.ChartBOMMax = append(data.ChartBOMMax, pt.bomMax)
-		data.ChartBOMMin = append(data.ChartBOMMin, pt.bomMin)
 	}
-	data.UniqueDays = len(dates)
 
 	// Get lead time breakdown (30-day rolling window)
 	biasStats, err := s.store.GetBiasStatsFromVerification(30)
@@ -330,10 +333,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, rs := range regimeStats {
 		data.RegimeStats = append(data.RegimeStats, RegimeRow{
-			Regime:    rs.Regime,
 			Label:     regimeLabel(rs.Regime),
-			Badge:     regimeBadge(rs.Regime),
-			Color:     regimeColor(rs.Regime),
 			WUMAEMax:  rs.WUMAEMax,
 			WUMAEMin:  rs.WUMAEMin,
 			BOMMAEMax: rs.BOMMAEMax,
@@ -357,39 +357,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 				CorrectDry:  rs.CorrectDry,
 				MAEPrecip:   rs.MAEPrecip,
 			}
-			if rs.Hits+rs.Misses > 0 {
-				d.DetectionPct = float64(rs.Hits) / float64(rs.Hits+rs.Misses) * 100
-			}
-			if rs.FalseAlarms+rs.Hits > 0 {
-				d.FalseAlarmPct = float64(rs.FalseAlarms) / float64(rs.FalseAlarms+rs.Hits) * 100
-			}
-			if rs.Days > 0 {
-				d.AccuracyPct = float64(rs.Hits+rs.CorrectDry) / float64(rs.Days) * 100
-			}
-			switch {
-			case d.DetectionPct > 80:
-				d.DetectionClass = "good"
-			case d.DetectionPct > 60:
-				d.DetectionClass = "warn"
-			default:
-				d.DetectionClass = "bad"
-			}
-			switch {
-			case d.FalseAlarmPct < 30:
-				d.FalseAlarmClass = "good"
-			case d.FalseAlarmPct < 50:
-				d.FalseAlarmClass = "warn"
-			default:
-				d.FalseAlarmClass = "bad"
-			}
-			switch {
-			case d.AccuracyPct > 80:
-				d.AccuracyClass = "good"
-			case d.AccuracyPct > 60:
-				d.AccuracyClass = "warn"
-			default:
-				d.AccuracyClass = "bad"
-			}
+			d.Correct = rs.Hits + rs.CorrectDry
 			data.RainStats = append(data.RainStats, d)
 		}
 	}
@@ -581,19 +549,6 @@ func regimeLabel(regime string) string {
 		return "Normal"
 	default:
 		return regime
-	}
-}
-
-func regimeColor(regime string) string {
-	switch regime {
-	case "heatwave":
-		return "#ff7043"
-	case "inversion":
-		return "#4fc3f7"
-	case "clear_calm":
-		return "#4ecdc4"
-	default:
-		return "#888"
 	}
 }
 

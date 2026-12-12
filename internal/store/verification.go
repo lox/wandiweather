@@ -324,7 +324,8 @@ func (s *Store) GetBestLeadVerificationWithRegime(limit int) ([]VerificationWith
 		       ds.regime_heatwave, ds.regime_inversion, ds.regime_clear_calm
 		FROM forecast_verification v
 		JOIN forecasts f ON v.forecast_id = f.id
-		LEFT JOIN daily_summaries ds ON SUBSTR(v.valid_date, 1, 10) = SUBSTR(ds.date, 1, 10)
+		LEFT JOIN daily_summaries ds ON ds.date >= SUBSTR(v.valid_date, 1, 10)
+			AND ds.date < DATE(SUBSTR(v.valid_date, 1, 10), '+1 day')
 		LEFT JOIN stations st ON ds.station_id = st.station_id AND st.is_primary = 1
 		WHERE v.bias_temp_max IS NOT NULL 
 		  AND f.source IN ('wu', '`+models.SourceBOMDaily+`')
@@ -400,7 +401,8 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 			COUNT(*) as count
 		FROM forecast_verification v
 		JOIN forecasts f ON v.forecast_id = f.id
-		LEFT JOIN daily_summaries ds ON SUBSTR(v.valid_date, 1, 10) = SUBSTR(ds.date, 1, 10)
+		LEFT JOIN daily_summaries ds ON ds.date >= SUBSTR(v.valid_date, 1, 10)
+			AND ds.date < DATE(SUBSTR(v.valid_date, 1, 10), '+1 day')
 		LEFT JOIN stations st ON ds.station_id = st.station_id AND st.is_primary = 1
 		WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 		  AND v.bias_temp_max IS NOT NULL
@@ -458,8 +460,10 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 
 func (s *Store) GetRainVerificationStats(windowDays int) ([]RainVerificationStats, error) {
 	cutoff := time.Now().In(s.loc).AddDate(0, 0, -windowDays).Format("2006-01-02")
+	// Group only after filtering. Otherwise SQLite can scan all verifications
+	// for each forecast in source order to avoid sorting the small result.
 	rows, err := s.db.Query(`
-		WITH scored AS (
+		WITH scored AS MATERIALIZED (
 			SELECT
 				f.source,
 				v.actual_precip,
@@ -510,11 +514,18 @@ func (s *Store) GetRainVerificationStats(windowDays int) ([]RainVerificationStat
 
 // CorrectedAccuracyStats holds accuracy stats for corrected forecasts.
 type CorrectedAccuracyStats struct {
+	History    []DisplayedDay
 	Count      int
 	AvgMaxBias sql.NullFloat64
 	AvgMinBias sql.NullFloat64
 	MAEMax     sql.NullFloat64
 	MAEMin     sql.NullFloat64
+}
+
+type DisplayedDay struct {
+	Date                             string
+	Lead                             int
+	High, Low, ActualHigh, ActualLow float64
 }
 
 // GetCorrectedAccuracyStats returns accuracy statistics for displayed (corrected) forecasts
@@ -524,7 +535,7 @@ type CorrectedAccuracyStats struct {
 // accuracy metrics.
 func (s *Store) GetCorrectedAccuracyStats(stationID string, days int) (*CorrectedAccuracyStats, error) {
 	cutoff := time.Now().In(s.loc).AddDate(0, 0, -days).Format("2006-01-02")
-	row := s.db.QueryRow(`
+	rows, err := s.db.Query(`
 		WITH advance AS (
 			SELECT df.*,
 				ROW_NUMBER() OVER (
@@ -535,12 +546,12 @@ func (s *Store) GetCorrectedAccuracyStats(stationID string, days int) (*Correcte
 			WHERE SUBSTR(df.valid_date, 1, 10) >= ?
 			  AND (df.station_id IS NULL OR df.station_id = ?)
 		)
-		SELECT 
-			COUNT(*) as count,
-			AVG(advance.corrected_temp_max - ds.temp_max) as avg_max_bias,
-			AVG(advance.corrected_temp_min - ds.temp_min) as avg_min_bias,
-			AVG(ABS(advance.corrected_temp_max - ds.temp_max)) as mae_max,
-			AVG(ABS(advance.corrected_temp_min - ds.temp_min)) as mae_min
+		SELECT SUBSTR(advance.valid_date,1,10), advance.day_of_forecast,
+			advance.corrected_temp_max, advance.corrected_temp_min, ds.temp_max, ds.temp_min,
+			AVG(advance.corrected_temp_max - ds.temp_max) OVER (),
+			AVG(advance.corrected_temp_min - ds.temp_min) OVER (),
+			AVG(ABS(advance.corrected_temp_max - ds.temp_max)) OVER (),
+			AVG(ABS(advance.corrected_temp_min - ds.temp_min)) OVER ()
 		FROM advance
 		JOIN daily_summaries ds ON SUBSTR(advance.valid_date, 1, 10) = SUBSTR(ds.date, 1, 10)
 		WHERE advance.rn = 1
@@ -549,12 +560,20 @@ func (s *Store) GetCorrectedAccuracyStats(stationID string, days int) (*Correcte
 			AND advance.corrected_temp_min IS NOT NULL
 			AND ds.temp_max IS NOT NULL
 			AND ds.temp_min IS NOT NULL
+		ORDER BY advance.valid_date DESC
 	`, cutoff, stationID, stationID)
-
-	var stats CorrectedAccuracyStats
-	err := row.Scan(&stats.Count, &stats.AvgMaxBias, &stats.AvgMinBias, &stats.MAEMax, &stats.MAEMin)
 	if err != nil {
 		return nil, err
 	}
-	return &stats, nil
+	defer rows.Close()
+	var stats CorrectedAccuracyStats
+	for rows.Next() {
+		var d DisplayedDay
+		if err := rows.Scan(&d.Date, &d.Lead, &d.High, &d.Low, &d.ActualHigh, &d.ActualLow, &stats.AvgMaxBias, &stats.AvgMinBias, &stats.MAEMax, &stats.MAEMin); err != nil {
+			return nil, err
+		}
+		stats.History = append(stats.History, d)
+	}
+	stats.Count = len(stats.History)
+	return &stats, rows.Err()
 }
