@@ -250,6 +250,7 @@ func (s *Server) getWidgetData(hourlyHours int, localTemps bool) (*WidgetRespons
 
 	// Current observations
 	wc := WidgetCurrent{
+		Temp:           current.DisplayTemp(),
 		FeelsLike:      current.FeelsLike,
 		TempChangeRate: current.TempChangeRate,
 		WindDir:        current.WindDirCompass,
@@ -261,10 +262,6 @@ func (s *Server) getWidgetData(hourlyHours int, localTemps bool) (*WidgetRespons
 	}
 	if current.Primary != nil {
 		obs := current.Primary
-		if obs.Temp.Valid {
-			v := obs.Temp.Float64
-			wc.Temp = &v
-		}
 		if obs.Humidity.Valid {
 			v := obs.Humidity.Int64
 			wc.Humidity = &v
@@ -297,10 +294,6 @@ func (s *Server) getWidgetData(hourlyHours int, localTemps bool) (*WidgetRespons
 			v := obs.PrecipTotal.Float64
 			wc.PrecipToday = &v
 		}
-	}
-	if wc.Temp == nil && wc.ValleyTemp != nil {
-		v := *wc.ValleyTemp
-		wc.Temp = &v
 	}
 	if current.TodayStats != nil && current.TodayStats.HasRain {
 		v := current.TodayStats.RainTotal

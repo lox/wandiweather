@@ -4,14 +4,14 @@
     </a>
     <div class="topbar-title" aria-hidden="true">
         <strong>Wandiligong</strong>
-        <span>{{if .HasValleyTemp}}{{printf "%.0f" .ValleyTemp}}°{{else}}—°{{end}}{{if .ConditionLabel}} · {{.ConditionLabel}}{{end}}</span>
+        <span>{{with .DisplayTemp}}{{printf "%.0f" (deref .)}}°{{else}}—°{{end}}{{if .ConditionLabel}} · {{.ConditionLabel}}{{end}}</span>
     </div>
     <a class="glass-btn" href="/accuracy">Accuracy</a>
 </div>
 
 <section class="hero" id="hero">
     <h1 class="hero-loc">Wandiligong{{if gt .PrimaryElev 0.0}} <span>{{printf "%.0f" .PrimaryElev}}m</span>{{end}}</h1>
-    <div class="temp-now">{{if .HasValleyTemp}}{{printf "%.0f" .ValleyTemp}}{{else}}—{{end}}<span class="unit">°</span></div>
+    <div class="temp-now">{{with .DisplayTemp}}{{printf "%.0f" (deref .)}}{{else}}—{{end}}<span class="unit">°</span></div>
     {{if .ConditionLabel}}<div class="hero-cond-main">{{.ConditionLabel}}</div>{{end}}
     <div class="hero-line">
         {{if .TodayForecast}}H {{printf "%.0f" .TodayForecast.TempMax}}° · L {{printf "%.0f" .TodayForecast.TempMin}}°{{end}}{{if .TempChangeRate}}{{if .TodayForecast}} · {{end}}{{if gt (deref .TempChangeRate) 0.0}}rising{{else}}falling{{end}} {{printf "%.1f" (abs (deref .TempChangeRate))}}°/hr{{end}}

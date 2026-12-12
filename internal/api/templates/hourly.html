@@ -5,8 +5,11 @@
         <span class="card-meta"{{if .Stale}} style="color: color-mix(in srgb, #b45309 85%, var(--text)); font-weight: 600;"{{end}}>{{.SourceMeta}}</span>
     </div>
     <div class="hourly-readout" aria-live="polite">{{.SummaryReadout}}</div>
+    {{if .ObservedPath}}
+    <div class="hourly-key"><span>Observed</span><span>Forecast</span>{{if .LastReading}}Last reading {{.LastReading}}{{end}}</div>
+    {{end}}
     <div class="hourly-chart-wrap">
-        <svg class="hourly-svg" viewBox="{{.ViewBox}}" role="img" aria-label="{{.Title}} temperature and 3-hour rain forecast" preserveAspectRatio="xMidYMid meet">
+        <svg class="hourly-svg" viewBox="{{.ViewBox}}" role="group" aria-label="{{if .ObservedPath}}Past six hours of observations, {{end}}hourly temperature and 3-hour rain forecast" preserveAspectRatio="xMidYMid meet">
             <defs>
                 <linearGradient id="hourly-temp-fill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stop-color="var(--accent-alt)" stop-opacity="0.28"></stop>
@@ -29,6 +32,10 @@
 
             <line class="hourly-baseline" x1="14" y1="{{printf "%.1f" .RainBaselineY}}" x2="426" y2="{{printf "%.1f" .RainBaselineY}}"></line>
 
+            {{if .ObservedPath}}
+            <line class="hourly-now" x1="{{.NowX}}" x2="{{.NowX}}" y1="16" y2="{{.RainBaselineY}}"></line>
+            <path class="hourly-observed" d="{{.ObservedPath}}"></path>
+            {{end}}
             {{if .TempAreaPath}}
             <path class="hourly-temp-area" d="{{.TempAreaPath}}"></path>
             {{end}}
@@ -37,8 +44,8 @@
             {{end}}
 
             {{range .Points}}
-            {{if .HasTemp}}
-            <circle class="hourly-dot{{if .IsCurrent}} is-current{{end}}" data-idx="{{.Index}}" cx="{{printf "%.1f" .X}}" cy="{{printf "%.1f" .TempY}}" r="{{if .IsCurrent}}3.6{{else}}2.1{{end}}"></circle>
+            {{if .IsCurrent}}
+            <circle class="hourly-dot is-current" cx="{{.X}}" cy="{{.TempY}}" r="5"></circle>
             {{end}}
             {{end}}
 
@@ -47,14 +54,19 @@
             {{end}}
 
             {{range .AxisTicks}}
-            <text class="hourly-axis-label{{if .IsDayBreak}} is-day{{end}}" x="{{printf "%.1f" .X}}" y="{{printf "%.0f" $.AxisLabelY}}" text-anchor="{{.Anchor}}">{{.Label}}</text>
+            <text class="hourly-axis-label{{if .IsDayBreak}} is-day{{end}}" x="{{printf "%.1f" .X}}" y="{{printf "%.0f" $.AxisLabelY}}" text-anchor="middle">{{.Label}}</text>
             {{end}}
 
             <line class="hourly-scrub-line" x1="0" y1="16" x2="0" y2="{{printf "%.1f" .RainBaselineY}}"></line>
             <circle class="hourly-scrub-dot" cx="0" cy="0" r="4.4"></circle>
 
             {{range .Points}}
-            <rect class="hourly-hit" tabindex="0" role="button" aria-label="{{.Readout}}" data-idx="{{.Index}}" data-x="{{printf "%.1f" .X}}" data-y="{{printf "%.1f" .TempY}}" data-has-temp="{{if .HasTemp}}1{{else}}0{{end}}" data-block="{{.BlockIndex}}" data-readout="{{.Readout}}" x="{{printf "%.1f" .SlotX}}" y="0" width="{{printf "%.1f" .SlotWidth}}" height="{{printf "%.0f" $.ViewHeight}}"></rect>
+            <rect class="hourly-hit" tabindex="{{if eq .Index $.FocusIndex}}0{{else}}-1{{end}}" role="button" aria-label="{{.Readout}}" data-x="{{.X}}" data-y="{{.TempY}}" data-has-temp="{{if .HasTemp}}1{{else}}0{{end}}" data-block="{{.BlockIndex}}" data-readout="{{.Readout}}" x="{{.SlotX}}" y="0" width="{{.SlotWidth}}" height="{{$.ViewHeight}}"></rect>
+            {{end}}
+            {{range .RainBlocks}}
+            {{if gt .BarHeight 0.0}}
+            <rect class="hourly-rain-hit" aria-hidden="true" data-block="{{.Index}}" data-readout="{{.Readout}}" x="{{.X}}" width="{{.Width}}" y="138" height="48"></rect>
+            {{end}}
             {{end}}
         </svg>
     </div>
