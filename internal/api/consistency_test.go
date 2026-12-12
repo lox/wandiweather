@@ -37,6 +37,10 @@ func TestRainBetweenGaugeTips(t *testing.T) {
 			t.Fatal(err)
 		}
 		headline := apns.BuildContentState(apns.EventKindRain, snap, now).Headline
+		status := getJSON(t, s, "/api/push/status?device_id=pin&content=1")
+		if pin := field(status, "watches", "rain", "content_state", "headline"); pin != headline {
+			t.Errorf("pin %v, APNs %q", pin, headline)
+		}
 		wet := age == 15*time.Minute
 		want := "Rain has eased"
 		if wet {

@@ -9,9 +9,33 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lox/wandiweather/internal/emergency"
 	"github.com/lox/wandiweather/internal/store"
 	_ "modernc.org/sqlite"
 )
+
+func TestWatchContentUsesDeviceRadiusAndSeverity(t *testing.T) {
+	now := time.Now().UTC()
+	s := seedScenario(t, scenarios[0], now, now)
+	for _, a := range []emergency.Alert{
+		{ID: "1", Name: "Advice", Location: "Bright", Severity: emergency.SeverityAdvice, Distance: 20},
+		{ID: "2", Name: "Information", Location: "Wandi", Severity: emergency.SeverityAdvice + 1, Distance: 1},
+	} {
+		if err := s.store.UpsertAlert(a, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, radius := range map[string]float64{"near": 15, "far": 25} {
+		if err := s.store.UpsertPushDevice(store.PushDevice{DeviceID: id, EmergencyEnabled: true, EmergencyRadiusKM: radius, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		v := getJSON(t, s, "/api/push/status?content=1&device_id="+id)
+		watch := field(v, "watches", "emergency")
+		if field(watch, "trigger_holds") != (id == "far") || (field(watch, "content_state", "headline") == "Advice · Bright") != (id == "far") {
+			t.Fatalf("%s: %v", id, watch)
+		}
+	}
+}
 
 func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:?_pragma=foreign_keys(1)")

@@ -114,16 +114,8 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(decoded.rainWindows.count, 1)
         XCTAssertEqual(decoded.rainWindows.first?.amountDisplay, "2–5mm")
 
-        // Urgent VicEmergency alert takes top pill priority and drives recommended Live Activity.
+        // Urgent VicEmergency alerts take top pill priority.
         XCTAssertEqual(decoded.statusPills.first?.tone, .emergency)
-        XCTAssertEqual(decoded.recommendedLiveActivityKind, .emergency)
-
-        let (_, rainState) = decoded.liveActivityPayload(for: .rain)
-        XCTAssertTrue(rainState.headline.contains("2.2 mm/h"))
-        XCTAssertEqual(rainState.secondaryMetricValue, "6.4mm")
-
-        let (_, invState) = decoded.liveActivityPayload(for: .inversion)
-        XCTAssertEqual(invState.subtitle, "Wandi floor 12.5° vs Smoko 15.4° (464 m)")
         XCTAssertEqual(decoded.inversion?.elevationTiers.map(\.id), ["valley_floor", "upper"])
         XCTAssertEqual(decoded.inversion?.elevationTiers.first?.elevationLabel, "386m")
         XCTAssertEqual(decoded.inversion?.elevationTiers.last?.title, "Smoko")
@@ -134,7 +126,6 @@ final class WandiWeatherTests: XCTestCase {
         let sample = WidgetResponse.sample
         XCTAssertEqual(sample.rainWindows.count, 4)
         XCTAssertEqual(sample.nextWetWindow?.chance, 65)
-        XCTAssertEqual(sample.recommendedLiveActivityKind, .rain)
         XCTAssertTrue(sample.statusPills.contains(where: { $0.tone == .inversion }))
         XCTAssertEqual(sample.inversion?.elevationTiers.map(\.id), ["valley_floor", "upper"])
         // Reference-tier IWANDI23 is excluded from valley floor elevation averaging: avg(386, 313) = 350m.
@@ -339,15 +330,18 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertTrue(decoded.isAPNSLive)
         XCTAssertEqual(decoded.updatedAtUnix, 1795858800)
 
-        let sample = WidgetResponse.sample
-        let (_, emergencyState) = sample.liveActivityPayload(for: .emergency)
-        XCTAssertNil(emergencyState.scaleLabel)
-        XCTAssertNil(emergencyState.scaleFraction)
-
-        let (_, inversionState) = sample.liveActivityPayload(for: .inversion)
-        XCTAssertNil(inversionState.scaleLabel)
-        XCTAssertTrue(inversionState.subtitle.contains("Smoko"))
-        XCTAssertFalse(inversionState.subtitle.contains("Harrietville"))
+        let response = """
+        {"activities":{"rain":"active"},"instances":{"rain":"B"},"recommended":"",
+         "watches":{"rain":{"trigger_holds":false,"content_state":\(goJSON)}}}
+        """
+        let status = try JSONDecoder().decode(LiveActivityStatus.self, from: Data(response.utf8))
+        XCTAssertEqual(status.watches?["rain"]?.content_state, decoded)
+        XCTAssertFalse(status.ended(.init(eventKind: .rain, instanceID: "B")))
+        XCTAssertTrue(status.ended(.init(eventKind: .rain, instanceID: "A")))
+        XCTAssertFalse(status.ended(.init(eventKind: .smoke, instanceID: "C")))
+        let legacy = try JSONDecoder().decode(LiveActivityStatus.self, from: Data(#"{"activities":{"rain":"ended"}}"#.utf8))
+        XCTAssertTrue(legacy.ended(.init(eventKind: .rain)))
+        XCTAssertFalse(legacy.ended(.init(eventKind: .rain, instanceID: "B")))
 
         // Compact trailing text keeps Dynamic Island single-line and prefers TFB/abbreviations.
         XCTAssertEqual(decoded.compactTrailingText, "4.2mm/h")
@@ -365,43 +359,6 @@ final class WandiWeatherTests: XCTestCase {
             sfSymbol: "flame.fill", accentHex: "#ef4444", updatedAtUnix: 1795858800
         )
         XCTAssertEqual(fireTFB.compactTrailingText, "TFB")
-
-        // Rain expected but not falling: say when, and how likely.
-        let rainDiffJSON = """
-        {
-          "location": "Wandiligong",
-          "updated_at": "2026-11-29T16:30:00+11:00",
-          "condition": {
-            "key": "cloudy_day_clear", "base": "cloudy", "time_of_day": "day",
-            "smoke": "clear", "label": "Cloudy", "is_night": false, "sf_symbol": "cloud.fill"
-          },
-          "palette": {
-            "background": "#eaeff4", "card": "#fafcfe", "card_border": "#d0dce8",
-            "text": "#161f2a", "text_muted": "#4d5f72", "accent": "#1d63b8", "accent_alt": "#b45309"
-          },
-          "image_url": "/weather-image",
-          "current": { "temp": 22.0, "precip_rate": 0.0, "precip_today": 1.9, "is_raining": false },
-          "today": { "precip_chance": 48, "precip_display": "1–3mm", "narrative": "Passing showers", "nowcast_applied": false },
-          "alerts": [],
-          "hourly": [
-            { "time": "2026-11-29T17:00:00+11:00", "is_night": false, "temp": 21.0, "precip_chance": 30, "precip_min": 0, "precip_max": 1, "precip_window_hours": 3 }
-          ],
-          "daily": []
-        }
-        """
-        let rainDiff = try WandiAPIClient.makeDecoder().decode(WidgetResponse.self, from: Data(rainDiffJSON.utf8))
-        let inWindow = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-29T06:30:00Z")) // 5:30 PM AEDT
-        let (_, rainDiffState) = rainDiff.liveActivityPayload(for: .rain, now: inWindow)
-        // The bar shows the upcoming window's chance, not today's, which counts rain already fallen.
-        XCTAssertEqual(rainDiffState.headline, "Rain likely this hour")
-        XCTAssertEqual(rainDiffState.subtitle, "30% chance · 1 mm forecast")
-        XCTAssertEqual(rainDiffState.scaleLabel, "Rain chance 30%")
-        XCTAssertEqual(rainDiffState.compactTrailingText, "30%")
-        // A cached snapshot whose window has ended no longer says "this hour".
-        let (_, expiredState) = rainDiff.liveActivityPayload(for: .rain, now: inWindow.addingTimeInterval(86_400))
-        XCTAssertEqual(expiredState.headline, "Rain Watch")
-        XCTAssertEqual(expiredState.subtitle, "Waiting for station data")
-        XCTAssertNil(expiredState.scaleLabel)
     }
 
     func testWatchPreferencesCyclesThresholdsAndEncodesSnakeCase() throws {

@@ -236,6 +236,7 @@ public actor WandiAPIClient {
         deviceID: String = WidgetSharedStore.deviceID,
         eventKind: WandiWeatherActivityAttributes.EventKind,
         activityToken: String,
+        instanceID: String? = nil,
         origin: String? = nil,
         sandbox: Bool = WandiAPIClient.isAPNSSandbox,
         baseURL: URL = WidgetSharedStore.baseURL
@@ -244,6 +245,7 @@ public actor WandiAPIClient {
             let device_id: String
             let event_kind: String
             let activity_token: String
+            let instance_id: String?
             let origin: String?
             let sandbox: Bool
         }
@@ -254,6 +256,7 @@ public actor WandiAPIClient {
                 device_id: deviceID,
                 event_kind: eventKind.rawValue,
                 activity_token: activityToken,
+                instance_id: instanceID,
                 origin: origin,
                 sandbox: sandbox
             ),
@@ -266,29 +269,32 @@ public actor WandiAPIClient {
     public func liveActivityStatus(
         deviceID: String = WidgetSharedStore.deviceID,
         baseURL: URL = WidgetSharedStore.baseURL
-    ) async -> [String: String]? {
-        struct Status: Decodable { let activities: [String: String] }
+    ) async -> LiveActivityStatus? {
         var components = URLComponents(url: baseURL.appendingPathComponent("api/push/status"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "device_id", value: deviceID)]
+        components.queryItems = [URLQueryItem(name: "device_id", value: deviceID), URLQueryItem(name: "content", value: "1")]
         guard let url = components.url,
               let (data, resp) = try? await session.data(from: url),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return try? JSONDecoder().decode(Status.self, from: data).activities
+        return try? JSONDecoder().decode(LiveActivityStatus.self, from: data)
     }
 
     public func dismissLiveActivity(
         deviceID: String = WidgetSharedStore.deviceID,
         eventKind: WandiWeatherActivityAttributes.EventKind? = nil,
+        instanceID: String? = nil,
+        manual: Bool = false,
         baseURL: URL = WidgetSharedStore.baseURL
     ) async {
         struct Body: Encodable {
             let device_id: String
             let event_kind: String
+            let instance_id: String?
+            let manual: Bool
         }
         struct Ack: Decodable { let ok: Bool }
         _ = await postJSON(
             url: baseURL.appendingPathComponent("api/push/dismiss"),
-            body: Body(device_id: deviceID, event_kind: eventKind?.rawValue ?? ""),
+            body: Body(device_id: deviceID, event_kind: eventKind?.rawValue ?? "", instance_id: instanceID, manual: manual),
             responseType: Ack.self
         )
     }

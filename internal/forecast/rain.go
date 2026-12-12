@@ -1,6 +1,9 @@
 package forecast
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 const (
 	LightRainRateMMH = 2.5 // exclusive upper bound
@@ -44,7 +47,10 @@ func (g Gauge) RainNow(now time.Time) (float64, bool) {
 	if g.instant() > 0 || (g.LastRainAt != nil && now.Sub(*g.LastRainAt) <= 15*time.Minute) {
 		rate := g.instant()
 		if g.RecentRainMM != nil {
-			rate = max(rate, (*g.RecentRainMM-g.UndatedMM)/RecentRainWindow.Hours())
+			// Subtracting cumulative gauge totals can put 7.6 just below the
+			// heavy band. Remove floating-point noise well below gauge resolution.
+			mm := math.Round((*g.RecentRainMM-g.UndatedMM)*1e6) / 1e6
+			rate = max(rate, mm/RecentRainWindow.Hours())
 		}
 		return rate, true
 	}

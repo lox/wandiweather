@@ -19,8 +19,9 @@ const (
 
 // Attributes mirrors Swift's WandiWeatherActivityAttributes for APNs push-to-start.
 type Attributes struct {
-	Location  string `json:"location"`
-	EventKind string `json:"eventKind"`
+	InstanceID string `json:"instanceID"`
+	Location   string `json:"location"`
+	EventKind  string `json:"eventKind"`
 }
 
 // ContentState mirrors Swift's WandiWeatherActivityAttributes.ContentState 1:1.
@@ -138,8 +139,9 @@ func MarshalStartPayload(now time.Time, kind string, location string, state Cont
 			StaleDate:      now.UTC().Add(30 * time.Minute).Unix(),
 			AttributesType: "WandiWeatherActivityAttributes",
 			Attributes: &Attributes{
-				Location:  location,
-				EventKind: kind,
+				InstanceID: now.UTC().Format(time.RFC3339Nano),
+				Location:   location,
+				EventKind:  kind,
 			},
 			ContentState: state,
 			Alert: &apnsAlert{
@@ -191,11 +193,21 @@ func BuildContentState(kind string, snap WeatherSnapshot, now time.Time) Content
 		tempText = fmt.Sprintf("%.0f°", math.Round(*snap.ValleyTemp))
 	}
 
+	waiting := func(symbol, accent string) ContentState {
+		return ContentState{
+			TempText: tempText, Headline: eventTitle(kind), Subtitle: "Waiting for station data",
+			PrimaryMetricValue: "–", SecondaryMetricValue: "–", SFSymbol: symbol,
+			AccentHex: accent, UpdatedAtUnix: ts.Unix(), Source: "apns",
+		}
+	}
 	switch kind {
 	case EventKindRain:
 		return rainContentState(snap, now, tempText, ts)
 
 	case EventKindSmoke:
+		if !snap.HasAirQuality {
+			return waiting("smoke.fill", "#fb923c")
+		}
 		cat := snap.AQICategory
 		if cat == "" {
 			cat = "Clear"
@@ -265,6 +277,11 @@ func BuildContentState(kind string, snap WeatherSnapshot, now time.Time) Content
 			}
 		}
 		rating := titleRating(snap.FireDangerRating)
+		if rating == "" && !snap.TotalFireBan {
+			state := waiting("exclamationmark.triangle.fill", "#ef4444")
+			state.Subtitle = "Waiting for fire danger data"
+			return state
+		}
 		district := snap.FireDistrict
 		if district == "" {
 			district = "North East"
@@ -273,6 +290,9 @@ func BuildContentState(kind string, snap WeatherSnapshot, now time.Time) Content
 		tfbVal := "No"
 		if snap.TotalFireBan {
 			headline = "Total Fire Ban · " + rating
+			if rating == "" {
+				headline, rating = "Total Fire Ban", "–"
+			}
 			tfbVal = "YES"
 		}
 		return ContentState{
@@ -290,6 +310,9 @@ func BuildContentState(kind string, snap WeatherSnapshot, now time.Time) Content
 		}
 
 	default: // inversion / frost
+		if !snap.HasInversion && snap.ValleyTemp == nil && snap.Temp == nil {
+			return waiting("snowflake", "#818cf8")
+		}
 		valley := snap.ValleyAvg
 		if !snap.HasInversion {
 			if snap.ValleyTemp != nil {
@@ -352,7 +375,7 @@ func eventTitle(kind string) string {
 func titleRating(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "Moderate"
+		return ""
 	}
 	lower := strings.ToLower(raw)
 	return strings.ToUpper(lower[:1]) + lower[1:]

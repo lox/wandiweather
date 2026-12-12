@@ -662,6 +662,56 @@ func TestStartingActivityWithoutTokenEndsWhenRainClearsAndRecordsIt(t *testing.T
 	}
 }
 
+func TestReplacementWatchRejectsLateCallbacksAndWaitsForRotation(t *testing.T) {
+	st := openTestStore(t)
+	now := time.Date(2026, 12, 6, 16, 27, 0, 123456789, time.UTC)
+	registerRainDevice(t, st, now)
+	sender := &fakeSender{}
+	eval := NewEvaluator(st, sender)
+	eval.now = func() time.Time { return now }
+	tick := func(after time.Duration) {
+		t.Helper()
+		now = now.Add(after)
+		if err := eval.Evaluate(context.Background(), lightRainSnap(now, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	callback := func(at time.Time, token string) {
+		t.Helper()
+		if err := st.UpdateStartedActivity("lox-iphone", EventKindRain, at, token, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := now
+	tick(0)
+	callback(first, "")
+	tick(2 * time.Hour)
+	second := now
+	callback(first, "old")
+	if rows, err := st.ListLiveActivitiesForDevice("lox-iphone"); err != nil || len(rows) != 1 || rows[0].State != "starting" || rows[0].ActivityToken != "" {
+		t.Fatalf("old token claimed replacement: %v %v", rows, err)
+	}
+	callback(first, "")
+	callback(second, "new")
+	sender.err = ErrInvalidToken
+	tick(5 * time.Minute)
+	sender.err = nil
+	callback(second, "rotated")
+	tick(5 * time.Minute)
+	if len(sender.pushes) != 3 || sender.pushes[2].token != "rotated" || sender.pushes[2].event != "update" {
+		t.Fatalf("replacement did not get the update: %+v", sender.pushes)
+	}
+	sender.err = ErrInvalidToken
+	tick(5 * time.Minute)
+	sender.err = nil
+	callback(second, "rotated") // same token must not extend the wait
+	tick(10 * time.Minute)
+	rows, err := st.ListLiveActivitiesForDevice("lox-iphone")
+	if err != nil || len(rows) != 1 || rows[0].State != "ended" {
+		t.Fatalf("rejected token blocked the next watch: %v %v", rows, err)
+	}
+}
+
 func TestStartPayloadRequestsUpdateToken(t *testing.T) {
 	b, err := MarshalStartPayload(time.Unix(0, 0), EventKindRain, "", ContentState{})
 	if err != nil {
