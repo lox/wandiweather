@@ -535,7 +535,7 @@ public struct LiveActivityBannerView: View {
                 Spacer(minLength: 4)
 
                 if showDismissButton {
-                    Button(intent: DismissLiveActivityIntent(eventKind: attributes.eventKind)) {
+                    Button(intent: DismissLiveActivityIntent(attributes: attributes)) {
                         Text("Dismiss")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white)

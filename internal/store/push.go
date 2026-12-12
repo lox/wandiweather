@@ -436,13 +436,17 @@ func (s *Store) ClearLiveActivityClearSince(deviceID, eventKind, expectedToken s
 
 // EndLiveActivityIfTokenMatches transitions an active row to 'ended' only when
 // its token still matches expectedToken, preventing stale workers from clobbering a new token.
-func (s *Store) EndLiveActivityIfTokenMatches(deviceID, eventKind, expectedToken string, endedAt time.Time) error {
-	_, err := s.db.Exec(`
+func (s *Store) EndLiveActivityIfTokenMatches(deviceID, eventKind, expectedToken string, endedAt time.Time) (bool, error) {
+	result, err := s.db.Exec(`
 		UPDATE live_activities
 		SET state = 'ended', activity_token = '', condition_clear_since = NULL, ended_at = ?
 		WHERE device_id = ? AND event_kind = ? AND state != 'ended' AND activity_token = ?
 	`, endedAt.UTC(), deviceID, eventKind, expectedToken)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
 }
 
 // RejectActivityToken leaves the clear timer and start identity intact while
@@ -559,9 +563,7 @@ func (s *Store) SetLiveActivityToken(deviceID, eventKind, token, explicitOrigin 
 
 // DismissManualActivity cannot clear an automatic replacement that has not reached the phone yet.
 func (s *Store) DismissManualActivity(deviceID, kind string, now time.Time) error {
-	_, err := s.db.Exec(`UPDATE live_activities SET state='ended', ended_at=?, activity_token='', condition_clear_since=NULL
-		WHERE device_id=? AND event_kind=? AND origin='manual' AND state!='ended'`, now.UTC(), deviceID, kind)
-	return err
+	return s.recordDismissal(deviceID, kind, "manual", now)
 }
 
 // MarkLiveActivityDismissed records a user dismissal so the server stops
@@ -579,16 +581,21 @@ func (s *Store) MarkLiveActivityDismissed(deviceID, eventKind string, now time.T
 		`, now.UTC(), deviceID)
 		return err
 	}
+	return s.recordDismissal(deviceID, eventKind, "auto", now)
+}
+
+func (s *Store) recordDismissal(deviceID, eventKind, origin string, now time.Time) error {
 	_, err := s.db.Exec(`
 		INSERT INTO live_activities (device_id, event_kind, activity_token, origin, state, started_at, ended_at)
-		SELECT ?, ?, '', 'auto', 'ended', ?, ?
+		SELECT ?, ?, '', ?, 'ended', ?, ?
 		WHERE EXISTS (SELECT 1 FROM push_devices WHERE device_id = ?)
 		ON CONFLICT(device_id, event_kind) DO UPDATE SET
 			state = 'ended',
 			activity_token = '',
 			ended_at = excluded.ended_at,
 			condition_clear_since = NULL
-	`, deviceID, eventKind, now.UTC(), now.UTC(), deviceID)
+		WHERE excluded.origin != 'manual' OR origin = 'manual' OR state = 'ended'
+	`, deviceID, eventKind, origin, now.UTC(), now.UTC(), deviceID)
 	return err
 }
 

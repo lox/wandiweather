@@ -10,22 +10,26 @@ public struct DismissLiveActivityIntent: LiveActivityIntent {
     @Parameter(title: "Event Kind")
     public var eventKind: String
 
+    @Parameter(title: "Watch Instance")
+    public var instanceID: String?
+
     public init() {
         self.eventKind = ""
     }
 
-    public init(eventKind: WandiWeatherActivityAttributes.EventKind) {
-        self.eventKind = eventKind.rawValue
+    public init(attributes: WandiWeatherActivityAttributes) {
+        self.eventKind = attributes.eventKind.rawValue
+        self.instanceID = attributes.instanceID
     }
 
     public func perform() async throws -> some IntentResult {
-        let targetKind = WandiWeatherActivityAttributes.EventKind(rawValue: eventKind)
+        guard let targetKind = WandiWeatherActivityAttributes.EventKind(rawValue: eventKind) else { return .result() }
         for activity in Activity<WandiWeatherActivityAttributes>.activities {
-            if targetKind == nil || activity.attributes.eventKind == targetKind {
-                await activity.end(nil, dismissalPolicy: .immediate)
-            }
+            guard activity.attributes.eventKind == targetKind, activity.attributes.instanceID == instanceID else { continue }
+            let manual = WidgetSharedStore.manualActivityIDs.contains(activity.id)
+            await activity.end(nil, dismissalPolicy: .immediate)
+            await WandiAPIClient.shared.dismissLiveActivity(eventKind: targetKind, instanceID: instanceID, manual: manual)
         }
-        await WandiAPIClient.shared.dismissLiveActivity(eventKind: targetKind)
         return .result()
     }
 }

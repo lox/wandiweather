@@ -246,6 +246,7 @@ final class WeatherStore {
         guard let status = await WandiAPIClient.shared.liveActivityStatus(),
               let state = status.watches?[kind.rawValue]?.content_state else {
             statusMessage = "Connect to WandiWeather to pin a live watch."
+            selectedTab = .watches
             return
         }
         watchRequest += 1

@@ -126,14 +126,17 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 			continue
 		}
 		if rec.TokenRejectedAt != nil && now.Sub(*rec.TokenRejectedAt) >= 10*time.Minute {
-			if err := e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, kind, rec.ActivityToken, now); err != nil {
+			ended, err := e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, kind, rec.ActivityToken, now)
+			if err != nil || !ended {
 				return err
 			}
 			delete(live, kind)
 			continue
 		}
 		if now.Sub(rec.StartedAt) >= e.MaxActivityAge {
-			e.sendEnd(ctx, dev, rec, devSnap, now)
+			if ended, err := e.sendEnd(ctx, dev, rec, devSnap, now); err != nil || !ended {
+				return err
+			}
 			delete(live, kind)
 			continue
 		}
@@ -147,7 +150,9 @@ func (e *Evaluator) evaluateDevice(ctx context.Context, dev store.PushDevice, sn
 					continue
 				}
 				if now.Sub(*rec.ConditionClearSince) >= e.ClearHysteresis {
-					e.sendEnd(ctx, dev, rec, devSnap, now)
+					if ended, err := e.sendEnd(ctx, dev, rec, devSnap, now); err != nil || !ended {
+						return err
+					}
 					delete(live, kind)
 					continue
 				}
@@ -233,7 +238,7 @@ func (e *Evaluator) sendUpdate(ctx context.Context, dev store.PushDevice, rec st
 	_ = e.store.RecordLiveActivityPush(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
 }
 
-func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec store.LiveActivityRecord, snap WeatherSnapshot, now time.Time) {
+func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec store.LiveActivityRecord, snap WeatherSnapshot, now time.Time) (bool, error) {
 	if rec.ActivityToken == "" {
 		// iOS never reported this push-started activity's token, so the phone
 		// keeps showing it until iOS's own 8-hour limit. Record it for diagnosis.
@@ -250,7 +255,7 @@ func (e *Evaluator) sendEnd(ctx context.Context, dev store.PushDevice, rec store
 			}
 		}
 	}
-	_ = e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
+	return e.store.EndLiveActivityIfTokenMatches(dev.DeviceID, rec.EventKind, rec.ActivityToken, now)
 }
 
 func (e *Evaluator) recordFailure(deviceID, event, kind string, err error, now time.Time) {
