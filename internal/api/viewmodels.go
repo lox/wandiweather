@@ -45,6 +45,17 @@ type CurrentData struct {
 	HasAirWarning  bool                      `json:"-"`
 }
 
+// DisplayTemp keeps the web header and widget on the same station as the hourly trace.
+func (c *CurrentData) DisplayTemp() *float64 {
+	if c.Primary != nil && c.Primary.Temp.Valid {
+		return &c.Primary.Temp.Float64
+	}
+	if c.HasValleyTemp {
+		return &c.ValleyTemp
+	}
+	return nil
+}
+
 // MoonData contains moon phase information for display.
 type MoonData struct {
 	Phase        string // e.g., "Waxing Gibbous"

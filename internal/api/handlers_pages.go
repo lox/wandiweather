@@ -10,6 +10,7 @@ import (
 
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/models"
+	"github.com/lox/wandiweather/internal/store"
 )
 
 func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) bool {
@@ -175,12 +176,22 @@ func (s *Server) handleForecastPartial(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHourlyPartial(w http.ResponseWriter, r *http.Request) {
-	hourly, err := s.getHourlyForecastData(s.nowTime(), defaultHourlyForecastHours, true)
+	now := s.nowTime().In(s.loc)
+	// Keep the enclosing hour for rain, plus the next 24 forecast temperatures.
+	hourly, err := s.getHourlyForecastData(now, defaultHourlyForecastHours+1, true)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	view := buildHourlyPartialData(hourly)
+	var history []store.TemperatureReading
+	primary, err := s.store.GetPrimaryStation()
+	if err == nil && primary != nil && primary.Active {
+		history, err = s.store.TemperatureReadings(primary.StationID, now.Add(-hourlyHistory), now.Add(time.Nanosecond))
+	}
+	if err != nil {
+		log.Printf("hourly history: %v", err)
+	}
+	view := buildHourlyPartialData(hourly, now, history)
 	if s.renderTemplate(w, "hourly.html", view) {
 		s.recordHourly(w, r, hourly.sample)
 	}

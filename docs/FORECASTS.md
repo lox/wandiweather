@@ -4,6 +4,8 @@ The hourly curve and daily outlook answer different questions. **Hourly** predic
 
 ## Hourly temperatures
 
+The web card shows six hours of primary station readings before Now. A reading no more than ten minutes old anchors the forecast line. Older readings stop at their timestamps, with a gap before the forecast. The range covers only future hourly temperatures. Rain includes the window already in progress.
+
 The website, app and widgets use the same [local blend](../internal/forecast/hourly.go) through 24 hours ahead. Each model learns its typical error at each Melbourne hour from the last 30 days at `IWANDI25`. For the first four hours, the difference between the latest reading and each corrected curve fades linearly to zero. We average the two estimates and limit the change to ±4°C from ECMWF. Feels-like shifts by the same amount. Rain, wind and humidity stay on ECMWF.
 
 Each hour falls back to raw ECMWF if either run is older than 14 hours, a model value is missing or there are fewer than three paired samples for the hour. Leads under four hours also need a reading no older than ten minutes. `/api/hourly` keeps its base `source`; both it and `/api/widget` mark blended points with `temp_source: "local_blend"`. Set `DISABLE_LOCAL_HOURLY=1` and restart to restore raw ECMWF without stopping the [daily replay](#accuracy).

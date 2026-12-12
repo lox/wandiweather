@@ -493,7 +493,27 @@
             fill: url(#hourly-temp-fill);
             pointer-events: none;
         }
-        .hourly-temp-line {
+        .hourly-card { --observed: color-mix(in srgb, var(--text) 65%, #5684b2); }
+        .hourly-key {
+            display: flex;
+            gap: 5px 12px;
+            flex-wrap: wrap;
+            color: var(--text-muted);
+            font-size: .72rem;
+            margin-bottom: 6px;
+        }
+        .hourly-key span::before {
+            content: '';
+            display: inline-block;
+            width: 16px;
+            border-top: 3px solid var(--observed);
+            border-radius: 2px;
+            vertical-align: middle;
+            margin-right: 5px;
+        }
+        .hourly-key span + span::before { border-color: var(--accent-alt); }
+        .hourly-now { stroke: var(--observed); opacity: .45; }
+        .hourly-observed, .hourly-temp-line {
             fill: none;
             stroke: var(--accent-alt);
             stroke-width: 2.6;
@@ -501,23 +521,23 @@
             stroke-linejoin: round;
             pointer-events: none;
         }
+        .hourly-observed { stroke: var(--observed); }
         .hourly-dot {
-            display: none;
             pointer-events: none;
-        }
-        .hourly-dot.is-current {
-            display: inline;
-            r: 5px;
-            fill: var(--accent-alt);
+            fill: var(--observed);
             stroke: #fff;
             stroke-width: 2;
         }
         .hourly-temp-callout {
-            font-size: 10.5px;
+            font-size: 14px;
             font-weight: 600;
+            paint-order: stroke;
+            stroke: var(--card);
+            stroke-width: 2px;
             fill: var(--text);
             pointer-events: none;
         }
+        .hourly-temp-callout.kind-observed { fill: var(--observed); }
         .hourly-temp-callout.kind-peak {
             fill: var(--accent-alt);
         }
@@ -525,7 +545,7 @@
             fill: var(--accent);
         }
         .hourly-axis-label {
-            font-size: 9.5px;
+            font-size: 12px;
             fill: var(--text-muted);
             pointer-events: none;
         }
@@ -566,13 +586,10 @@
             gap: 0.35rem;
             margin-top: 0.6rem;
             padding-top: 0.6rem;
-            padding-right: 1.25rem;
             border-top: 0.5px solid var(--card-border);
             overflow-x: auto;
             scrollbar-width: none;
             -webkit-overflow-scrolling: touch;
-            -webkit-mask-image: linear-gradient(to right, #000 0%, #000 92%, transparent 100%);
-            mask-image: linear-gradient(to right, #000 0%, #000 92%, transparent 100%);
         }
         .hourly-rain-windows::-webkit-scrollbar {
             display: none;
@@ -586,14 +603,17 @@
             white-space: nowrap;
         }
         .hourly-rain-chip {
-            display: inline-flex;
+            display: grid;
+            grid-template-columns: auto auto;
+            justify-content: center;
+            min-height: 44px;
+            flex: 1 0 auto;
             align-items: center;
-            flex-shrink: 0;
-            gap: 0.3rem;
-            padding: 0.22rem 0.52rem;
-            border-radius: 999px;
+            gap: 2px 4px;
+            padding: 4px 6px;
+            border-radius: 9px;
             border: 0;
-            background: var(--track);
+            background: transparent;
             color: var(--text-muted);
             font: inherit;
             font-size: 0.72rem;
@@ -601,9 +621,8 @@
             cursor: pointer;
             transition: border-color 0.12s ease-out, background 0.12s ease-out;
         }
-        .hourly-rain-chip.has-amount {
-            box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
-        }
+        .hourly-rain-chip:not(.has-amount) .hourly-chip-chance,
+        .hourly-chip-time { grid-column: 1 / -1; }
         .hourly-rain-chip.is-active {
             background: color-mix(in srgb, var(--accent) 24%, transparent);
             color: var(--text);
@@ -1108,6 +1127,22 @@
                 el.classList.toggle('is-active', el.dataset.block === block);
             });
         }
+
+        document.body.addEventListener('keydown', function(e) {
+            if (!e.target.matches('.hourly-hit')) return;
+            var next;
+            if (e.key === 'ArrowLeft') next = e.target.previousElementSibling;
+            if (e.key === 'ArrowRight') next = e.target.nextElementSibling;
+            if (!next?.matches('.hourly-hit')) return;
+            e.preventDefault();
+            next.focus();
+        });
+
+        document.body.addEventListener('pointermove', function(e) {
+            if (e.pointerType !== 'touch' || !e.target.closest('.hourly-svg')) return;
+            var hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('.hourly-hit');
+            if (hit) highlightHourlyPoint(hit.closest('.hourly-card'), hit);
+        });
 
         document.body.addEventListener('pointerover', function(e) {
             if (e.pointerType === 'touch' || !e.target || !e.target.closest) return;

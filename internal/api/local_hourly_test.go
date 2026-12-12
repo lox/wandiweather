@@ -130,3 +130,55 @@ func TestLocalHourlyResponses(t *testing.T) {
 		t.Fatal("used stale UKMO")
 	}
 }
+
+func TestHourlyHistory(t *testing.T) {
+	t.Parallel()
+	st, loc := newMelbourneStore(t)
+	now := time.Date(2026, 12, 12, 20, 30, 0, 0, loc)
+	if err := st.UpsertStation(models.Station{StationID: "IWANDI25", ElevationTier: "valley_floor", Active: true, IsPrimary: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertStation(models.Station{StationID: "IBRIGH180", ElevationTier: "valley_floor", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertObservation(models.Observation{StationID: "IBRIGH180", ObservedAt: now, Temp: sql.NullFloat64{Float64: 26, Valid: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for age, temp := range map[int]float64{361: 42, 240: 39, 235: 38, 9: 21, 4: 20} {
+		if err := st.InsertObservation(models.Observation{StationID: "IWANDI25", ObservedAt: now.Add(-time.Duration(age) * time.Minute), Temp: sql.NullFloat64{Float64: temp, Valid: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hours := make([]omHour, 27)
+	for i := range hours {
+		hours[i].temp = 15
+	}
+	hours[0] = omHour{temp: 40, chance: 70} // Past temperature, still the current rain window.
+	hours[24].temp = 37
+	insertOpenMeteoHours(t, st, now, hours)
+	srv := NewServer(st, "", loc, nil, t.TempDir())
+	srv.SetNowFunc(func() time.Time { return now })
+	card := func() string {
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/hourly", nil))
+		return w.Body.String()
+	}
+	body := card()
+	header := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(header, httptest.NewRequest("GET", "/partials/current", nil))
+	if !strings.Contains(header.Body.String(), `<div class="temp-now">20<span`) || !strings.Contains(header.Body.String(), `<span>20°`) {
+		t.Error("header and top bar should show the station's 20°, not the valley's 23°")
+	}
+	for _, want := range []string{"4:30 PM · 39° · Observed", "8:26 PM · 20° · Observed", "Next 24h · 15°–37° · Rain up to 70%", "Now–11 PM", "Sun 8 PM · 37° · Forecast", `class="hourly-dot is-current"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(body, "42°") || strings.Contains(body, "40°") {
+		t.Error("included an older observation or elapsed forecast")
+	}
+	now = now.Add(15 * time.Minute)
+	if body := card(); !strings.Contains(body, "Last reading 8:26 PM") || strings.Contains(body, "hourly-dot is-current") {
+		t.Error("outage should leave the last reading behind Now")
+	}
+}
