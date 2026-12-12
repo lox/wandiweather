@@ -31,7 +31,7 @@ type Scheduler struct {
 	imageGen             *imagegen.Generator
 	imageCache           *imagegen.Cache
 	imageGenMu           *sync.Mutex // Shared with server to prevent duplicate API calls
-	currentCondition     func() forecast.WeatherCondition
+	currentNow           func() forecast.Now
 	airQualityClient     *ecowitt.Client
 	emergencyClient      *emergency.Client
 	lastLoggedFireDanger string
@@ -68,12 +68,12 @@ func (s *Scheduler) SetEmergencyClient(client *emergency.Client) {
 
 // SetImageGenerator configures the scheduler to pre-generate weather images after forecast ingestion.
 // The mutex should be shared with the HTTP server to coordinate generation and prevent duplicate API calls,
-// and currentCondition should be the server's, so the pre-generated image matches what pages request.
-func (s *Scheduler) SetImageGenerator(gen *imagegen.Generator, cache *imagegen.Cache, mu *sync.Mutex, currentCondition func() forecast.WeatherCondition) {
+// and currentNow should be the server's, so the pre-generated image matches what pages request.
+func (s *Scheduler) SetImageGenerator(gen *imagegen.Generator, cache *imagegen.Cache, mu *sync.Mutex, currentNow func() forecast.Now) {
 	s.imageGen = gen
 	s.imageCache = cache
 	s.imageGenMu = mu
-	s.currentCondition = currentCondition
+	s.currentNow = currentNow
 }
 
 // SetAirQualityClient configures the scheduler to persist Ecowitt WH41 readings.
@@ -384,24 +384,20 @@ func (s *Scheduler) ingestBOMDailyForecasts() {
 // time of day if it isn't cached. Called after forecast ingestion and hourly to
 // handle dawn/day/dusk/night transitions.
 func (s *Scheduler) checkWeatherImage() {
-	if s.imageGen == nil || s.imageCache == nil || s.currentCondition == nil {
+	if s.imageGen == nil || s.imageCache == nil || s.currentNow == nil {
 		return
 	}
 
-	now := time.Now().In(s.loc)
-	tod := forecast.GetTimeOfDay(now)
-	smoke := s.currentSmokeLevel(now)
-	baseCondition := s.currentCondition()
-	condition := forecast.ConditionWithTimeAndSmoke(baseCondition, tod, smoke)
-
-	// Check cache (quick check before spawning goroutine)
-	if _, ok := s.imageCache.Get(condition); ok {
-		log.Printf("scheduler: weather image already cached for %s", condition)
-		return
-	}
-
-	// Generate in background with shared mutex
 	go func() {
+		now := time.Now().In(s.loc)
+		cur := s.currentNow()
+		tod, smoke, baseCondition := cur.TimeOfDay, cur.Smoke, cur.Base
+		condition := cur.Key()
+		if _, ok := s.imageCache.Get(condition); ok {
+			log.Printf("scheduler: weather image already cached for %s", condition)
+			return
+		}
+
 		if s.imageGenMu != nil {
 			s.imageGenMu.Lock()
 			defer s.imageGenMu.Unlock()
@@ -428,17 +424,6 @@ func (s *Scheduler) checkWeatherImage() {
 		}
 		log.Printf("scheduler: cached weather image for %s", condition)
 	}()
-}
-
-func (s *Scheduler) currentSmokeLevel(now time.Time) forecast.SmokeLevel {
-	reading, err := s.store.GetLatestAirQualityReading()
-	if err != nil || reading == nil {
-		return forecast.SmokeClear
-	}
-	if now.Sub(reading.ObservedAt) > time.Hour {
-		return forecast.SmokeClear
-	}
-	return forecast.SmokeLevelFromAirQuality(reading.RealTimeAQI, reading.HasRealTimeAQI, reading.PM25)
 }
 
 func (s *Scheduler) ingestEmergency() {

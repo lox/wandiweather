@@ -80,9 +80,8 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 	// Get current weather condition and time of day
 	loc := s.loc
 	now := s.nowTime().In(loc)
-	tod := forecast.GetTimeOfDay(now)
-	baseCondition := s.CurrentCondition()
-	smoke := s.getCurrentSmokeLevel(now)
+	cur := s.CurrentNow()
+	tod, baseCondition, smoke := cur.TimeOfDay, cur.Base, cur.Smoke
 	hasOverride := false
 
 	// Check for override query param
@@ -272,10 +271,7 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 	ogData.Condition = currentData.ConditionLabel
 
 	// Get current weather image
-	now := s.nowTime().In(s.loc)
-	tod := forecast.GetTimeOfDay(now)
-	smoke := smokeLevelFromReading(currentData.AirQuality)
-	condition := forecast.ConditionWithTimeAndSmoke(currentData.BaseCondition, tod, smoke)
+	condition := currentData.Now.Key()
 
 	var ogImage []byte
 
@@ -301,34 +297,6 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	if _, err := w.Write(ogImage); err != nil {
 		log.Printf("og-image: write response: %v", err)
-	}
-}
-
-// conditionToReadable converts a weather condition to a human-readable string.
-func conditionToReadable(condition forecast.WeatherCondition) string {
-	switch condition {
-	case forecast.ConditionClearWarm:
-		return "Clear & Warm"
-	case forecast.ConditionClearCool:
-		return "Clear & Cool"
-	case forecast.ConditionPartlyCloudy:
-		return "Partly Cloudy"
-	case forecast.ConditionMostlyCloudy:
-		return "Mostly Cloudy"
-	case forecast.ConditionLightRain:
-		return "Light Rain"
-	case forecast.ConditionHeavyRain:
-		return "Heavy Rain"
-	case forecast.ConditionStorm:
-		return "Stormy"
-	case forecast.ConditionFog:
-		return "Foggy"
-	case forecast.ConditionHot:
-		return "Hot"
-	case forecast.ConditionFrost:
-		return "Frosty"
-	default:
-		return ""
 	}
 }
 
@@ -407,27 +375,41 @@ func smokeLevelFromReading(reading *ecowitt.AirQualityReading) forecast.SmokeLev
 	return forecast.SmokeLevelFromAirQuality(reading.RealTimeAQI, reading.HasRealTimeAQI, reading.PM25)
 }
 
-func (s *Server) getCurrentSmokeLevel(now time.Time) forecast.SmokeLevel {
-	return smokeLevelFromReading(s.currentAirQuality(now))
-}
-
-// CurrentCondition returns the condition the hero, widget and banner image
-// show now. The scheduler uses it to pre-generate the matching banner.
-// It resolves the condition from the same inputs as getCurrentData, so banner
-// and palette requests match the widget's key.
-func (s *Server) CurrentCondition() forecast.WeatherCondition {
+// CurrentNow is the weather now, from the same inputs as getCurrentData, so
+// banner and palette requests and the scheduler's pre-generated banner match
+// the widget's key.
+func (s *Server) CurrentNow() forecast.Now {
 	now := s.nowTime()
-	var primary *models.Observation
-	if observations, err := s.latestObservations(now); err != nil {
-		log.Printf("current condition: %v", err)
-	} else {
-		primary = observations.Primary
-	}
-	return forecast.CurrentCondition(s.currentNowInput(primary, now))
+	return s.currentNow(s.freshPrimary(now), s.currentAirQuality(now), now)
 }
 
-// currentNowInput gathers the current-condition inputs for both
-// getCurrentData and CurrentCondition.
+// PrewarmNow is CurrentNow with smoke from the stored air-quality reading
+// only, for the scheduler's banner prewarm: a live Ecowitt refresh holds the
+// client lock that page requests wait on.
+func (s *Server) PrewarmNow() forecast.Now {
+	now := s.nowTime()
+	return s.currentNow(s.freshPrimary(now), s.storedAirQuality(now), now)
+}
+
+// freshPrimary is the primary station's latest reading, or nil when it is
+// missing or stale.
+func (s *Server) freshPrimary(now time.Time) *models.Observation {
+	observations, err := s.latestObservations(now)
+	if err != nil {
+		log.Printf("current condition: %v", err)
+		return nil
+	}
+	return observations.Primary
+}
+
+// currentNow describes the weather now from the primary station's fresh
+// reading (nil when missing or stale) and the air-quality reading.
+func (s *Server) currentNow(primary *models.Observation, aq *ecowitt.AirQualityReading, now time.Time) forecast.Now {
+	now = now.In(s.loc)
+	return forecast.NewNow(s.currentNowInput(primary, now), forecast.GetTimeOfDay(now), smokeLevelFromReading(aq))
+}
+
+// currentNowInput gathers the current-condition inputs for currentNow.
 func (s *Server) currentNowInput(primary *models.Observation, now time.Time) forecast.NowInput {
 	return nowInput(primary, s.smoothedTemp(primary, now), s.currentSkyHour(now))
 }

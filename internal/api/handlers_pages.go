@@ -19,7 +19,9 @@ func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) {
 }
 
 func (s *Server) resolvePalette(r *http.Request) forecast.Palette {
-	return s.resolvePaletteFor(r, s.CurrentCondition())
+	// The palette ignores smoke, so skip the air-quality lookup.
+	now := s.nowTime()
+	return s.resolvePaletteFor(r, s.currentNow(s.freshPrimary(now), nil, now).Base)
 }
 
 func (s *Server) resolvePaletteFor(r *http.Request, condition forecast.WeatherCondition) forecast.Palette {
