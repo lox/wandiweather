@@ -10,8 +10,8 @@ import (
 
 // ShadowScore accumulates absolute temperature errors over identical issue/target pairs.
 type ShadowScore struct {
-	Count                                 int
-	RawEC, RawUK, LocalEC, LocalUK, Blend float64
+	Count                                         int
+	RawEC, RawUK, LocalEC, LocalUK, Blend, Capped float64
 }
 
 type temperatures struct{ ec, uk float64 }
@@ -44,54 +44,51 @@ func stationTemp(obs []store.TemperatureReading, at, cutoff time.Time, tolerance
 	return temp, best <= tolerance
 }
 
+// HourlyActuals selects one verification reading per local clock hour.
+func HourlyActuals(day time.Time, obs []store.TemperatureReading) map[time.Time]float64 {
+	end := day.AddDate(0, 0, 1)
+	actuals := make(map[time.Time]float64)
+	for t := day; t.Before(end); t = t.Add(time.Hour) {
+		if temp, ok := stationTemp(obs, t, end.Add(6*time.Hour), 5*time.Minute); ok {
+			actuals[t.UTC()] = temp
+		}
+	}
+	return actuals
+}
+
 // HourlyShadow scores forecasts targeting one local day, split at the end
 // of the station adjustment (1–3 hours versus 4–24 hours). Inputs are ordered
 // clean observations and fetches covering 30 days before the earliest issue.
 func HourlyShadow(day time.Time, obs []store.TemperatureReading, ec, uk []store.TemperatureRun) (short, long ShadowScore) {
 	end := day.AddDate(0, 0, 1)
+	actuals := HourlyActuals(day, obs)
 	for issue := day.Add(-24 * time.Hour); issue.Before(end); issue = issue.Add(time.Hour) {
 		e, u := runAt(ec, issue), runAt(uk, issue)
 		if len(e) == 0 || len(u) == 0 {
 			continue
 		}
-		bias, n := hourlyBias(issue, obs, ec, uk)
-		h := issue.Hour()
-		now, fresh := stationTemp(obs, issue, issue, 10*time.Minute)
-		e0, hasE := e[issue.UTC()]
-		u0, hasU := u[issue.UTC()]
+		model := hourlyBias(issue, obs, ec, uk).Model(issue, obs, e, u)
 		for lead := 1; lead <= 24; lead++ {
 			target := issue.Add(time.Duration(lead) * time.Hour)
-			if target.Before(day) || !target.Before(end) || n[target.Hour()] < 3 {
-				continue
-			}
-			rawE, okE := e[target.UTC()]
-			rawU, okU := u[target.UTC()]
-			if !okE || !okU {
-				continue
-			}
-			actual, ok := stationTemp(obs, target, end.Add(6*time.Hour), 5*time.Minute)
+			actual, ok := actuals[target.UTC()]
 			if !ok {
 				continue
 			}
-			localE := rawE + bias[target.Hour()].ec
-			localU := rawU + bias[target.Hour()].uk
+			local, ok := model.local(target)
+			if !ok {
+				continue
+			}
 			score := &long
 			if lead < 4 {
-				if !fresh || !hasE || !hasU || n[h] < 3 {
-					continue
-				}
-				// Fade only the residual after local calibration, avoiding double correction.
-				w := 1 - float64(lead)/4
-				localE += w * (now - e0 - bias[h].ec)
-				localU += w * (now - u0 - bias[h].uk)
 				score = &short
 			}
 			score.Count++
-			score.RawEC += math.Abs(rawE - actual)
-			score.RawUK += math.Abs(rawU - actual)
-			score.LocalEC += math.Abs(localE - actual)
-			score.LocalUK += math.Abs(localU - actual)
-			score.Blend += math.Abs((localE+localU)/2 - actual)
+			score.RawEC += math.Abs(e[target.UTC()] - actual)
+			score.RawUK += math.Abs(u[target.UTC()] - actual)
+			score.LocalEC += math.Abs(local.ec - actual)
+			score.LocalUK += math.Abs(local.uk - actual)
+			score.Blend += math.Abs((local.ec+local.uk)/2 - actual)
+			score.Capped += math.Abs(local.capped(e[target.UTC()]) - actual)
 		}
 	}
 	return short, long
@@ -99,7 +96,9 @@ func HourlyShadow(day time.Time, obs []store.TemperatureReading, ec, uk []store.
 
 // Learn one error per past hour from the run available at that hour, never
 // from a later fetch containing retrospective values for the same time.
-func hourlyBias(issue time.Time, obs []store.TemperatureReading, ec, uk []store.TemperatureRun) (bias [24]temperatures, n [24]int) {
+func hourlyBias(issue time.Time, obs []store.TemperatureReading, ec, uk []store.TemperatureRun) HourlyCalibration {
+	var bias [24]temperatures
+	var n [24]int
 	for t := issue.Add(-30 * 24 * time.Hour); t.Before(issue); t = t.Add(time.Hour) {
 		e, okE := runAt(ec, t)[t.UTC()]
 		u, okU := runAt(uk, t)[t.UTC()]
@@ -121,5 +120,5 @@ func hourlyBias(issue time.Time, obs []store.TemperatureReading, ec, uk []store.
 			bias[h].uk /= float64(count)
 		}
 	}
-	return bias, n
+	return HourlyCalibration{loc: issue.Location(), bias: bias, samples: n}
 }

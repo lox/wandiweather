@@ -600,6 +600,22 @@ ALTER TABLE push_devices ADD COLUMN last_apns_error_at DATETIME;
 		Description: "Bound the wait for a rotated Live Activity token",
 		SQL:         `ALTER TABLE live_activities ADD COLUMN token_rejected_at DATETIME;`,
 	},
+	{
+		Version:     34,
+		Description: "Track displayed hourly temperatures against station readings",
+		SQL: `
+CREATE TABLE displayed_hourly_temperatures (
+    station_id TEXT NOT NULL,
+    issue_hour DATETIME NOT NULL,
+    issued_at DATETIME NOT NULL,
+    target DATETIME NOT NULL,
+    ecmwf REAL NOT NULL,
+    displayed REAL NOT NULL,
+    blended BOOLEAN NOT NULL,
+    observed REAL,
+    PRIMARY KEY (station_id, target, issue_hour)
+);`,
+	},
 }
 
 func createForecastDataRegime(tx *sql.Tx) error {
