@@ -12,8 +12,8 @@ Hyperlocal weather for Wandiligong and Bright, Victoria. The web dashboard and i
   - `IBRIGH180`: Bright (valley floor)
   - `ISMOKO2`: Smoko (upper station, used for inversion detection)
 - **Daily outlook** from Weather Underground (WU) while Bureau of Meteorology (BOM) polling is paused. Local forecast errors inform temperature corrections, and station readings constrain today's high and low.
-- **Hourly forecast** from Open-Meteo's ECMWF IFS model, with uncorrected temperatures and three-hour rain windows. NOAA GFS supplies UV.
-- **Hourly temperature experiment** comparing raw ECMWF and UKMO forecasts, locally corrected versions and their equal blend against `IWANDI25`. Only the daily logs show the scores.
+- **Hourly temperatures** blend ECMWF and UKMO equally for the next 24 hours after [local calibration](docs/FORECASTS.md#hourly-temperatures) against `IWANDI25`. Missing inputs and later hours fall back to ECMWF.
+- **Hourly rain** uses ECMWF in three-hour windows. NOAA GFS supplies UV. Open-Meteo provides all three models.
 - **Fire danger rating and Total Fire Ban** for the North East district, plus nearby emergency warnings, from VicEmergency's structured feed
 - **Air quality** from an Ecowitt sensor (optional)
 - **Forecast accuracy tracking** on `/accuracy`, which compares WU and BOM at D+1

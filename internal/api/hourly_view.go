@@ -29,26 +29,23 @@ const (
 
 // HourlyPartialData holds server-rendered chart geometry and summaries for /partials/hourly.
 type HourlyPartialData struct {
-	HasData         bool
-	Stale           bool
-	Title           string
-	SourceMeta      string
-	AttributionName string
-	AttributionURL  string
-	LicenseURL      string
-	SummaryReadout  string
-	ViewBox         string
-	ViewHeight      float64
-	RainBaselineY   float64
-	AxisLabelY      float64
-	TempLinePath    string
-	TempAreaPath    string
-	Points          []HourlyChartPoint
-	RainBlocks      []HourlyRainBlock
-	WetBlocks       []HourlyRainBlock
-	AxisTicks       []HourlyAxisTick
-	Callouts        []HourlyTempCallout
-	MidnightX       *float64
+	HasData        bool
+	Stale          bool
+	Title          string
+	SourceMeta     string
+	SummaryReadout string
+	ViewBox        string
+	ViewHeight     float64
+	RainBaselineY  float64
+	AxisLabelY     float64
+	TempLinePath   string
+	TempAreaPath   string
+	Points         []HourlyChartPoint
+	RainBlocks     []HourlyRainBlock
+	WetBlocks      []HourlyRainBlock
+	AxisTicks      []HourlyAxisTick
+	Callouts       []HourlyTempCallout
+	MidnightX      *float64
 }
 
 // HourlyChartPoint represents one hour plotted along the chart X axis.
@@ -265,29 +262,40 @@ func buildHourlyPartialData(data *HourlyForecastData) HourlyPartialData {
 
 	summary := buildHourlySummary(hasAnyTemp, minTemp, maxTemp, len(wetBlocks) > 0, peakChance, peakAmount)
 	sourceMeta := formatHourlySourceMeta(data.Source, data.FetchedAt, data.Stale)
-	attrName, attrURL, licenseURL := hourlySourceAttribution(data.Source)
+	var blended, raw bool
+	for _, h := range hours {
+		if h.TempSource == localBlend {
+			blended = true
+		} else if h.Temp != nil {
+			raw = true
+		}
+	}
+	if blended {
+		label := "Local blend"
+		if raw {
+			label += " + ECMWF"
+		}
+		sourceMeta = label + " · " + data.FetchedAt.Format("3:04 PM")
+	}
 
 	return HourlyPartialData{
-		HasData:         true,
-		Stale:           data.Stale,
-		Title:           fmt.Sprintf("Next %d Hours", n),
-		SourceMeta:      sourceMeta,
-		AttributionName: attrName,
-		AttributionURL:  attrURL,
-		LicenseURL:      licenseURL,
-		SummaryReadout:  summary,
-		ViewBox:         fmt.Sprintf("0 0 %.0f %.0f", hourlyChartViewWidth, hourlyChartViewHeight),
-		ViewHeight:      hourlyChartViewHeight,
-		RainBaselineY:   hourlyRainBottomY,
-		AxisLabelY:      hourlyAxisLabelY,
-		TempLinePath:    linePath,
-		TempAreaPath:    areaPath,
-		Points:          points,
-		RainBlocks:      blocks,
-		WetBlocks:       wetBlocks,
-		AxisTicks:       axisTicks,
-		Callouts:        callouts,
-		MidnightX:       midnightX,
+		HasData:        true,
+		Stale:          data.Stale,
+		Title:          fmt.Sprintf("Next %d Hours", n),
+		SourceMeta:     sourceMeta,
+		SummaryReadout: summary,
+		ViewBox:        fmt.Sprintf("0 0 %.0f %.0f", hourlyChartViewWidth, hourlyChartViewHeight),
+		ViewHeight:     hourlyChartViewHeight,
+		RainBaselineY:  hourlyRainBottomY,
+		AxisLabelY:     hourlyAxisLabelY,
+		TempLinePath:   linePath,
+		TempAreaPath:   areaPath,
+		Points:         points,
+		RainBlocks:     blocks,
+		WetBlocks:      wetBlocks,
+		AxisTicks:      axisTicks,
+		Callouts:       callouts,
+		MidnightX:      midnightX,
 	}
 }
 
@@ -477,13 +485,6 @@ func formatHourlySourceMeta(source string, fetchedAt *time.Time, stale bool) str
 		return fmt.Sprintf("%s · not updated since %s", label, fetchedAt.Format("Mon 3:04 PM"))
 	}
 	return fmt.Sprintf("%s · %s", label, fetchedAt.Format("3:04 PM"))
-}
-
-func hourlySourceAttribution(source string) (name, url, licenseURL string) {
-	if strings.HasPrefix(source, models.SourceOpenMeteoPrefix) {
-		return "Open-Meteo", "https://open-meteo.com/", "https://creativecommons.org/licenses/by/4.0/"
-	}
-	return "", "", ""
 }
 
 func hourlyWindowKey(h HourlyForecastPoint) string {

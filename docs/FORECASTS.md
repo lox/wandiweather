@@ -1,8 +1,12 @@
 # Forecast System
 
-The hourly curve and daily outlook answer different questions. **Hourly** shows raw ECMWF temperatures at each hour and rain in three-hour windows. **Daily** estimates the high and low using local bias corrections and, for today, station readings. The hourly peak can therefore differ from the Today high.
+The hourly curve and daily outlook answer different questions. **Hourly** predicts the temperature at each hour and rain in three-hour windows. **Daily** estimates the high and low independently, so the hourly peak can differ from the Today high.
 
-The [hourly experiment](#accuracy) tests whether correcting ECMWF and UKMO against `IWANDI25` improves the forecast. Neither the local corrections nor the blend changes the hourly card, app or widgets.
+## Hourly temperatures
+
+The website, app and widgets use the same [local blend](../internal/forecast/hourly.go) through 24 hours ahead. Each model learns its typical error at each Melbourne hour from the last 30 days at `IWANDI25`. For the first four hours, the difference between the latest reading and each corrected curve fades linearly to zero. We average the two estimates and limit the change to ±4°C from ECMWF. Feels-like shifts by the same amount. Rain, wind and humidity stay on ECMWF.
+
+Each hour falls back to raw ECMWF if either run is older than 14 hours, a model value is missing or there are fewer than three paired samples for the hour. Leads under four hours also need a reading no older than ten minutes. `/api/hourly` keeps its base `source`; both it and `/api/widget` mark blended points with `temp_source: "local_blend"`. Set `DISABLE_LOCAL_HOURLY=1` and restart to restore raw ECMWF without stopping the [daily replay](#accuracy).
 
 ## Sources
 
@@ -11,7 +15,7 @@ The [hourly experiment](#accuracy) tests whether correcting ECMWF and UKMO again
 | `wu` | Weather Underground | 5-day daily forecast (`Fetch5Day()`) |
 | `bom_daily_api` | Bureau of Meteorology API | 7-day daily forecast for Wandiligong (`r32wbd`); shown as `BOM` |
 | `bom_hourly_api` | Bureau of Meteorology API | Hourly forecast for Wandiligong (`r32wbd`); feeds the current sky and tonight's text. Stores each hour's `icon_descriptor`. Paused since BOM's API started returning 403 (Dec 9), so both fall back to Open-Meteo (see below) |
-| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | ECMWF IFS feeds the hourly card and `/api/hourly`, and its `cloud_cover` is the fallback current sky and tonight sky; UKMO is stored for comparison. Includes hourly `cloud_cover` (%), collected to evaluate an hourly sky condition |
+| `open_meteo_ecmwf_ifs`, `open_meteo_ukmo_seamless` | Open-Meteo | ECMWF IFS supplies the hourly baseline and fallback cloud cover for now and tonight. UKMO contributes to the temperature blend. |
 | `open_meteo_gfs_seamless` | Open-Meteo (NOAA GFS) | Hourly `uv_index` only, with 24 past hours so today is whole; the only UV forecast while BOM is paused. `forecast.DailyUVFromHours` turns it into each day's UV max, category and sun-protection times (where the curve crosses UV 3). A fresh BOM daily row's own UV still wins (`dayUV` in `internal/api/forecast_sources.go`) |
 
 The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical rows remain in SQLite.
@@ -99,7 +103,7 @@ At each issue hour, [the replay](../internal/forecast/hourly_shadow.go) uses the
 
 - [`internal/ingest/forecast.go`](../internal/ingest/forecast.go) - WU forecast fetching (`Fetch5Day`)
 - [`internal/ingest/bom.go`](../internal/ingest/bom.go) - BOM daily and hourly forecast fetching via API
-- [`internal/ingest/openmeteo.go`](../internal/ingest/openmeteo.go) - Open-Meteo shadow forecasts
+- [`internal/ingest/openmeteo.go`](../internal/ingest/openmeteo.go) - Open-Meteo hourly forecasts
 - [`internal/ingest/daily.go`](../internal/ingest/daily.go) - Daily verification job
 - [`internal/forecast/outlook.go`](../internal/forecast/outlook.go) - Daily outlook: per-field source precedence, built once per request
 - [`internal/forecast/todaytemps.go`](../internal/forecast/todaytemps.go) - Today's high and low
