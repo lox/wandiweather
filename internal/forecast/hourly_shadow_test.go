@@ -1,0 +1,59 @@
+package forecast
+
+import (
+	"testing"
+	"time"
+
+	"github.com/lox/wandiweather/internal/store"
+)
+
+func TestHourlyShadow(t *testing.T) {
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 12, 7, 0, 0, 0, 0, loc)
+	issue := day.Add(-time.Hour)
+	var obs []store.TemperatureReading
+	var ec, uk []store.TemperatureRun
+	observe := func(at, arrived time.Time, temp float64) {
+		obs = append(obs, store.TemperatureReading{ObservedAt: at, CreatedAt: arrived, Temp: temp})
+	}
+	for i := 3; i >= 0; i-- {
+		at := issue.AddDate(0, 0, -i)
+		target := at.Add(time.Hour)
+		later := at.Add(4 * time.Hour)
+		ec = append(ec, store.TemperatureRun{Fetched: at.UTC(), Temps: map[time.Time]float64{at.UTC(): 10, target.UTC(): 12, later.UTC(): 9}})
+		uk = append(uk, store.TemperatureRun{Fetched: at.UTC(), Temps: map[time.Time]float64{at.UTC(): 14, target.UTC(): 13, later.UTC(): 15}})
+		if i > 0 {
+			observe(at, at, 12)
+			observe(target, target, 11)
+			observe(later, later, 10)
+		} else {
+			observe(at.Add(-10*time.Minute), at, 16)
+			observe(at, at.Add(time.Second), 30)
+			observe(target, target, 13)
+			observe(later, later, 11.5)
+			uk[len(uk)-1].Temps[later.UTC()] = 19
+		}
+	}
+	ec = append(ec, store.TemperatureRun{Fetched: issue.Add(time.Second).UTC(), Temps: map[time.Time]float64{day.UTC(): 40}})
+	// Both models learn 12 at 23:00 and 11 at midnight. The station is
+	// 4 degrees warmer at issue, so the one-hour forecast is 11+3 = 14.
+	short, long := HourlyShadow(day, obs, ec, uk)
+	if short != (ShadowScore{Count: 1, RawEC: 1, RawUK: 0, LocalEC: 1, LocalUK: 1, Blend: 1}) {
+		t.Fatalf("short %+v long %+v", short, long)
+	}
+	// At four hours the residual expires. Local forecasts are 10 and 14,
+	// so their blend predicts 12 against 11.5 observed.
+	if long != (ShadowScore{Count: 1, RawEC: 2.5, RawUK: 7.5, LocalEC: 1.5, LocalUK: 2.5, Blend: 0.5}) {
+		t.Fatalf("long %+v", long)
+	}
+	if s, l := HourlyShadow(day, obs, ec[1:], uk); s.Count+l.Count != 0 {
+		t.Fatal("scored with only two historical samples")
+	}
+	obs[len(obs)-4].CreatedAt = issue.Add(time.Second)
+	if s, _ := HourlyShadow(day, obs, ec, uk); s.Count != 0 {
+		t.Fatalf("used late station reading: %+v", s)
+	}
+}
