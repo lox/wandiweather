@@ -81,7 +81,7 @@ Live accuracy is on `/accuracy`, which compares WU and BOM (`bom_daily_api`) at 
 
 The 6 am daily job also replays yesterday's hourly temperatures in Melbourne time. Search the logs for `daily: hourly shadow`. Each line reports the number of matched issue/target pairs and mean absolute error in °C for raw ECMWF and UKMO, each locally corrected model and their equal blend. The 1–3 and 4–24 hour groups overlap in target hours. Zero pairs means no comparison was possible. These scores stay in logs and never change the public forecast.
 
-At each issue hour, [the replay](../internal/forecast/hourly_shadow.go) uses the latest fetch from each model (maximum age 14 hours) and a primary station reading received by then (maximum age 10 minutes). It learns each model's average error at each local hour over the preceding 30 days, requiring three samples. The remaining difference from the station fades to zero at four hours. Verification uses the nearest clean instant reading within five minutes of the target.
+At each issue hour, [the replay](../internal/forecast/hourly_shadow.go) uses the latest fetch from each model (maximum age 14 hours). It learns each model's average error at each local hour over the preceding 30 days, requiring three samples available by issue time. Only the 1–3 hour forecasts need a current primary station reading (maximum age 10 minutes). The remaining difference from the station fades to zero at four hours. Verification uses the nearest clean instant reading within five minutes of the target.
 
 ## Database Tables
 

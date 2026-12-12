@@ -50,21 +50,15 @@ func stationTemp(obs []store.TemperatureReading, at, cutoff time.Time, tolerance
 func HourlyShadow(day time.Time, obs []store.TemperatureReading, ec, uk []store.TemperatureRun) (short, long ShadowScore) {
 	end := day.AddDate(0, 0, 1)
 	for issue := day.Add(-24 * time.Hour); issue.Before(end); issue = issue.Add(time.Hour) {
-		now, ok := stationTemp(obs, issue, issue, 10*time.Minute)
-		if !ok {
-			continue
-		}
 		e, u := runAt(ec, issue), runAt(uk, issue)
-		e0, okE := e[issue.UTC()]
-		u0, okU := u[issue.UTC()]
-		if !okE || !okU {
+		if len(e) == 0 || len(u) == 0 {
 			continue
 		}
 		bias, n := hourlyBias(issue, obs, ec, uk)
 		h := issue.Hour()
-		if n[h] < 3 {
-			continue
-		}
+		now, fresh := stationTemp(obs, issue, issue, 10*time.Minute)
+		e0, hasE := e[issue.UTC()]
+		u0, hasU := u[issue.UTC()]
 		for lead := 1; lead <= 24; lead++ {
 			target := issue.Add(time.Duration(lead) * time.Hour)
 			if target.Before(day) || !target.Before(end) || n[target.Hour()] < 3 {
@@ -79,12 +73,17 @@ func HourlyShadow(day time.Time, obs []store.TemperatureReading, ec, uk []store.
 			if !ok {
 				continue
 			}
-			// Fade only the residual after local calibration, avoiding double correction.
-			w := max(0, 1-float64(lead)/4)
-			localE := rawE + bias[target.Hour()].ec + w*(now-e0-bias[h].ec)
-			localU := rawU + bias[target.Hour()].uk + w*(now-u0-bias[h].uk)
+			localE := rawE + bias[target.Hour()].ec
+			localU := rawU + bias[target.Hour()].uk
 			score := &long
 			if lead < 4 {
+				if !fresh || !hasE || !hasU || n[h] < 3 {
+					continue
+				}
+				// Fade only the residual after local calibration, avoiding double correction.
+				w := 1 - float64(lead)/4
+				localE += w * (now - e0 - bias[h].ec)
+				localU += w * (now - u0 - bias[h].uk)
 				score = &short
 			}
 			score.Count++
@@ -105,9 +104,6 @@ func hourlyBias(issue time.Time, obs []store.TemperatureReading, ec, uk []store.
 		e, okE := runAt(ec, t)[t.UTC()]
 		u, okU := runAt(uk, t)[t.UTC()]
 		if !okE || !okU {
-			continue
-		}
-		if _, ok := stationTemp(obs, t, t, 10*time.Minute); !ok {
 			continue
 		}
 		actual, ok := stationTemp(obs, t, issue, 5*time.Minute)

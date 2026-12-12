@@ -9,6 +9,33 @@ import (
 	"github.com/lox/wandiweather/internal/models"
 )
 
+func TestTemperatureRunsKeepsFetchWithoutTemperature(t *testing.T) {
+	s := setupTestStore(t)
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i, metric := range []string{models.ForecastMetricTemperature, models.ForecastMetricHumidity} {
+		unit := models.ForecastUnitCelsius
+		if i == 1 {
+			unit = models.ForecastUnitPercent
+		}
+		err := s.InsertForecastPeriod(models.ForecastPeriod{
+			Source: models.SourceOpenMeteoECMWF, FetchedAt: at.Add(time.Duration(i) * time.Hour), ValidDate: at,
+			Period: "hourly", PeriodStart: at.Add(2 * time.Hour), PeriodEnd: at.Add(3 * time.Hour), RawPeriodKey: "hour",
+			LocationID: sql.NullString{String: models.LocationWandiligong, Valid: true},
+			Components: []models.ForecastComponent{{Metric: metric, Value: sql.NullFloat64{Float64: 20, Valid: true}, Unit: sql.NullString{String: unit, Valid: true}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := s.TemperatureRuns(models.SourceOpenMeteoECMWF, at, at.Add(4*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || runs[0].Temps[at.Add(2*time.Hour)] != 20 || len(runs[1].Temps) != 0 {
+		t.Fatalf("got %+v", runs)
+	}
+}
+
 func TestMigration28BackfillsForecastComponents(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {

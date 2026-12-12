@@ -52,8 +52,12 @@ func TestHourlyShadow(t *testing.T) {
 	if s, l := HourlyShadow(day, obs, ec[1:], uk); s.Count+l.Count != 0 {
 		t.Fatal("scored with only two historical samples")
 	}
+	obs[1].CreatedAt = obs[1].ObservedAt.Add(2 * time.Minute)
+	if s, _ := HourlyShadow(day, obs, ec, uk); s != short {
+		t.Errorf("lost history received before calibration: %+v", s)
+	}
 	obs[len(obs)-4].CreatedAt = issue.Add(time.Second)
-	if s, _ := HourlyShadow(day, obs, ec, uk); s.Count != 0 {
-		t.Fatalf("used late station reading: %+v", s)
+	if s, l := HourlyShadow(day, obs, ec, uk); s.Count != 0 || l != long {
+		t.Fatalf("late reading should only exclude short leads: %+v %+v", s, l)
 	}
 }

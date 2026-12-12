@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"time"
 
 	"github.com/lox/wandiweather/internal/models"
@@ -42,15 +43,16 @@ type TemperatureRun struct {
 	Temps   map[time.Time]float64
 }
 
-// TemperatureRuns returns Wandiligong runs in fetch order for as-of replay.
+// TemperatureRuns keeps even empty fetches so a missing temperature cannot
+// silently cause replay to fall back to an older run.
 func (s *Store) TemperatureRuns(source string, start, end time.Time) ([]TemperatureRun, error) {
 	rows, err := s.db.Query(`
 		SELECT p.fetched_at, p.period_start, c.value
-		FROM forecast_periods p JOIN forecast_components c ON c.forecast_period_id = p.id
+		FROM forecast_periods p LEFT JOIN forecast_components c
+		  ON c.forecast_period_id = p.id AND c.metric = ? AND p.period_start < ?
 		WHERE p.source = ? AND p.period = 'hourly' AND p.location_id = ?
-		  AND p.fetched_at >= ? AND p.fetched_at < ? AND p.period_start < ?
-		  AND c.metric = ? AND c.value IS NOT NULL
-		ORDER BY p.fetched_at`, source, models.LocationWandiligong, start.UTC(), end.UTC(), end.UTC(), models.ForecastMetricTemperature)
+		  AND p.fetched_at >= ? AND p.fetched_at < ?
+		ORDER BY p.fetched_at`, models.ForecastMetricTemperature, end.UTC(), source, models.LocationWandiligong, start.UTC(), end.UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -58,14 +60,16 @@ func (s *Store) TemperatureRuns(source string, start, end time.Time) ([]Temperat
 	var runs []TemperatureRun
 	for rows.Next() {
 		var fetched, target time.Time
-		var temp float64
+		var temp sql.NullFloat64
 		if err := rows.Scan(&fetched, &target, &temp); err != nil {
 			return nil, err
 		}
 		if len(runs) == 0 || !runs[len(runs)-1].Fetched.Equal(fetched) {
 			runs = append(runs, TemperatureRun{Fetched: fetched, Temps: make(map[time.Time]float64)})
 		}
-		runs[len(runs)-1].Temps[target.UTC()] = temp
+		if temp.Valid {
+			runs[len(runs)-1].Temps[target.UTC()] = temp.Float64
+		}
 	}
 	return runs, rows.Err()
 }
