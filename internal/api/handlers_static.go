@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-//go:embed static/favicon.svg static/favicon.ico static/favicon-32x32.png static/apple-touch-icon.png
+//go:embed static/favicon.svg static/favicon.ico static/favicon-32x32.png static/apple-touch-icon.png static/app/*.jpg
 var staticFS embed.FS
 
 func serveEmbeddedAsset(path, contentType string) http.HandlerFunc {
