@@ -693,20 +693,21 @@ func (s *Store) GetRainHistory(stationID string) (*RainHistory, error) {
 
 // RainSince returns the rain a station's cumulative gauge recorded between
 // since and until, using the last reading in the 15 minutes before since as the
-// baseline, and lastRainAt, the last reading in the window where the gauge rose
-// (zero when it didn't). A falling gauge value is treated as a reset
-// (midnight), contributing the new value. ok is false without both a baseline
+// baseline, and lastRainAt, the last rise between readings at most 15 minutes
+// apart. A longer gap can measure a total but cannot date the tip. A reset
+// (midnight) contributes the new value. ok is false without both a baseline
 // and a reading in the last 15 minutes, such as when the station was offline; mm then
 // holds only the increases between readings inside the window.
 func (s *Store) RainSince(stationID string, since, until time.Time) (mm float64, lastRainAt time.Time, ok bool, err error) {
 	var prev float64
 	var n int
 	var hasBaseline bool
+	var lastAt time.Time
 	err = s.db.QueryRow(`
-		SELECT precip_total FROM observations
+		SELECT observed_at, precip_total FROM observations
 		WHERE station_id = ? AND observed_at <= ? AND observed_at >= ? AND precip_total IS NOT NULL
 		ORDER BY observed_at DESC LIMIT 1
-	`, stationID, since.UTC(), since.Add(-15*time.Minute).UTC()).Scan(&prev)
+	`, stationID, since.UTC(), since.Add(-15*time.Minute).UTC()).Scan(&lastAt, &prev)
 	switch {
 	case err == nil:
 		n = 1
@@ -725,7 +726,6 @@ func (s *Store) RainSince(stationID string, since, until time.Time) (mm float64,
 	}
 	defer rows.Close()
 
-	var lastAt time.Time
 	for rows.Next() {
 		var at time.Time
 		var total float64
@@ -739,7 +739,9 @@ func (s *Store) RainSince(stationID string, since, until time.Time) (mm float64,
 			}
 			if rose > 0 {
 				mm += rose
-				lastRainAt = at
+				if at.Sub(lastAt) <= 15*time.Minute {
+					lastRainAt = at
+				}
 			}
 		}
 		prev = total

@@ -1345,4 +1345,11 @@ func TestRainSinceSumsGaugeIncreasesAcrossResetAndNeedsBaseline(t *testing.T) {
 	if mm < 0.599 || mm > 0.601 {
 		t.Fatalf("RainSince = %.3f mm, want 0.6", mm)
 	}
+	// The next report after a 30-minute outage still measures 5 mm, but
+	// cannot tell us whether any of it fell in the last 15 minutes.
+	reconnected := until.Add(31 * time.Minute)
+	insert(reconnected, 14.9)
+	if mm, last, ok, err := store.RainSince("IWANDI25", until.Add(time.Minute), reconnected); err != nil || !ok || mm != 5 || !last.IsZero() {
+		t.Fatalf("reconnection: mm=%v last=%v ok=%v err=%v", mm, last, ok, err)
+	}
 }
