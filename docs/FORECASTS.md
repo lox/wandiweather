@@ -1,6 +1,8 @@
 # Forecast System
 
-> **Last updated**: December 7, 2026
+The hourly curve and daily outlook answer different questions. **Hourly** shows raw ECMWF temperatures at each hour and rain in three-hour windows. **Daily** estimates the high and low using local bias corrections and, for today, station readings. The hourly peak can therefore differ from the Today high.
+
+The [hourly experiment](#accuracy) tests whether correcting ECMWF and UKMO against `IWANDI25` improves the forecast. Neither the local corrections nor the blend changes the hourly card, app or widgets.
 
 ## Sources
 
@@ -16,7 +18,7 @@ The legacy BOM FTP/XML feed for Wangaratta (`bom`) was retired; its historical r
 
 ## Front Page Forecast
 
-The main page (`/`) displays a **hybrid forecast** using the best source for each variable:
+BOM polling is paused. Once BOM daily forecasts are more than 24 hours old, Weather Underground (WU) supplies the daily temperatures and rain, and Open-Meteo GFS supplies UV. When fresh BOM forecasts are available, the daily outlook uses these preferences:
 
 | Variable | Source | Reason |
 |----------|--------|--------|

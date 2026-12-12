@@ -1,6 +1,6 @@
 # WandiWeather
 
-Hyperlocal weather service for Wandiligong/Bright, Victoria. It combines local Personal Weather Stations (PWS) from the Weather Underground API with Bureau of Meteorology (BOM) and Weather Underground forecasts, corrects those forecasts for the valley microclimate, and serves the results to a web dashboard and a native iOS app.
+Hyperlocal weather for Wandiligong and Bright, Victoria. The web dashboard and iOS app combine local station readings with [hourly and daily forecasts](docs/FORECASTS.md).
 
 > 🤖  **Note:** This project was ["vibe engineered"](https://simonwillison.net/2025/Oct/7/vibe-engineering/) with [Amp](https://ampcode.com) and Claude Opus 4.5 and others as part of my ongoing effort to demonstrate that AI-assisted development can produce high-quality software when paired with rigorous design documentation, comprehensive tests, and careful human review.
 
@@ -11,9 +11,9 @@ Hyperlocal weather service for Wandiligong/Bright, Victoria. It combines local P
   - `IWANDI23`: Wandiligong reference station (WH26 + WH40), excluded from valley averaging
   - `IBRIGH180`: Bright (valley floor)
   - `ISMOKO2`: Smoko (upper station, used for inversion detection)
-- **Daily forecast** that takes the best source for each value: BOM daily max and rain (from the BOM API for Wandiligong, `r32wbd`) and the Weather Underground daily min, with bias correction, regime-aware adjustments, and nowcasting
-- **Hourly forecast card** from the BOM Wandiligong (`r32wbd`) hourly forecast
-- **Shadow forecasts** from Open-Meteo (`ecmwf_ifs` and `ukmo_seamless`), stored for accuracy comparison and not shown on the site
+- **Daily outlook** from Weather Underground (WU) while Bureau of Meteorology (BOM) polling is paused. Local forecast errors inform temperature corrections, and station readings constrain today's high and low.
+- **Hourly forecast** from Open-Meteo's ECMWF IFS model, with uncorrected temperatures and three-hour rain windows. NOAA GFS supplies UV.
+- **Hourly temperature experiment** comparing raw ECMWF and UKMO forecasts, locally corrected versions and their equal blend against `IWANDI25`. Only the daily logs show the scores.
 - **Fire danger rating and Total Fire Ban** for the North East district, plus nearby emergency warnings, from VicEmergency's structured feed
 - **Air quality** from an Ecowitt sensor (optional)
 - **Forecast accuracy tracking** on `/accuracy`, which compares WU and BOM at D+1
@@ -87,10 +87,9 @@ All times are Melbourne time.
 | When | Job |
 |------|-----|
 | Every 5 minutes | PWS observations, VicEmergency alerts and fire danger, air quality |
-| 5am, 11am, 5pm, 11pm | Daily forecasts (WU and BOM `r32wbd`); 5am captures the day-0 minimum before sunrise |
-| :05 hourly | BOM hourly forecast (`bom_hourly_api`) |
-| :20 hourly | Open-Meteo shadow forecasts, stored only when a new model run is available |
-| 6am | Daily jobs (summaries, forecast verification) |
+| 5am, 11am, 5pm, 11pm | WU daily forecast; 5am captures today's minimum before sunrise |
+| :20 hourly | Check Open-Meteo for new ECMWF, UKMO and GFS runs |
+| 6am | Daily summaries and forecast verification, including the hourly experiment |
 
 ## Web Routes
 
