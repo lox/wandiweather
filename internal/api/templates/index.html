@@ -571,7 +571,7 @@
         .hourly-card.is-scrubbing .hourly-scrub-dot.has-temp {
             opacity: 1;
         }
-        .hourly-hit {
+        .hourly-hit, .hourly-rain-hit {
             fill: transparent;
             cursor: crosshair;
             outline: none;
@@ -1138,51 +1138,39 @@
             next.focus();
         });
 
-        document.body.addEventListener('pointermove', function(e) {
-            if (e.pointerType !== 'touch' || !e.target.closest('.hourly-svg')) return;
-            var hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('.hourly-hit');
-            if (hit) highlightHourlyPoint(hit.closest('.hourly-card'), hit);
-        });
+        function highlightHourlyTarget(target) {
+            var hit = target?.closest('.hourly-hit, .hourly-rain-hit, .hourly-rain-chip');
+            if (!hit) return false;
+            var card = hit.closest('.hourly-card');
+            if (hit.matches('.hourly-hit')) highlightHourlyPoint(card, hit);
+            else highlightHourlyBlock(card, hit);
+            return true;
+        }
 
+        function scrubHourly(e) {
+            if (e.pointerType === 'touch' && e.target.closest('.hourly-svg')) {
+                highlightHourlyTarget(document.elementFromPoint(e.clientX, e.clientY));
+            }
+        }
+        document.body.addEventListener('pointerdown', function(e) {
+            // Keep synthetic focus on the starting point from undoing a touch drag.
+            if (e.pointerType === 'touch' && e.target.closest('.hourly-svg')) e.preventDefault();
+        });
+        document.body.addEventListener('pointermove', scrubHourly);
+        document.body.addEventListener('pointerup', scrubHourly);
         document.body.addEventListener('pointerover', function(e) {
-            if (e.pointerType === 'touch' || !e.target || !e.target.closest) return;
-            var hit = e.target.closest('.hourly-hit');
-            if (hit) {
-                highlightHourlyPoint(hit.closest('.hourly-card'), hit);
-                return;
-            }
-            var chip = e.target.closest('.hourly-rain-chip');
-            if (chip) {
-                highlightHourlyBlock(chip.closest('.hourly-card'), chip);
-            }
+            if (e.pointerType !== 'touch') highlightHourlyTarget(e.target);
         });
 
         document.body.addEventListener('click', function(e) {
-            if (!e.target || !e.target.closest) return;
-            var hit = e.target.closest('.hourly-hit');
-            if (hit) {
-                highlightHourlyPoint(hit.closest('.hourly-card'), hit);
-                return;
-            }
-            var chip = e.target.closest('.hourly-rain-chip');
-            if (chip) {
-                highlightHourlyBlock(chip.closest('.hourly-card'), chip);
-                return;
-            }
+            // Touch was handled on release. The click can carry the starting coordinates.
+            if (e.pointerType === 'touch' && e.target.closest('.hourly-svg')) return;
+            if (highlightHourlyTarget(e.target)) return;
             document.querySelectorAll('.hourly-card').forEach(clearHourlyHighlight);
         });
 
         document.body.addEventListener('focusin', function(e) {
-            if (!e.target || !e.target.closest) return;
-            var hit = e.target.closest('.hourly-hit');
-            if (hit) {
-                highlightHourlyPoint(hit.closest('.hourly-card'), hit);
-                return;
-            }
-            var chip = e.target.closest('.hourly-rain-chip');
-            if (chip) {
-                highlightHourlyBlock(chip.closest('.hourly-card'), chip);
-            }
+            highlightHourlyTarget(e.target);
         });
 
         document.body.addEventListener('pointerout', function(e) {

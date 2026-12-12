@@ -253,6 +253,10 @@ func buildHourlyPartialData(data *HourlyForecastData, now time.Time, history []s
 			cmd = "M"
 		}
 		fmt.Fprintf(&observed, "%s%.1f %.1f ", cmd, cx, cy)
+		if cmd == "M" && (i+1 == len(history) || history[i+1].ObservedAt.Sub(at) > hourlyGap) {
+			// A zero-length stroke with round caps draws a single isolated reading.
+			observed.WriteString("l0 0 ")
+		}
 		if r.Temp > history[peak].Temp {
 			peak = i
 		}

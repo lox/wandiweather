@@ -144,7 +144,7 @@ func TestHourlyHistory(t *testing.T) {
 	if err := st.InsertObservation(models.Observation{StationID: "IBRIGH180", ObservedAt: now, Temp: sql.NullFloat64{Float64: 26, Valid: true}}); err != nil {
 		t.Fatal(err)
 	}
-	for age, temp := range map[int]float64{361: 42, 240: 39, 235: 38, 9: 21, 4: 20} {
+	for age, temp := range map[int]float64{361: 42, 240: 39, 9: 21, 4: 20} {
 		if err := st.InsertObservation(models.Observation{StationID: "IWANDI25", ObservedAt: now.Add(-time.Duration(age) * time.Minute), Temp: sql.NullFloat64{Float64: temp, Valid: true}}); err != nil {
 			t.Fatal(err)
 		}
@@ -176,6 +176,9 @@ func TestHourlyHistory(t *testing.T) {
 	}
 	if strings.Contains(body, "42°") || strings.Contains(body, "40°") {
 		t.Error("included an older observation or elapsed forecast")
+	}
+	if !strings.Contains(body, "l0 0 M") {
+		t.Error("isolated 39° reading should draw a dot before the gap")
 	}
 	now = now.Add(15 * time.Minute)
 	if body := card(); !strings.Contains(body, "Last reading 8:26 PM") || strings.Contains(body, "hourly-dot is-current") {

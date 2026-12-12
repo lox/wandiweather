@@ -63,6 +63,11 @@
             {{range .Points}}
             <rect class="hourly-hit" tabindex="{{if eq .Index $.FocusIndex}}0{{else}}-1{{end}}" role="button" aria-label="{{.Readout}}" data-x="{{.X}}" data-y="{{.TempY}}" data-has-temp="{{if .HasTemp}}1{{else}}0{{end}}" data-block="{{.BlockIndex}}" data-readout="{{.Readout}}" x="{{.SlotX}}" y="0" width="{{.SlotWidth}}" height="{{$.ViewHeight}}"></rect>
             {{end}}
+            {{range .RainBlocks}}
+            {{if gt .BarHeight 0.0}}
+            <rect class="hourly-rain-hit" aria-hidden="true" data-block="{{.Index}}" data-readout="{{.Readout}}" x="{{.X}}" width="{{.Width}}" y="138" height="48"></rect>
+            {{end}}
+            {{end}}
         </svg>
     </div>
 
