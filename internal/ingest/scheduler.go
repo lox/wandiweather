@@ -388,19 +388,18 @@ func (s *Scheduler) checkWeatherImage() {
 		return
 	}
 
-	now := time.Now().In(s.loc)
-	cur := s.currentNow()
-	tod, smoke, baseCondition := cur.TimeOfDay, cur.Smoke, cur.Base
-	condition := cur.Key()
-
-	// Check cache (quick check before spawning goroutine)
-	if _, ok := s.imageCache.Get(condition); ok {
-		log.Printf("scheduler: weather image already cached for %s", condition)
-		return
-	}
-
-	// Generate in background with shared mutex
+	// In the background: resolving now can wait on the live air-quality API,
+	// which must not hold up the scheduler loop.
 	go func() {
+		now := time.Now().In(s.loc)
+		cur := s.currentNow()
+		tod, smoke, baseCondition := cur.TimeOfDay, cur.Smoke, cur.Base
+		condition := cur.Key()
+		if _, ok := s.imageCache.Get(condition); ok {
+			log.Printf("scheduler: weather image already cached for %s", condition)
+			return
+		}
+
 		if s.imageGenMu != nil {
 			s.imageGenMu.Lock()
 			defer s.imageGenMu.Unlock()

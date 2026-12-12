@@ -380,13 +380,18 @@ func smokeLevelFromReading(reading *ecowitt.AirQualityReading) forecast.SmokeLev
 // the widget's key.
 func (s *Server) CurrentNow() forecast.Now {
 	now := s.nowTime()
-	var primary *models.Observation
-	if observations, err := s.latestObservations(now); err != nil {
+	return s.currentNow(s.freshPrimary(now), s.currentAirQuality(now), now)
+}
+
+// freshPrimary is the primary station's latest reading, or nil when it is
+// missing or stale.
+func (s *Server) freshPrimary(now time.Time) *models.Observation {
+	observations, err := s.latestObservations(now)
+	if err != nil {
 		log.Printf("current condition: %v", err)
-	} else {
-		primary = observations.Primary
+		return nil
 	}
-	return s.currentNow(primary, s.currentAirQuality(now), now)
+	return observations.Primary
 }
 
 // currentNow describes the weather now from the primary station's fresh
