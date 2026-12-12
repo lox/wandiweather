@@ -96,7 +96,7 @@ Each concept is computed in one place; every surface (web page, `/api/*`, widget
 |-------|---------|
 | `observations` | PWS readings with `obs_type` and `quality_flags` for ML filtering |
 | `forecasts` | WU and BOM daily forecasts with `source` and `location_id` |
-| `forecast_periods` | Open-Meteo and BOM hourly forecasts and day/night periods |
+| `forecast_periods` | Open-Meteo and BOM hourly forecasts, WU day/night periods and daily precipitation periods |
 | `displayed_hourly_temperatures` | First served temperature per station, issue hour and target, raw ECMWF and observed temperature |
 | `daily_summaries` | Computed daily stats with regime flags |
 | `forecast_verification` | Bias tracking per forecast |
@@ -131,7 +131,7 @@ Forecast fetching uses `robfig/cron` for fixed-time collection (Melbourne timezo
 | 5pm  | Evening update |
 | 11pm | Night update |
 | 6am  | Daily jobs (summaries, verification) |
-| :20 hourly | Open-Meteo ECMWF and UKMO (live temperature blend), GFS (UV), stored once per new model run |
+| :20 hourly | Check for new Open-Meteo runs: ECMWF and UKMO (live temperature blend), GFS (UV). The scheduler remembers the last run in memory. |
 
 Observations poll every 5 minutes. Alerts and fire danger poll every 5 minutes (VicEmergency events feed, North East district).
 
