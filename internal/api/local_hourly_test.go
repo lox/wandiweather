@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"html"
@@ -86,9 +87,12 @@ func TestLocalHourlyResponses(t *testing.T) {
 	if _, err := srv.BuildPushSnapshot(); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/api/hourly", nil))
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM displayed_hourly_temperatures`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("internal reads recorded %d: %v", n, err)
+		t.Fatalf("internal or cancelled reads recorded %d: %v", n, err)
 	}
 	// Calibrated 12 and 10, plus three quarters of the 4 degree residual.
 	for _, path := range []string{"/api/hourly", "/api/widget"} {

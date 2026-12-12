@@ -3,6 +3,7 @@ package api
 import (
 	"log"
 	"math"
+	"net/http"
 	"sync"
 	"time"
 
@@ -127,13 +128,12 @@ func (s *Server) applyLocalHourly(now time.Time, data *HourlyForecastData, point
 	}
 }
 
-func (s *Server) recordHourly(sample hourlySample) {
-	if len(sample.points) == 0 {
+func (s *Server) recordHourly(w http.ResponseWriter, r *http.Request, sample hourlySample) {
+	if r.Method != http.MethodGet || len(sample.points) == 0 {
 		return
 	}
 	c := &s.hourly
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	// A response can finish after the cache rolls over. SQLite still deduplicates it.
 	var recorded map[time.Time]bool
 	if sample.station == c.station && sample.issue.Truncate(time.Hour).Equal(c.hour) {
@@ -145,7 +145,8 @@ func (s *Server) recordHourly(sample hourlySample) {
 			pending = append(pending, p)
 		}
 	}
-	if len(pending) == 0 {
+	c.mu.Unlock()
+	if len(pending) == 0 || r.Context().Err() != nil || http.NewResponseController(w).Flush() != nil {
 		return
 	}
 	if err := s.store.RecordHourly(sample.station, sample.issue, pending); err != nil {
@@ -153,6 +154,9 @@ func (s *Server) recordHourly(sample hourlySample) {
 		return
 	}
 	if recorded != nil {
+		// The captured map belongs to this issue hour even if the fit has changed.
+		c.mu.Lock()
+		defer c.mu.Unlock()
 		for _, p := range pending {
 			recorded[p.Target] = true
 		}

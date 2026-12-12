@@ -188,8 +188,8 @@ func (s *Server) handleAPIWidget(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Cache-Control", "public, max-age=60")
-	if writeJSON(w, http.StatusOK, resp) && r.Method == http.MethodGet {
-		s.recordHourly(resp.sample)
+	if writeJSON(w, http.StatusOK, resp) {
+		s.recordHourly(w, r, resp.sample)
 	}
 }
 

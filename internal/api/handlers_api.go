@@ -108,7 +108,7 @@ func (s *Server) handleAPIHourly(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if writeJSON(w, http.StatusOK, data) && r.Method == http.MethodGet {
-		s.recordHourly(data.sample)
+	if writeJSON(w, http.StatusOK, data) {
+		s.recordHourly(w, r, data.sample)
 	}
 }

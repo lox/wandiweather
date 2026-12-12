@@ -181,8 +181,8 @@ func (s *Server) handleHourlyPartial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := buildHourlyPartialData(hourly)
-	if s.renderTemplate(w, "hourly.html", view) && r.Method == http.MethodGet {
-		s.recordHourly(hourly.sample)
+	if s.renderTemplate(w, "hourly.html", view) {
+		s.recordHourly(w, r, hourly.sample)
 	}
 }
 
