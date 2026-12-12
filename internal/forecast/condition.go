@@ -364,7 +364,6 @@ func SmokeLevelFromAirQuality(aqi int, hasAQI bool, pm25 float64) SmokeLevel {
 const baseStylePrompt = `Serene watercolor landscape painting of Wandiligong valley in the Australian Alps.
 Rolling green hills with eucalyptus trees, distant mountains in soft purple haze.
 Style: impressionistic watercolor, soft gradients, muted earth tones, peaceful and minimal.
-Wide panoramic composition suitable for a website header banner.
 No text, no people, no buildings, no animals.`
 
 // conditionPrompts maps each weather condition to specific visual elements (time-neutral).

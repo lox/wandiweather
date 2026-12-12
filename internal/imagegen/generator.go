@@ -40,20 +40,47 @@ func NewGenerator() (*Generator, error) {
 	}, nil
 }
 
-// Generate creates an image for the given weather condition, time of day, and smoke level.
+// Shape is a painting's orientation.
+type Shape string
+
+const (
+	// Landscape is the 1536x1024 banner used by the web page and the iOS app.
+	Landscape Shape = "landscape"
+	// Portrait is a 1024x1536 painting composed for phone screens.
+	Portrait Shape = "portrait"
+)
+
+// CacheKey returns the cache key for a condition painted in this shape.
+// Landscape keeps the bare condition so existing cached paintings stay valid.
+func (s Shape) CacheKey(condition forecast.WeatherCondition) forecast.WeatherCondition {
+	if s == Portrait {
+		return condition + "_portrait"
+	}
+	return condition
+}
+
+// Generate creates an image for the given weather condition, time of day, smoke level and shape.
 // Returns the image as PNG bytes.
-func (g *Generator) Generate(ctx context.Context, condition forecast.WeatherCondition, tod forecast.TimeOfDay, smoke forecast.SmokeLevel, t time.Time) ([]byte, error) {
+func (g *Generator) Generate(ctx context.Context, condition forecast.WeatherCondition, tod forecast.TimeOfDay, smoke forecast.SmokeLevel, t time.Time, shape Shape) ([]byte, error) {
 	moon := forecast.GetMoonPhase(t)
 	prompt := forecast.BuildPromptWithTimeAndMoonAndSmoke(condition, tod, moon, smoke)
 	fullCondition := forecast.ConditionWithTimeAndSmoke(condition, tod, smoke)
 
-	log.Printf("Generating weather image for: %s (moon: %s)", fullCondition, moon)
+	size := openai.ImageGenerateParamsSize1536x1024
+	composition := "Wide panoramic composition suitable for a website header banner."
+	if shape == Portrait {
+		size = openai.ImageGenerateParamsSize1024x1536
+		composition = "Tall portrait composition for a phone screen: open sky across the upper half, the mountains and valley across the lower half."
+	}
+	prompt += "\n\nComposition: " + composition
+
+	log.Printf("Generating %s weather image for: %s (moon: %s)", shape, fullCondition, moon)
 
 	resp, err := g.client.Images.Generate(ctx, openai.ImageGenerateParams{
 		Model:        g.model,
 		Prompt:       prompt,
-		Size:         openai.ImageGenerateParamsSize1536x1024, // Wide landscape for header
-		Quality:      openai.ImageGenerateParamsQualityLow,    // Cost-effective
+		Size:         size,
+		Quality:      openai.ImageGenerateParamsQualityMedium, // Low looked soft when shown full-bleed
 		OutputFormat: openai.ImageGenerateParamsOutputFormatPNG,
 	})
 	if err != nil {
