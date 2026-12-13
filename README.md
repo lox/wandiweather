@@ -48,7 +48,16 @@ Visit http://localhost:8080. Settings can also go in a `.env` file (see `.env.ex
 | `PORT` | No | HTTP port (default `8080`) |
 | `OPENAI_API_KEY` | No | Enables watercolor banner generation |
 | `ECOWITT_API_KEY`, `ECOWITT_APP_KEY` (or `ECOWITT_APPLICATION_KEY`), `ECOWITT_MAC` | No | Enables Ecowitt air quality; all three are needed |
+| `ECOWITT_FORWARD_SHA256` | No | Hex SHA-256 digest of Home Assistant's bearer token. Without it `POST /api/ecowitt` returns 404. |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_B64` or `APNS_KEY_PATH`, `APNS_BUNDLE_ID` | No | Enables Live Activity push delivery |
+
+### Home Assistant comparison feed
+
+Send one JSON report per console per minute over HTTPS to `POST /api/ecowitt` with `Authorization: Bearer <token>`. Keep the random 64-character hex token on Home Assistant. Hash the token text without a newline for the server.
+
+Include `station_id` (`IWANDI25` kitchen or `IWANDI23` study), `observed_at` (RFC 3339, the earlier of the temperature and humidity `last_reported` times), `temperature_c` and `humidity_pct`. This timestamp records receipt by Home Assistant, not the forwarding time. The server rejects reports more than five minutes old or one minute ahead.
+
+Optional numeric fields: `pressure_hpa` (absolute), `wind_kmh`, `gust_kmh`, `wind_direction_deg`, `rain_rate_mm_h` and `daily_rain_mm` (WH40 only), `uv_index`, `solar_w_m2`. Omit unavailable values or use null. A 204 means the report was accepted, including exact repeats. Check `ecowitt` / `ha/observations` in `ingest_runs` and `raw_payloads` for comparison. WU still supplies live observations.
 
 ## Tasks
 
