@@ -133,7 +133,7 @@ CREATE TABLE observed_periods (
 );
 ```
 
-Melbourne-local boundaries are daily 00:00-00:00, day 06:00-18:00, and night 18:00-06:00 the next day.
+The calendar day runs midnight to midnight. WU rain combines 07:00–19:00 and 19:00–07:00 the next day in Melbourne time.
 
 ### Component Verification
 
@@ -271,7 +271,7 @@ GROUP BY period.source, period.period, component.metric, verification.hit_class;
 - Keep supported metric names and units in code.
 - Preserve migration 27 and consume its transitional columns in migration 28.
 - Use Melbourne-local day/night windows, with night crossing midnight.
-- Require 95% observed coverage, ignore gaps over 90 minutes, and fail closed when a reset follows a gap over 15 minutes.
+- Require 95% coverage in each half. Exclude gaps over 90 minutes from coverage. Require a reading within 15 minutes at or before each boundary, a gap of at most 15 minutes across midnight and no other counter drops.
 - Prefer precipitation chance as the rain-occurrence signal and fall back to amount only when chance is unavailable.
 - Use a 30% chance threshold and 0.2 mm amount/observation threshold for initial rain-occurrence verification.
 - Keep legacy daily forecast and accuracy paths unchanged until component history is sufficient.

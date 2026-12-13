@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/lox/wandiweather/internal/models"
@@ -12,6 +13,14 @@ const (
 	maxRainObservationGap      = 90 * time.Minute
 	maxRainResetObservationGap = 15 * time.Minute
 )
+
+func wuRainBounds(date time.Time, loc *time.Location) (start, evening, end time.Time) {
+	y, m, d := date.Date()
+	start = time.Date(y, m, d, 7, 0, 0, 0, loc).UTC()
+	evening = time.Date(y, m, d, 19, 0, 0, 0, loc).UTC()
+	end = time.Date(y, m, d+1, 7, 0, 0, 0, loc).UTC()
+	return
+}
 
 func rainPeriodBounds(validDate time.Time, period string, loc *time.Location) (time.Time, time.Time, error) {
 	localDate := time.Date(validDate.Year(), validDate.Month(), validDate.Day(), 0, 0, 0, 0, loc)
@@ -23,11 +32,9 @@ func rainPeriodBounds(validDate time.Time, period string, loc *time.Location) (t
 		start = localDate
 		end = time.Date(year, month, day+1, 0, 0, 0, 0, loc)
 	case "day":
-		start = time.Date(year, month, day, 6, 0, 0, 0, loc)
-		end = time.Date(year, month, day, 18, 0, 0, 0, loc)
+		start, end, _ = wuRainBounds(validDate, loc)
 	case "night":
-		start = time.Date(year, month, day, 18, 0, 0, 0, loc)
-		end = time.Date(year, month, day+1, 6, 0, 0, 0, loc)
+		_, start, end = wuRainBounds(validDate, loc)
 	default:
 		return time.Time{}, time.Time{}, fmt.Errorf("unsupported rain period %q", period)
 	}
@@ -35,23 +42,26 @@ func rainPeriodBounds(validDate time.Time, period string, loc *time.Location) (t
 }
 
 // ComputeObservedRainPeriod derives rainfall from cumulative gauge readings.
-// A falling gauge value is treated as a reset, with the new value contributing
-// rainfall since the reset.
+// Adjacent WU periods share the last reading at or before their boundary.
 func (s *Store) ComputeObservedRainPeriod(stationID string, validDate time.Time, period string) (*models.ObservedPeriod, error) {
 	start, end, err := rainPeriodBounds(validDate, period, s.loc)
 	if err != nil {
 		return nil, err
 	}
 
+	from := start
+	if period != "daily" {
+		from = start.Add(-maxRainResetObservationGap)
+	}
 	rows, err := s.db.Query(`
 		SELECT observed_at, precip_total
 		FROM observations
 		WHERE station_id = ?
 		  AND observed_at >= ?
 		  AND observed_at <= ?
-		  AND precip_total IS NOT NULL
+		  AND precip_total >= 0 AND obs_type = 'instant' AND qc_status IN (0,1)
 		ORDER BY observed_at
-	`, stationID, start.UTC(), end.UTC())
+	`, stationID, from.UTC(), end.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("query rain observations: %w", err)
 	}
@@ -66,7 +76,7 @@ func (s *Store) ComputeObservedRainPeriod(stationID string, validDate time.Time,
 		ComputedAt:  time.Now().UTC(),
 	}
 
-	var previousAt time.Time
+	var firstAt, previousAt time.Time
 	var previousTotal float64
 	var precipTotal float64
 	var covered time.Duration
@@ -77,17 +87,20 @@ func (s *Store) ComputeObservedRainPeriod(stationID string, validDate time.Time,
 		if err := rows.Scan(&observedAt, &total); err != nil {
 			return nil, fmt.Errorf("scan rain observation: %w", err)
 		}
-		result.ObservationCount++
-		if !previousAt.IsZero() {
+		if previousAt.IsZero() || !observedAt.After(start) {
+			firstAt = observedAt
+			result.ObservationCount = 1
+		} else {
+			result.ObservationCount++
 			gap := observedAt.Sub(previousAt)
-			gaugeReset := total < previousTotal
-			if gaugeReset && gap > maxRainResetObservationGap {
+			gaugeReset := observedAt.In(s.loc).Day() != previousAt.In(s.loc).Day()
+			if (gaugeReset && gap > maxRainResetObservationGap) || (!gaugeReset && total < previousTotal) {
 				unsafeReset = true
 			}
 			if gap > 0 && gap <= maxRainObservationGap && (!gaugeReset || gap <= maxRainResetObservationGap) {
-				covered += gap
+				covered += min(gap, observedAt.Sub(start))
 			}
-			if !gaugeReset {
+			if !gaugeReset && total >= previousTotal {
 				precipTotal += total - previousTotal
 			} else {
 				precipTotal += total
@@ -101,11 +114,14 @@ func (s *Store) ComputeObservedRainPeriod(stationID string, validDate time.Time,
 	}
 	result.CoverageMinutes = int(covered / time.Minute)
 	if result.ObservationCount >= 2 {
-		result.PrecipTotal = sql.NullFloat64{Float64: precipTotal, Valid: true}
+		result.PrecipTotal = sql.NullFloat64{Float64: math.Round(precipTotal*1000) / 1000, Valid: true}
 	}
 	durationMinutes := int(result.PeriodEnd.Sub(result.PeriodStart) / time.Minute)
 	result.IsComplete = result.PrecipTotal.Valid && !unsafeReset && durationMinutes > 0 &&
 		result.CoverageMinutes*100 >= durationMinutes*95
+	if period != "daily" && (firstAt.After(start) || end.Sub(previousAt) > maxRainResetObservationGap) {
+		result.IsComplete = false
+	}
 
 	return result, nil
 }

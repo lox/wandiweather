@@ -47,9 +47,9 @@ func TestVerifyRainTiming_SkipsIncompleteObservationPeriods(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("insert forecast: %v", err)
 	}
-	for _, hour := range []int{18, 19, 6} {
+	for _, hour := range []int{19, 20, 7} {
 		observedAt := time.Date(2026, time.July, 10, hour, 0, 0, 0, loc)
-		if hour == 6 {
+		if hour == 7 {
 			observedAt = observedAt.AddDate(0, 0, 1)
 		}
 		if err := s.InsertObservation(models.Observation{
@@ -96,7 +96,7 @@ func TestVerifyRainTiming_DoesNotRequireTemperatureForecast(t *testing.T) {
 		t.Fatalf("insert forecast: %v", err)
 	}
 
-	periodStart := time.Date(2026, time.July, 10, 6, 0, 0, 0, loc)
+	periodStart := time.Date(2026, time.July, 10, 7, 0, 0, 0, loc)
 	for i := 0; i <= 72; i++ {
 		if err := s.InsertObservation(models.Observation{
 			StationID:   "PRIMARY",
@@ -107,8 +107,8 @@ func TestVerifyRainTiming_DoesNotRequireTemperatureForecast(t *testing.T) {
 		}
 	}
 
-	if err := jobs.VerifyRainTiming(validDate); err != nil {
-		t.Fatalf("VerifyRainTiming: %v", err)
+	if err := jobs.VerifyPendingRain(validDate.AddDate(0, 0, 2)); err != nil {
+		t.Fatalf("VerifyPendingRain: %v", err)
 	}
 	rows, err := s.GetForecastComponentVerifications(validDate)
 	if err != nil {
@@ -133,14 +133,14 @@ func TestVerifyRainTiming_SkipsPeriodWithUnsafeGaugeReset(t *testing.T) {
 		t.Fatalf("insert forecast: %v", err)
 	}
 
-	periodStart := time.Date(2026, time.July, 10, 18, 0, 0, 0, loc)
+	periodStart := time.Date(2026, time.July, 10, 19, 0, 0, 0, loc)
 	for i := 0; i <= 72; i++ {
-		if i == 36 {
+		if i == 30 {
 			continue
 		}
 		total := 2 + float64(i)/100
-		if i > 36 {
-			total = float64(i-36) / 100
+		if i > 30 {
+			total = float64(i-30) / 100
 		}
 		if err := s.InsertObservation(models.Observation{
 			StationID:   "PRIMARY",
