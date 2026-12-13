@@ -1298,6 +1298,9 @@ func TestAPIHourlyMidWindowAndPartialWindow(t *testing.T) {
 	t.Parallel()
 
 	s, _ := setupTestStore(t)
+	if err := s.UpsertStation(models.Station{StationID: "primary", Active: true, IsPrimary: true}); err != nil {
+		t.Fatal(err)
+	}
 	mel, err := time.LoadLocation("Australia/Melbourne")
 	if err != nil {
 		t.Fatalf("load Melbourne timezone: %v", err)
@@ -1394,6 +1397,29 @@ func TestAPIHourlyMidWindowAndPartialWindow(t *testing.T) {
 		pt := resp.Hours[i]
 		if pt.PrecipWindowHours != 3 || pt.PrecipMax == nil || *pt.PrecipMax != 3.0 || pt.PrecipChance == nil || *pt.PrecipChance != 50 {
 			t.Fatalf("complete hour %d = (win=%d, max=%v, chance=%v), want (3, 3.0, 50)", i, pt.PrecipWindowHours, pt.PrecipMax, pt.PrecipChance)
+		}
+	}
+	// A revised dry run before 15:00 must not overwrite the first 50% / 3 mm forecast.
+	now = now.Add(15 * time.Minute)
+	for i := 3; i < 6; i++ {
+		insertHour(now, winStart.Add(time.Duration(i)*time.Hour), 0, 0)
+	}
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/widget", nil))
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	for i := range 37 {
+		if err := s.InsertObservation(models.Observation{StationID: "primary", ObservedAt: winStart.Add(3*time.Hour + time.Duration(i)*5*time.Minute), PrecipTotal: sql.NullFloat64{Valid: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = winStart.Add(7 * time.Hour)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/accuracy", nil))
+	for _, want := range []string{"False alarms: 1", "3.0 mm average error", "1 checked · 0 skipped", "1 revised"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("missing %q", want)
 		}
 	}
 }

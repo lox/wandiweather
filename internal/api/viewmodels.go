@@ -239,6 +239,7 @@ type AccuracyData struct {
 	LeadTimeData              []LeadTimeRow
 	RegimeStats               []RegimeRow
 	RainStats                 []RainStatsDisplay
+	WindowRain                *rainReport
 }
 
 // VerificationRow represents a single verification entry.

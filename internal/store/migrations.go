@@ -621,6 +621,19 @@ CREATE TABLE displayed_hourly_temperatures (
 		Description: "Keep the hourly blend before the correction limit",
 		SQL:         `ALTER TABLE displayed_hourly_temperatures ADD COLUMN uncapped REAL;`,
 	},
+	{
+		Version:     36,
+		Description: "Keep each served run for the next three-hour rain window",
+		SQL: `CREATE TABLE displayed_rain (
+    station_id TEXT NOT NULL,
+    window_start DATETIME NOT NULL,
+    fetched_at DATETIME NOT NULL,
+    issued_at DATETIME NOT NULL,
+    chance INTEGER NOT NULL,
+    amount REAL NOT NULL,
+    PRIMARY KEY (station_id, window_start, fetched_at)
+);`,
+	},
 }
 
 func createForecastDataRegime(tx *sql.Tx) error {
