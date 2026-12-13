@@ -155,7 +155,14 @@ func (s *Scheduler) Run(ctx context.Context) {
 		}
 	})
 
+	verifyRain := func() {
+		if err := s.daily.VerifyPendingRain(time.Now()); err != nil {
+			log.Printf("scheduler: WU rain verification failed: %v", err)
+		}
+	}
+	s.addCronJob("10 7 * * *", "verify WU rain", verifyRain)
 	s.cron.Start()
+	verifyRain()
 	if s.bomHourlyAPI != nil {
 		log.Println("scheduler: cron started (daily forecasts at 5am, 11am, 5pm, 11pm; BOM hourly at :05; Open-Meteo new runs checked at :20 Melbourne time)")
 	} else {

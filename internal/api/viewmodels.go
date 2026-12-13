@@ -280,6 +280,7 @@ type LeadTimeRow struct {
 type RainStatsDisplay struct {
 	Source      string
 	Days        int
+	Skipped     int
 	RainDays    int
 	Hits        int
 	FalseAlarms int

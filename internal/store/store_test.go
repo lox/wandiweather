@@ -477,10 +477,12 @@ func TestInsertForecast_DualWritesWUForecastPeriods(t *testing.T) {
 	if len(periods) != 1 {
 		t.Fatalf("len(day periods) = %d, want 1", len(periods))
 	}
-	wantStart := time.Date(2026, time.July, 10, 6, 0, 0, 0, loc).UTC()
+	// WU's documented daypart is 7 am to 7 pm local time.
+	wantStart := time.Date(2026, time.July, 10, 7, 0, 0, 0, loc).UTC()
+	wantEnd := time.Date(2026, time.July, 10, 19, 0, 0, 0, loc).UTC()
 	chance, ok := periods[0].Component(models.ForecastMetricPrecipChance)
-	if !ok || !chance.Value.Valid || periods[0].PeriodStart != wantStart || chance.Value.Float64 != 20 {
-		t.Fatalf("day period = %+v, want start %s and chance 20", periods[0], wantStart)
+	if !ok || !chance.Value.Valid || periods[0].PeriodStart != wantStart || periods[0].PeriodEnd != wantEnd || chance.Value.Float64 != 20 {
+		t.Fatalf("day period = %+v, want %s to %s and chance 20", periods[0], wantStart, wantEnd)
 	}
 }
 

@@ -33,17 +33,16 @@ func forecastPeriodsForForecast(forecast models.Forecast, forecastID int64, loc 
 	base, validLocal := forecastPeriodBase(forecast, forecastID, loc)
 
 	if forecast.Source == models.SourceWU {
+		start, evening, end := wuRainBounds(validLocal, loc)
 		day := base
 		day.Period = "day"
-		day.PeriodStart = time.Date(validLocal.Year(), validLocal.Month(), validLocal.Day(), 6, 0, 0, 0, loc).UTC()
-		day.PeriodEnd = time.Date(validLocal.Year(), validLocal.Month(), validLocal.Day(), 18, 0, 0, 0, loc).UTC()
+		day.PeriodStart, day.PeriodEnd = start, evening
 		day.RawPeriodKey = "day"
 		day.Components = rainComponents(forecast.PrecipChanceDay, forecast.PrecipAmountDay, sql.NullFloat64{}, sql.NullFloat64{}, "")
 
 		night := base
 		night.Period = "night"
-		night.PeriodStart = time.Date(validLocal.Year(), validLocal.Month(), validLocal.Day(), 18, 0, 0, 0, loc).UTC()
-		night.PeriodEnd = time.Date(validLocal.Year(), validLocal.Month(), validLocal.Day()+1, 6, 0, 0, 0, loc).UTC()
+		night.PeriodStart, night.PeriodEnd = evening, end
 		night.IsNight = true
 		night.RawPeriodKey = "night"
 		night.Components = rainComponents(forecast.PrecipChanceNight, forecast.PrecipAmountNight, sql.NullFloat64{}, sql.NullFloat64{}, "")
@@ -85,6 +84,9 @@ func dailyForecastPeriod(forecast models.Forecast, forecastID int64, loc *time.L
 	daily.Period = "daily"
 	daily.PeriodStart = validLocal.UTC()
 	daily.PeriodEnd = validLocal.AddDate(0, 0, 1).UTC()
+	if forecast.Source == models.SourceWU {
+		daily.PeriodStart, _, daily.PeriodEnd = wuRainBounds(validLocal, loc)
+	}
 	daily.RawPeriodKey = "daily"
 	daily.Components = components
 	return daily, true

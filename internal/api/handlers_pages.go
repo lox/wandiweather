@@ -356,6 +356,7 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 			d := RainStatsDisplay{
 				Source:      accuracySourceLabel(rs.Source),
 				Days:        rs.Days,
+				Skipped:     rs.Skipped,
 				RainDays:    rs.RainDays,
 				Hits:        rs.Hits,
 				FalseAlarms: rs.FalseAlarms,

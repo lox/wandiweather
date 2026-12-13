@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"math"
 	"time"
 
 	"github.com/lox/wandiweather/internal/forecast"
@@ -36,14 +37,12 @@ func (d *DailyJobs) RunAll(forDate time.Time) error {
 		errs = append(errs, fmt.Errorf("summaries: %w", err))
 	}
 
-	if err := d.VerifyRainTiming(forDate); err != nil {
-		log.Printf("daily: rain timing verification error: %v", err)
-		errs = append(errs, fmt.Errorf("rain timing verification: %w", err))
-	}
-
 	if err := d.VerifyForecasts(forDate); err != nil {
 		log.Printf("daily: verification error: %v", err)
 		errs = append(errs, fmt.Errorf("verification: %w", err))
+	}
+	if err := d.VerifyPendingRain(time.Now()); err != nil {
+		errs = append(errs, fmt.Errorf("rain verification: %w", err))
 	}
 
 	if err := d.verifyHourly(forDate); err != nil {
@@ -128,6 +127,22 @@ func (d *DailyJobs) logHourlyShadow(station string, day, start, end time.Time, o
 	return nil
 }
 
+func (d *DailyJobs) VerifyPendingRain(now time.Time) error {
+	dates, err := d.store.PendingRainDates(now)
+	if err != nil {
+		return err
+	}
+	for _, date := range dates {
+		if err := d.VerifyRainTiming(date); err != nil {
+			return fmt.Errorf("rain for %s: %w", date.Format(time.DateOnly), err)
+		}
+	}
+	if len(dates) > 0 {
+		log.Printf("daily: rechecked WU rain for %d dates", len(dates))
+	}
+	return nil
+}
+
 // VerifyRainTiming computes primary-station period actuals and verifies WU's
 // day/night rain signals. Incomplete observation windows are persisted for
 // coverage diagnostics but are not scored.
@@ -197,7 +212,12 @@ func (d *DailyJobs) VerifyRainTiming(forDate time.Time) error {
 		}
 	}
 
-	return nil
+	var total sql.NullFloat64
+	day, night := observed["day"], observed["night"]
+	if day.IsComplete && night.IsComplete {
+		total = sql.NullFloat64{Valid: true, Float64: math.Round((day.PrecipTotal.Float64+night.PrecipTotal.Float64)*1000) / 1000}
+	}
+	return d.store.RecordWURain(forDate, total)
 }
 
 func rainSignalComponent(period models.ForecastPeriod) (models.ForecastComponent, bool) {
@@ -451,7 +471,11 @@ func (d *DailyJobs) VerifyForecasts(forDate time.Time) error {
 				Valid:   true,
 			}
 		}
-		if fc.PrecipAmount.Valid && actuals.PrecipSum.Valid {
+		if fc.Source == models.SourceWU {
+			// The 6 am job has a complete calendar day, but WU's night is still open.
+			v.ForecastPrecip = fc.PrecipAmount
+			v.ActualPrecip = sql.NullFloat64{}
+		} else if fc.PrecipAmount.Valid && actuals.PrecipSum.Valid {
 			v.ForecastPrecip = fc.PrecipAmount
 			v.BiasPrecip = sql.NullFloat64{
 				Float64: fc.PrecipAmount.Float64 - actuals.PrecipSum.Float64,
@@ -532,12 +556,12 @@ func (d *DailyJobs) BackfillVerification() error {
 		if date.After(time.Now().Add(-24 * time.Hour)) {
 			continue
 		}
-		if err := d.VerifyRainTiming(date); err != nil {
-			log.Printf("daily: verify rain timing %s: %v", date.Format("2006-01-02"), err)
-		}
 		if err := d.VerifyForecasts(date); err != nil {
 			log.Printf("daily: verify %s: %v", date.Format("2006-01-02"), err)
 		}
+	}
+	if err := d.VerifyPendingRain(time.Now()); err != nil {
+		return err
 	}
 
 	corrector := forecast.NewBiasCorrector(d.store)

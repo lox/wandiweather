@@ -98,7 +98,8 @@ All times are Melbourne time.
 | Every 5 minutes | PWS observations, VicEmergency alerts and fire danger, air quality |
 | 5am, 11am, 5pm, 11pm | WU daily forecast; 5am captures today's minimum before sunrise |
 | :20 hourly | Check Open-Meteo for new ECMWF, UKMO and GFS runs |
-| 6am | Daily summaries and forecast verification, including the hourly experiment |
+| 6am | Daily summaries and temperature verification, including the hourly experiment |
+| 7:10am | Check WU rain after the 7am close and catch up on ungraded dates |
 
 ## Web Routes
 

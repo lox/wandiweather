@@ -366,6 +366,7 @@ func (s *Store) GetBestLeadVerificationWithRegime(limit int) ([]VerificationWith
 type RainVerificationStats struct {
 	Source      string
 	Days        int
+	Skipped     int
 	RainDays    int
 	Hits        int
 	FalseAlarms int
@@ -458,6 +459,53 @@ func (s *Store) GetRegimeVerificationStats(windowDays int) ([]RegimeStats, error
 	return results, rows.Err()
 }
 
+// PendingRainDates includes historical checks invalidated by migration 37.
+// Wait for the first polling cycle after the local 7 am close.
+func (s *Store) PendingRainDates(now time.Time) ([]time.Time, error) {
+	local := now.In(s.loc)
+	cutoff := local.AddDate(0, 0, -1)
+	_, _, closeAt := wuRainBounds(cutoff, s.loc)
+	if now.Before(closeAt.Add(10 * time.Minute)) {
+		cutoff = cutoff.AddDate(0, 0, -1)
+	}
+	// A rain-only forecast can have day/night components but no temperature verification.
+	rows, err := s.db.Query(`SELECT substr(v.valid_date,1,10) AS day FROM forecast_verification v
+		JOIN forecasts f ON f.id=v.forecast_id WHERE f.source='wu' AND v.rain_checked_at IS NULL
+		AND substr(v.valid_date,1,10)<=?1
+		UNION
+		SELECT substr(p.valid_date,1,10) FROM forecast_periods p
+		WHERE p.source='wu' AND p.period IN ('day','night') AND substr(p.valid_date,1,10)<=?1
+		AND NOT EXISTS (SELECT 1 FROM observed_periods o WHERE o.period=p.period
+			AND o.station_id=(SELECT station_id FROM stations WHERE is_primary=TRUE LIMIT 1)
+			AND o.period_start=p.period_start)
+		ORDER BY day DESC`, cutoff.Format(time.DateOnly))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var dates []time.Time
+	for rows.Next() {
+		var day string
+		if err := rows.Scan(&day); err != nil {
+			return nil, err
+		}
+		date, err := time.ParseInLocation(time.DateOnly, day, s.loc)
+		if err != nil {
+			return nil, err
+		}
+		dates = append(dates, date)
+	}
+	return dates, rows.Err()
+}
+
+// RecordWURain updates all leads together. A checked NULL means insufficient
+// gauge coverage, distinct from both zero accumulation and a pending night.
+func (s *Store) RecordWURain(date time.Time, actual sql.NullFloat64) error {
+	_, err := s.db.Exec(`UPDATE forecast_verification SET actual_precip=?, bias_precip=forecast_precip-?, rain_checked_at=CURRENT_TIMESTAMP
+		WHERE substr(valid_date,1,10)=? AND forecast_id IN (SELECT id FROM forecasts WHERE source='wu')`, actual, actual, date.Format(time.DateOnly))
+	return err
+}
+
 func (s *Store) GetRainVerificationStats(windowDays int) ([]RainVerificationStats, error) {
 	cutoff := time.Now().In(s.loc).AddDate(0, 0, -windowDays).Format("2006-01-02")
 	// Group only after filtering. Otherwise SQLite can scan all verifications
@@ -479,13 +527,14 @@ func (s *Store) GetRainVerificationStats(windowDays int) ([]RainVerificationStat
 			JOIN forecasts f ON v.forecast_id = f.id
 			WHERE SUBSTR(v.valid_date, 1, 10) >= ?
 			  AND v.forecast_precip IS NOT NULL
-			  AND v.actual_precip IS NOT NULL
+			  AND (v.actual_precip IS NOT NULL OR v.rain_checked_at IS NOT NULL)
 			  AND f.source IN ('wu', '`+models.SourceBOMDaily+`')
 			  AND f.day_of_forecast = 1
 		)
 		SELECT
 			source,
-			COUNT(*) as days,
+			COUNT(actual_precip) as days,
+			COUNT(*) - COUNT(actual_precip) as skipped,
 			SUM(CASE WHEN actual_precip > 0.2 THEN 1 ELSE 0 END) as rain_days,
 			SUM(CASE WHEN forecast_wet = 1 AND actual_precip > 0.2 THEN 1 ELSE 0 END) as hits,
 			SUM(CASE WHEN forecast_wet = 1 AND actual_precip <= 0.2 THEN 1 ELSE 0 END) as false_alarms,
@@ -504,7 +553,7 @@ func (s *Store) GetRainVerificationStats(windowDays int) ([]RainVerificationStat
 	var results []RainVerificationStats
 	for rows.Next() {
 		var rs RainVerificationStats
-		if err := rows.Scan(&rs.Source, &rs.Days, &rs.RainDays, &rs.Hits, &rs.FalseAlarms, &rs.Misses, &rs.CorrectDry, &rs.MAEPrecip); err != nil {
+		if err := rows.Scan(&rs.Source, &rs.Days, &rs.Skipped, &rs.RainDays, &rs.Hits, &rs.FalseAlarms, &rs.Misses, &rs.CorrectDry, &rs.MAEPrecip); err != nil {
 			return nil, err
 		}
 		results = append(results, rs)

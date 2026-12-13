@@ -634,6 +634,57 @@ CREATE TABLE displayed_hourly_temperatures (
     PRIMARY KEY (station_id, window_start, fetched_at)
 );`,
 	},
+	{
+		Version:     37,
+		Description: "Align WU rain periods and queue historical rain checks",
+		Apply:       alignWURainPeriods,
+	},
+}
+
+func alignWURainPeriods(tx *sql.Tx) error {
+	loc, err := time.LoadLocation("Australia/Melbourne")
+	if err != nil {
+		return err
+	}
+	// Rebuild from civil dates rather than adding an hour to legacy rows:
+	// daily fallbacks started at midnight and migration 28 may already use 7 am.
+	rows, err := tx.Query(`SELECT id, valid_date, period FROM forecast_periods WHERE source='wu' AND period IN ('day','night','daily')`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var periods []models.ForecastPeriod
+	for rows.Next() {
+		var p models.ForecastPeriod
+		if err := rows.Scan(&p.ID, &p.ValidDate, &p.Period); err != nil {
+			return err
+		}
+		periods = append(periods, p)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, p := range periods {
+		start, evening, end := wuRainBounds(p.ValidDate, loc)
+		switch p.Period {
+		case "day":
+			end = evening
+		case "night":
+			start = evening
+		}
+		if _, err := tx.Exec(`UPDATE forecast_periods SET period_start=?, period_end=? WHERE id=?`, start, end, p.ID); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`ALTER TABLE forecast_verification ADD COLUMN rain_checked_at DATETIME;
+		UPDATE forecast_verification SET actual_precip=NULL, bias_precip=NULL
+		WHERE forecast_id IN (SELECT id FROM forecasts WHERE source='wu');
+		DELETE FROM forecast_component_verification WHERE verification_kind='rain_occurrence' AND verifier_version='rain-occurrence-v1'
+		AND forecast_component_id IN (SELECT c.id FROM forecast_components c JOIN forecast_periods p ON p.id=c.forecast_period_id
+		WHERE p.source='wu' AND p.period IN ('day','night'));
+		UPDATE observed_periods SET is_complete=FALSE WHERE period IN ('day','night');
+		CREATE INDEX idx_observed_periods_station_start ON observed_periods(station_id,period_start,period);`)
+	return err
 }
 
 func createForecastDataRegime(tx *sql.Tx) error {

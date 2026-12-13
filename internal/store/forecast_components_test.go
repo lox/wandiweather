@@ -130,9 +130,9 @@ func TestComputeObservedRainPeriod_HandlesMidnightReset(t *testing.T) {
 
 	validDate := time.Date(2026, time.July, 10, 0, 0, 0, 0, loc)
 	stationID := "TEST001"
-	totals := []float64{3, 3.2, 3.4, 3.6, 3.8, 4, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.2}
+	totals := []float64{3, 3.2, 3.4, 3.6, 4, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.2, 1.2}
 	for i, total := range totals {
-		observedAt := validDate.Add(time.Duration(18+i) * time.Hour)
+		observedAt := validDate.Add(time.Duration(19+i) * time.Hour)
 		if err := store.InsertObservation(models.Observation{
 			StationID:  stationID,
 			ObservedAt: observedAt.UTC(),

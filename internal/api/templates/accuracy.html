@@ -190,16 +190,20 @@
         {{end}}
         <section id="rain">
             <div class="head"><h2>{{template "icon" "drop"}} Rain, next day</h2><small>Last 30 days</small></div>
-            {{range .RainStats}}{{if eq .Source "wu"}}
-            <p class="headline">Weather Underground got rain or dry right on {{.Correct}} of {{.Days}} days.</p>
-            {{if .RainDays}}<small>On wet days the amount was off by {{printf "%.1f" .MAEPrecip}} mm on average.</small>{{end}}{{end}}{{end}}
+            {{range .RainStats}}{{if and (eq .Source "wu") .Days}}
+            <p class="headline">Weather Underground got {{.Correct}} of {{.Days}} days right.</p>
+            {{end}}{{end}}
             <div class="tiles">{{range .RainStats}}
                 <div><div class="source-label {{.Source}}">{{upper .Source}} (D+1)</div>
-                {{if .RainDays}}<b class="number">{{.Hits}} of {{.RainDays}}</b> wet days caught · ±{{printf "%.1f" .MAEPrecip}}mm average miss{{else}}No wet days{{end}}
-                <small>{{.Days}} days · Missed: {{.Misses}} · False alarms: {{.FalseAlarms}} · Correct dry: {{.CorrectDry}}</small></div>
+                <small>{{if eq .Source "wu"}}7 AM to 7 AM{{else}}Calendar day{{end}}</small>
+                {{if .Days}}
+                {{if .RainDays}}<b class="number">{{.Hits}} of {{.RainDays}}</b> wet days caught<br>±{{printf "%.1f" .MAEPrecip}}mm average miss{{else}}No days above 0.2 mm{{end}}
+                <small>Missed: {{.Misses}}<br>False alarms: {{.FalseAlarms}}<br>Correct dry: {{.CorrectDry}}</small>
+                {{else}}No complete gauge records{{end}}
+                <small>{{.Days}} checked{{if .Skipped}} · {{.Skipped}} skipped{{end}}</small></div>
             {{else}}No verified rain forecasts yet.{{end}}</div>
-            <small>These daily scores are approximate. The gauge resets at midnight, while Weather Underground counts rain from 7 AM to 7 AM.</small>
-            <small>Wet means more than 0.2 mm at the gauge. We count a forecast of at least 30% as rain, or more than 0.2 mm when no chance is given.</small>
+            <small>Wet means more than 0.2 mm collected, not just drops detected. We skip WU days with unreliable gauge readings.</small>
+            <small>We count a forecast of at least 30% as rain, or more than 0.2 mm if no chance is given.</small>
         </section>
         {{with .Served}}
         <section id="coverage">
