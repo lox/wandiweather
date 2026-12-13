@@ -68,12 +68,11 @@ func (s *Store) StoreRawPayload(runID *int64, source, endpoint string,
 		return 0, fmt.Errorf("insert raw payload: %w", err)
 	}
 
-	id, err := result.LastInsertId()
-	if err != nil {
+	// SQLite retains the previous insert ID when ON CONFLICT skips a row.
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
 		return 0, err
 	}
-
-	return id, nil
+	return result.LastInsertId()
 }
 
 // GetRawPayload retrieves and decompresses a stored payload by ID.

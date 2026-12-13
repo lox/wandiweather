@@ -119,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 
 	// API endpoints
 	mux.HandleFunc("/api/current", s.handleAPICurrent)
+	mux.HandleFunc("POST /api/ecowitt", s.handleEcowitt)
 	mux.HandleFunc("/api/air-quality", s.handleAPIAirQuality)
 	mux.HandleFunc("/api/history", s.handleAPIHistory)
 	mux.HandleFunc("/api/stations", s.handleAPIStations)
