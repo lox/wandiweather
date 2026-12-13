@@ -172,6 +172,22 @@
             <details id="peak-limit"><summary>Did the 4° limit help?</summary><small></small></details>
         </section>
         {{end}}{{end}}
+        {{with .WindowRain}}
+        <section id="rain-windows">
+            <div class="head"><h2>{{template "icon" "drop"}} Rain in 3-hour windows</h2><span class="tag">Served · 30 days</span></div>
+            {{if .Checked}}
+            <p class="headline">{{if .Wet}}We forecast rain in {{.Hits}} of {{.Wet}} wet windows.{{else}}All checked windows were dry.{{end}}</p>
+            <small>False alarms: {{.FalseAlarms}} · {{printf "%.1f" .MAE}} mm average error</small>
+            <details><summary>How often did it rain?</summary>
+                <table><thead><tr><th>Highest hourly chance</th><th>Wet windows</th></tr></thead>
+                <tbody>{{range .Bands}}{{if .Count}}<tr><td>{{.Label}}</td><td>{{.Wet}} of {{.Count}}</td></tr>{{end}}{{end}}</tbody></table>
+                <small>We check the first ECMWF forecast shown for the next full 3-hour window. We count 30% or higher as a rain forecast and more than 0.2 mm as wet. The average includes dry windows.</small>
+                <small>We skip windows with gauge gaps over 10 minutes. A revision changes the chance or amount before the window starts.</small>
+            </details>
+            {{else}}Waiting for a full 3-hour forecast with gauge readings.{{end}}
+            <small>{{.Checked}} checked · {{.Skipped}} skipped · {{.Revised}} revised</small>
+        </section>
+        {{end}}
         <section id="rain">
             <div class="head"><h2>{{template "icon" "drop"}} Rain, next day</h2><small>Last 30 days</small></div>
             {{range .RainStats}}{{if eq .Source "wu"}}
@@ -182,6 +198,7 @@
                 {{if .RainDays}}<b class="number">{{.Hits}} of {{.RainDays}}</b> wet days caught · ±{{printf "%.1f" .MAEPrecip}}mm average miss{{else}}No wet days{{end}}
                 <small>{{.Days}} days · Missed: {{.Misses}} · False alarms: {{.FalseAlarms}} · Correct dry: {{.CorrectDry}}</small></div>
             {{else}}No verified rain forecasts yet.{{end}}</div>
+            <small>These daily scores are approximate. The gauge resets at midnight, while Weather Underground counts rain from 7 AM to 7 AM.</small>
             <small>Wet means more than 0.2 mm at the gauge. We count a forecast of at least 30% as rain, or more than 0.2 mm when no chance is given.</small>
         </section>
         {{with .Served}}

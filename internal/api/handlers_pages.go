@@ -221,6 +221,12 @@ func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {
 	}
 	if primaryStation != nil {
 		data.Station = primaryStation.StationID
+		now := s.nowTime().In(s.loc)
+		if checks, err := s.store.RainChecks(data.Station, now.AddDate(0, 0, -30), now); err != nil {
+			log.Printf("hourly rain accuracy: %v", err)
+		} else {
+			data.WindowRain = summarizeRain(checks)
+		}
 		if err := s.accuracyHourly(data, data.Station, r.URL.Query().Get("source")); err != nil {
 			log.Printf("hourly accuracy: %v", err)
 		}

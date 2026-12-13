@@ -18,6 +18,7 @@ type hourlySample struct {
 	station string
 	issue   time.Time
 	points  []store.DisplayedTemperature
+	rain    *store.DisplayedRain
 }
 
 // Cache only the historical fit. Current observations and provider runs may
@@ -29,6 +30,7 @@ type localHourly struct {
 	station  string
 	fit      forecast.HourlyCalibration
 	recorded map[time.Time]bool
+	rain     store.DisplayedRain
 }
 
 func (s *Server) hourlyFit(station string, hour time.Time) (forecast.HourlyCalibration, error) {
@@ -42,6 +44,7 @@ func (s *Server) hourlyFit(station string, hour time.Time) (forecast.HourlyCalib
 		}
 		c.fit, c.hour, c.station = fit, hour, station
 		c.recorded = make(map[time.Time]bool)
+		c.rain = store.DisplayedRain{}
 	}
 	return c.fit, nil
 }
@@ -90,12 +93,19 @@ func (s *Server) applyLocalHourly(now time.Time, data *HourlyForecastData, point
 	if primary == nil || !primary.Active {
 		return
 	}
+	data.sample = hourlySample{station: primary.StationID, issue: now}
+	next := bomThreeHourWindowEnd(now)
+	for _, p := range data.Hours {
+		if p.Time.Equal(next) && p.PrecipWindowHours == 3 && p.PrecipChance != nil && p.PrecipMax != nil {
+			data.sample.rain = &store.DisplayedRain{Start: next, Fetched: *data.FetchedAt, Chance: *p.PrecipChance, Amount: *p.PrecipMax}
+			break
+		}
+	}
 	model, err := s.hourlyModel(now, primary.StationID, points)
 	if err != nil {
 		log.Printf("hourly calibration: %v", err)
 		return
 	}
-	data.sample = hourlySample{station: primary.StationID, issue: now}
 	for i := range data.Hours {
 		p := &data.Hours[i]
 		if p.Temp == nil || p.Time.Sub(now) > 24*time.Hour {
@@ -129,15 +139,19 @@ func (s *Server) applyLocalHourly(now time.Time, data *HourlyForecastData, point
 }
 
 func (s *Server) recordHourly(w http.ResponseWriter, r *http.Request, sample hourlySample) {
-	if r.Method != http.MethodGet || len(sample.points) == 0 {
+	if r.Method != http.MethodGet || sample.station == "" {
 		return
 	}
 	c := &s.hourly
 	c.mu.Lock()
 	// A response can finish after the cache rolls over. SQLite still deduplicates it.
 	var recorded map[time.Time]bool
+	rain := sample.rain
 	if sample.station == c.station && sample.issue.Truncate(time.Hour).Equal(c.hour) {
 		recorded = c.recorded
+		if rain != nil && *rain == c.rain {
+			rain = nil
+		}
 	}
 	var pending []store.DisplayedTemperature
 	for _, p := range sample.points {
@@ -146,7 +160,21 @@ func (s *Server) recordHourly(w http.ResponseWriter, r *http.Request, sample hou
 		}
 	}
 	c.mu.Unlock()
-	if len(pending) == 0 || r.Context().Err() != nil || http.NewResponseController(w).Flush() != nil {
+	if (len(pending) == 0 && rain == nil) || r.Context().Err() != nil || http.NewResponseController(w).Flush() != nil {
+		return
+	}
+	if rain != nil {
+		if err := s.store.RecordRain(sample.station, sample.issue, *rain); err != nil {
+			log.Printf("record hourly rain: %v", err)
+		} else {
+			c.mu.Lock()
+			if sample.station == c.station {
+				c.rain = *rain
+			}
+			c.mu.Unlock()
+		}
+	}
+	if len(pending) == 0 {
 		return
 	}
 	if err := s.store.RecordHourly(sample.station, sample.issue, pending); err != nil {

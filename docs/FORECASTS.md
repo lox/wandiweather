@@ -95,6 +95,8 @@ Pushes, previews and pins use [the same server-built content](../internal/apns/p
 
 ## Accuracy
 
+We score the first fresh ECMWF forecast served for the **next full three-hour rain window**. Later revisions and windows already in progress never get another vote. The chance is the highest hourly chance, not the probability of any rain across three hours. We compare the summed amount with primary gauge readings at or up to ten minutes before each boundary. Gaps over ten minutes and unexpected counter drops disqualify a window. At Melbourne midnight we count the new day's total from zero. The separate D+1 comparison is approximate: WU's 7 AM to 7 AM day differs from the gauge's calendar day.
+
 `/accuracy` compares the local blend and raw ECMWF against the same primary station reading, excluding raw fallbacks. It defaults to served forecasts once both lead ranges (1–3 and 4–24 hours) have seven distinct target days in the last 30 days. Until then it shows a labelled 14-day historical replay when available. `?source=served` and `?source=replay` select either sample directly. Daily and rain history still compare WU and BOM (`bom_daily_api`) at D+1.
 
 Peak comparisons require a single issue with every forecast hour from 9 am (7 am issue) or 3 pm (2 pm issue) through 8 pm. The station trace runs through 8:59 pm. Days with gaps over 30 minutes or more than 15 minutes missing at either end are excluded. Served peak averages need 14 complete days per issue time.
@@ -110,6 +112,7 @@ At each issue hour, [the replay](../internal/forecast/hourly_shadow.go) uses the
 ## Database Tables
 
 - `displayed_hourly_temperatures` - First recorded temperature per station, issue hour and target, alongside raw ECMWF. The daily job fills in the observed temperature unless the forecast was issued within five minutes of the target or no clean reading was available.
+- `displayed_rain` - First response per station, upcoming three-hour window and ECMWF fetch, including the displayed chance and amount.
 - `forecasts` - Raw daily forecast data with `source` column (`wu`, `bom_daily_api`, legacy `bom`)
 - `forecast_periods` - Open-Meteo and BOM hourly forecasts, WU day/night periods and daily precipitation periods
 - `forecast_verification` - Compares forecasts to actual observations
