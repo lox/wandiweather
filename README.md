@@ -59,7 +59,9 @@ Include `station_id` (`IWANDI25` kitchen or `IWANDI23` study), `observed_at` (RF
 
 Optional numeric fields: `pressure_hpa` (absolute), `wind_kmh`, `gust_kmh`, `wind_direction_deg`, `rain_rate_mm_h` and `daily_rain_mm` (WH40 only), `uv_index`, `solar_w_m2`. Omit unavailable values or use null. A 204 means the report was accepted, including exact repeats. Check `ecowitt` / `ha/observations` in `ingest_runs` and `raw_payloads` for comparison.
 
-WU still supplies the primary observation, including temperature and UV. For rain the scheduler prefers the kitchen WH40 report, then the study WH40 report, then WU `IWANDI23`. Check `observations.rain_source` on `IWANDI25` for the selected feed or `wh40_unavailable` (both rain fields missing). A day already using the old gauge stays on it until Melbourne midnight. Existing rows and raw reports stay unchanged.
+WU still supplies the primary observation, including temperature and UV. For rain the scheduler picks the closest eligible kitchen WH40 report, then tries study WH40, then WU `IWANDI23`. Check `observations.rain_source` on `IWANDI25` for the selected feed or `wh40_unavailable` (both rain fields missing). A repeat poll can fill missing rain without changing the other fields. A day already using the old gauge stays on it until Melbourne midnight.
+
+**Rollback:** If today's Melbourne observations already include WH40 rain, wait until Melbourne midnight to roll back to a piezo-only build. For an urgent rollback, run the old build with `--no-poll` until midnight. This pauses all polling, so current conditions will go stale. Mixing counters mid-day can make a drop look like new rain.
 
 ## Tasks
 

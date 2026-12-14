@@ -68,8 +68,8 @@ var defaultStations = []models.Station{
 }
 
 var stationIDs = []string{
-	"IWANDI23",  // Poll first for the WH40 fallback. WH26 temperature stays reference-only.
 	"IWANDI25",  // Primary station (WH90 temperature, valley floor)
+	"IWANDI23",  // WH40 fallback. WH26 temperature stays reference-only.
 	"IBRIGH180", // Bright (valley floor)
 	"ISMOKO2",   // Smoko (upper, for inversion detection)
 }

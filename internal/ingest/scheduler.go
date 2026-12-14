@@ -482,6 +482,7 @@ func (s *Scheduler) ingestEmergency() {
 
 func (s *Scheduler) ingestObservations() {
 	log.Println("scheduler: ingesting observations")
+	var pendingRain *models.Observation
 	for _, stationID := range s.stationIDs {
 		run, _ := s.store.StartIngestRun(models.SourceWU, "pws/observations/current", &stationID, nil)
 
@@ -507,6 +508,20 @@ func (s *Scheduler) ingestObservations() {
 			}
 			s.completeIngestRun(run, "PWS "+stationID)
 			continue
+		}
+
+		// Publish kitchen temperature immediately. Only retry missing rain once
+		// the study has supplied its reading for this poll.
+		if stationID == "IWANDI25" && obs.RainSource == bucketUnavailable {
+			pendingRain = obs
+		}
+		if stationID == "IWANDI23" && pendingRain != nil {
+			s.applyBucketRain(pendingRain)
+			if pendingRain.PrecipTotal.Valid {
+				if err := s.store.InsertObservation(*pendingRain); err != nil {
+					log.Printf("scheduler: fill missing rain: %v", err)
+				}
+			}
 		}
 
 		if run != nil {

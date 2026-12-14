@@ -17,7 +17,10 @@ func (s *Store) InsertObservation(obs models.Observation) error {
 	_, err := s.db.Exec(`
 		INSERT INTO observations (station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, obs_type, aggregation_period_minutes, quality_flags, rain_source)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))
-		ON CONFLICT(station_id, observed_at) DO NOTHING
+		ON CONFLICT(station_id, observed_at) DO UPDATE SET
+			precip_total = excluded.precip_total, precip_rate = excluded.precip_rate, rain_source = excluded.rain_source
+		WHERE observations.rain_source = 'wh40_unavailable'
+		  AND excluded.rain_source IS NOT NULL AND excluded.precip_total IS NOT NULL AND excluded.precip_rate IS NOT NULL
 	`, obs.StationID, obs.ObservedAt.UTC(), obs.Temp, obs.Humidity, obs.Dewpoint, obs.Pressure, obs.WindSpeed, obs.WindGust, obs.WindDir, obs.PrecipRate, obs.PrecipTotal, obs.SolarRadiation, obs.UV, obs.HeatIndex, obs.WindChill, obs.QCStatus, obs.RawJSON, obsType, obs.AggregationPeriod, obs.QualityFlags, obs.RainSource)
 	return err
 }
