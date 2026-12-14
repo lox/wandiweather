@@ -15,9 +15,10 @@ import (
 )
 
 type kitchenFeed struct {
-	at      time.Time
-	onStudy func()
-	retry   bool
+	at          time.Time
+	onStudy     func()
+	retry       bool
+	studyFailed bool
 }
 
 func (f *kitchenFeed) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -27,6 +28,9 @@ func (f *kitchenFeed) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if req.URL.Query().Get("stationId") == "IWANDI23" {
 		f.onStudy()
+		if f.studyFailed {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		}
 		body = fmt.Sprintf(`{"observations":[{"stationID":"IWANDI23","obsTimeUtc":%q,"metric":{"temp":21,"precipTotal":0.21,"precipRate":1.19}}]}`, f.at.UTC().Format(time.RFC3339))
 	}
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -140,13 +144,19 @@ func TestPrimaryBucketRain(t *testing.T) {
 		t.Fatal("lost first tip after midnight")
 	}
 	s.stationIDs = []string{id, study}
+	insert(reading(study, midnight.Add(9*time.Minute), 0.1, 0))
 	feed.onStudy = func() {
 		o, err := st.GetLatestObservation(id)
 		if err != nil || o == nil || !o.ObservedAt.Equal(feed.at) || o.Temp.Float64 != 17 || o.PrecipTotal.Valid {
-			t.Fatalf("before study responds: %+v %v", o, err)
+			t.Errorf("before study responds: %+v %v", o, err)
 		}
 	}
 	if o := primary(midnight.Add(10 * time.Minute)); o.RainSource != "wu_IWANDI23" || o.PrecipTotal.Float64 != 0.2 || o.PrecipRate.Float64 != 1.2 {
-		t.Fatalf("same-poll study fallback: %+v", o)
+		t.Errorf("same-poll study fallback: %+v", o)
+	}
+	feed.studyFailed = true
+	feed.onStudy = func() { report(id, feed.at, 0.3, 0.6) }
+	if o := primary(midnight.Add(15 * time.Minute)); o.RainSource != "ecowitt_IWANDI25" || o.PrecipTotal.Float64 != 0.3 {
+		t.Fatalf("late HA report during failed study request: %+v", o)
 	}
 }

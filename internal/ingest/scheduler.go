@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
@@ -483,56 +484,60 @@ func (s *Scheduler) ingestEmergency() {
 func (s *Scheduler) ingestObservations() {
 	log.Println("scheduler: ingesting observations")
 	var pendingRain *models.Observation
-	for _, stationID := range s.stationIDs {
-		run, _ := s.store.StartIngestRun(models.SourceWU, "pws/observations/current", &stationID, nil)
-
-		obs, rawJSON, fetchResult, err := s.pws.FetchCurrent(stationID)
-		applyFetchOutcome(run, fetchResult, err, false, "PWS "+stationID)
-		s.storeRawPayload(run, models.SourceWU, "pws/observations/current", &stationID, nil, rawJSON, "PWS "+stationID)
-
-		if err != nil {
-			log.Printf("scheduler: fetch %s: %v", stationID, err)
-			s.completeIngestRun(run, "PWS "+stationID)
-			continue
-		}
-
-		obs.RawJSON = rawJSON
-		if stationID == "IWANDI25" {
-			s.applyBucketRain(obs)
-		}
-		if err := s.store.InsertObservation(*obs); err != nil {
-			log.Printf("scheduler: insert %s: %v", stationID, err)
-			if run != nil {
-				run.Success = false
-				run.ErrorMessage = sql.NullString{String: fmt.Sprintf("insert: %v", err), Valid: true}
-			}
-			s.completeIngestRun(run, "PWS "+stationID)
-			continue
-		}
-
-		// Publish kitchen temperature immediately. Only retry missing rain once
-		// the study has supplied its reading for this poll.
-		if stationID == "IWANDI25" && obs.RainSource == bucketUnavailable {
+	for i, stationID := range s.stationIDs {
+		studyPending := stationID == "IWANDI25" && slices.Contains(s.stationIDs[i+1:], "IWANDI23")
+		obs := s.ingestObservation(stationID, studyPending)
+		if studyPending && obs != nil && obs.RainSource == bucketUnavailable {
 			pendingRain = obs
 		}
+		// An HA upload may arrive during the study poll, even if WU fails.
 		if stationID == "IWANDI23" && pendingRain != nil {
-			s.applyBucketRain(pendingRain)
+			s.applyBucketRain(pendingRain, true)
 			if pendingRain.PrecipTotal.Valid {
 				if err := s.store.InsertObservation(*pendingRain); err != nil {
 					log.Printf("scheduler: fill missing rain: %v", err)
 				}
 			}
 		}
+	}
+}
 
+func (s *Scheduler) ingestObservation(stationID string, studyPending bool) *models.Observation {
+	run, _ := s.store.StartIngestRun(models.SourceWU, "pws/observations/current", &stationID, nil)
+
+	obs, rawJSON, fetchResult, err := s.pws.FetchCurrent(stationID)
+	applyFetchOutcome(run, fetchResult, err, false, "PWS "+stationID)
+	s.storeRawPayload(run, models.SourceWU, "pws/observations/current", &stationID, nil, rawJSON, "PWS "+stationID)
+
+	if err != nil {
+		log.Printf("scheduler: fetch %s: %v", stationID, err)
+		s.completeIngestRun(run, "PWS "+stationID)
+		return nil
+	}
+
+	obs.RawJSON = rawJSON
+	if stationID == "IWANDI25" {
+		s.applyBucketRain(obs, !studyPending)
+	}
+	if err := s.store.InsertObservation(*obs); err != nil {
+		log.Printf("scheduler: insert %s: %v", stationID, err)
 		if run != nil {
-			run.RecordsStored = sql.NullInt64{Int64: 1, Valid: true}
+			run.Success = false
+			run.ErrorMessage = sql.NullString{String: fmt.Sprintf("insert: %v", err), Valid: true}
 		}
 		s.completeIngestRun(run, "PWS "+stationID)
-
-		if obs.Temp.Valid {
-			log.Printf("scheduler: %s: %.1f°C", stationID, obs.Temp.Float64)
-		}
+		return nil
 	}
+
+	if run != nil {
+		run.RecordsStored = sql.NullInt64{Int64: 1, Valid: true}
+	}
+	s.completeIngestRun(run, "PWS "+stationID)
+
+	if obs.Temp.Valid {
+		log.Printf("scheduler: %s: %.1f°C", stationID, obs.Temp.Float64)
+	}
+	return obs
 }
 
 func (s *Scheduler) ingestAirQuality() {

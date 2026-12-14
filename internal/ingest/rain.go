@@ -14,7 +14,7 @@ const bucketUnavailable = "wh40_unavailable"
 
 // The kitchen WU upload carries WH90 piezo rain even when the console displays
 // WH40. Select a single bucket reading before any surface computes deltas.
-func (s *Scheduler) applyBucketRain(obs *models.Observation) {
+func (s *Scheduler) applyBucketRain(obs *models.Observation, includeStudyWU bool) {
 	legacy, floor, err := s.store.RainCounterDay(obs.StationID, obs.ObservedAt)
 	if legacy && err == nil {
 		return
@@ -66,6 +66,9 @@ func (s *Scheduler) applyBucketRain(obs *models.Observation) {
 		if !best.IsZero() {
 			return
 		}
+	}
+	if !includeStudyWU {
+		return
 	}
 	readings, err := s.store.GetObservations("IWANDI23", from, to)
 	if err != nil {

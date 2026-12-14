@@ -61,7 +61,7 @@ Optional numeric fields: `pressure_hpa` (absolute), `wind_kmh`, `gust_kmh`, `win
 
 WU still supplies the primary observation, including temperature and UV. For rain the scheduler picks the closest eligible kitchen WH40 report, then tries study WH40, then WU `IWANDI23`. Check `observations.rain_source` on `IWANDI25` for the selected feed or `wh40_unavailable` (both rain fields missing). A repeat poll can fill missing rain without changing the other fields. A day already using the old gauge stays on it until Melbourne midnight.
 
-**Rollback:** If today's Melbourne observations already include WH40 rain, wait until Melbourne midnight to roll back to a piezo-only build. For an urgent rollback, run the old build with `--no-poll` until midnight. This pauses all polling, so current conditions will go stale. Mixing counters mid-day can make a drop look like new rain.
+**Rollback:** If today's Melbourne observations already include WH40 rain, stop polling before midnight. Run the piezo-only build with `--no-poll` and resume only after WU serves an `IWANDI25` observation dated on the new Melbourne day, before any WH40 readings are stored for that day. The clock alone isn't enough: WU can still serve yesterday's reading. For an urgent rollback, pause polling immediately. Current conditions will go stale during the pause, but mixing counters can make a drop look like new rain.
 
 ## Tasks
 
