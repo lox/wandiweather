@@ -52,6 +52,8 @@ Two pieces of text are kept separate, as BOM, Apple and WU/TWC do. Daily forecas
 
 ### Now (condition key, icon, label, banner and palette)
 
+For observed rain, [the scheduler](../internal/ingest/rain.go) pairs IWANDI25 with a WH40 total and rate from one report, never the kitchen WU piezo backup. It accepts reports from two minutes before to one minute after the primary reading on the same Melbourne day. It rejects falling totals and rounds to 0.1 mm so switching to WU IWANDI23 cannot turn inch conversion noise into a tip. Hourly kitchen backfills omit rain.
+
 The web hero, `/api/widget`, `/api/current`, images and scheduler use [`forecast.Now`](../internal/forecast/now.go). [`Server.currentNow`](../internal/api/handlers_images.go) gathers the inputs. Scheduler prewarming reads stored air quality so it never needs a live Ecowitt call. First match wins:
 
 | Step | Source | Result |

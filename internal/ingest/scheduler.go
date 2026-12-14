@@ -496,6 +496,9 @@ func (s *Scheduler) ingestObservations() {
 		}
 
 		obs.RawJSON = rawJSON
+		if stationID == "IWANDI25" {
+			s.applyBucketRain(obs)
+		}
 		if err := s.store.InsertObservation(*obs); err != nil {
 			log.Printf("scheduler: insert %s: %v", stationID, err)
 			if run != nil {
@@ -571,6 +574,10 @@ func (s *Scheduler) BackfillHistory7Day() error {
 		}
 		inserted := 0
 		for _, obs := range observations {
+			// Kitchen WU hourly aggregates cannot supply a WH40 counter.
+			if stationID == "IWANDI25" {
+				obs.PrecipRate, obs.PrecipTotal = sql.NullFloat64{}, sql.NullFloat64{}
+			}
 			if err := s.store.InsertObservation(obs); err != nil {
 				log.Printf("scheduler: insert %s: %v", stationID, err)
 				continue

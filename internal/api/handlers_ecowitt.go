@@ -39,7 +39,7 @@ func (p ecowittReport) valid(now time.Time) bool {
 		p.Humidity != nil && *p.Humidity >= 0 && *p.Humidity <= 100
 }
 
-// Keep the comparison feed out of observations until we've checked it against WU.
+// Archive each report. The scheduler pairs WH40 rain with WU observations.
 func (s *Server) handleEcowitt(w http.ResponseWriter, r *http.Request) {
 	want, err := hex.DecodeString(os.Getenv("ECOWITT_FORWARD_SHA256"))
 	if err != nil || len(want) != sha256.Size {

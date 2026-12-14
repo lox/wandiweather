@@ -15,16 +15,16 @@ func (s *Store) InsertObservation(obs models.Observation) error {
 		obsType = models.ObsTypeInstant
 	}
 	_, err := s.db.Exec(`
-		INSERT INTO observations (station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, obs_type, aggregation_period_minutes, quality_flags)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO observations (station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, obs_type, aggregation_period_minutes, quality_flags, rain_source)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))
 		ON CONFLICT(station_id, observed_at) DO NOTHING
-	`, obs.StationID, obs.ObservedAt.UTC(), obs.Temp, obs.Humidity, obs.Dewpoint, obs.Pressure, obs.WindSpeed, obs.WindGust, obs.WindDir, obs.PrecipRate, obs.PrecipTotal, obs.SolarRadiation, obs.UV, obs.HeatIndex, obs.WindChill, obs.QCStatus, obs.RawJSON, obsType, obs.AggregationPeriod, obs.QualityFlags)
+	`, obs.StationID, obs.ObservedAt.UTC(), obs.Temp, obs.Humidity, obs.Dewpoint, obs.Pressure, obs.WindSpeed, obs.WindGust, obs.WindDir, obs.PrecipRate, obs.PrecipTotal, obs.SolarRadiation, obs.UV, obs.HeatIndex, obs.WindChill, obs.QCStatus, obs.RawJSON, obsType, obs.AggregationPeriod, obs.QualityFlags, obs.RainSource)
 	return err
 }
 
 func (s *Store) GetLatestObservation(stationID string) (*models.Observation, error) {
 	row := s.db.QueryRow(`
-		SELECT id, station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, created_at, obs_type, aggregation_period_minutes, quality_flags
+		SELECT id, station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, created_at, obs_type, aggregation_period_minutes, quality_flags, COALESCE(rain_source, '')
 		FROM observations
 		WHERE station_id = ?
 		ORDER BY observed_at DESC
@@ -33,7 +33,7 @@ func (s *Store) GetLatestObservation(stationID string) (*models.Observation, err
 
 	var obs models.Observation
 	var obsType sql.NullString
-	err := row.Scan(&obs.ID, &obs.StationID, &obs.ObservedAt, &obs.Temp, &obs.Humidity, &obs.Dewpoint, &obs.Pressure, &obs.WindSpeed, &obs.WindGust, &obs.WindDir, &obs.PrecipRate, &obs.PrecipTotal, &obs.SolarRadiation, &obs.UV, &obs.HeatIndex, &obs.WindChill, &obs.QCStatus, &obs.RawJSON, &obs.CreatedAt, &obsType, &obs.AggregationPeriod, &obs.QualityFlags)
+	err := row.Scan(&obs.ID, &obs.StationID, &obs.ObservedAt, &obs.Temp, &obs.Humidity, &obs.Dewpoint, &obs.Pressure, &obs.WindSpeed, &obs.WindGust, &obs.WindDir, &obs.PrecipRate, &obs.PrecipTotal, &obs.SolarRadiation, &obs.UV, &obs.HeatIndex, &obs.WindChill, &obs.QCStatus, &obs.RawJSON, &obs.CreatedAt, &obsType, &obs.AggregationPeriod, &obs.QualityFlags, &obs.RainSource)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -46,7 +46,7 @@ func (s *Store) GetLatestObservation(stationID string) (*models.Observation, err
 
 func (s *Store) GetObservations(stationID string, start, end time.Time) ([]models.Observation, error) {
 	rows, err := s.db.Query(`
-		SELECT id, station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, created_at, obs_type, aggregation_period_minutes, quality_flags
+		SELECT id, station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, created_at, obs_type, aggregation_period_minutes, quality_flags, COALESCE(rain_source, '')
 		FROM observations
 		WHERE station_id = ? AND observed_at >= ? AND observed_at <= ?
 		ORDER BY observed_at ASC
@@ -60,7 +60,7 @@ func (s *Store) GetObservations(stationID string, start, end time.Time) ([]model
 	for rows.Next() {
 		var obs models.Observation
 		var obsType sql.NullString
-		if err := rows.Scan(&obs.ID, &obs.StationID, &obs.ObservedAt, &obs.Temp, &obs.Humidity, &obs.Dewpoint, &obs.Pressure, &obs.WindSpeed, &obs.WindGust, &obs.WindDir, &obs.PrecipRate, &obs.PrecipTotal, &obs.SolarRadiation, &obs.UV, &obs.HeatIndex, &obs.WindChill, &obs.QCStatus, &obs.RawJSON, &obs.CreatedAt, &obsType, &obs.AggregationPeriod, &obs.QualityFlags); err != nil {
+		if err := rows.Scan(&obs.ID, &obs.StationID, &obs.ObservedAt, &obs.Temp, &obs.Humidity, &obs.Dewpoint, &obs.Pressure, &obs.WindSpeed, &obs.WindGust, &obs.WindDir, &obs.PrecipRate, &obs.PrecipTotal, &obs.SolarRadiation, &obs.UV, &obs.HeatIndex, &obs.WindChill, &obs.QCStatus, &obs.RawJSON, &obs.CreatedAt, &obsType, &obs.AggregationPeriod, &obs.QualityFlags, &obs.RainSource); err != nil {
 			return nil, err
 		}
 		obs.ObsType = obsType.String
@@ -75,7 +75,7 @@ func (s *Store) GetObservations(stationID string, start, end time.Time) ([]model
 // - Known observation type (instant or hourly_aggregate)
 func (s *Store) GetCleanObservations(stationID string, start, end time.Time) ([]models.Observation, error) {
 	rows, err := s.db.Query(`
-		SELECT id, station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, created_at, obs_type, aggregation_period_minutes, quality_flags
+		SELECT id, station_id, observed_at, temp, humidity, dewpoint, pressure, wind_speed, wind_gust, wind_dir, precip_rate, precip_total, solar_radiation, uv, heat_index, wind_chill, qc_status, raw_json, created_at, obs_type, aggregation_period_minutes, quality_flags, COALESCE(rain_source, '')
 		FROM observations
 		WHERE station_id = ?
 		  AND observed_at >= ? AND observed_at <= ?
@@ -93,7 +93,7 @@ func (s *Store) GetCleanObservations(stationID string, start, end time.Time) ([]
 	for rows.Next() {
 		var obs models.Observation
 		var obsType sql.NullString
-		if err := rows.Scan(&obs.ID, &obs.StationID, &obs.ObservedAt, &obs.Temp, &obs.Humidity, &obs.Dewpoint, &obs.Pressure, &obs.WindSpeed, &obs.WindGust, &obs.WindDir, &obs.PrecipRate, &obs.PrecipTotal, &obs.SolarRadiation, &obs.UV, &obs.HeatIndex, &obs.WindChill, &obs.QCStatus, &obs.RawJSON, &obs.CreatedAt, &obsType, &obs.AggregationPeriod, &obs.QualityFlags); err != nil {
+		if err := rows.Scan(&obs.ID, &obs.StationID, &obs.ObservedAt, &obs.Temp, &obs.Humidity, &obs.Dewpoint, &obs.Pressure, &obs.WindSpeed, &obs.WindGust, &obs.WindDir, &obs.PrecipRate, &obs.PrecipTotal, &obs.SolarRadiation, &obs.UV, &obs.HeatIndex, &obs.WindChill, &obs.QCStatus, &obs.RawJSON, &obs.CreatedAt, &obsType, &obs.AggregationPeriod, &obs.QualityFlags, &obs.RainSource); err != nil {
 			return nil, err
 		}
 		obs.ObsType = obsType.String
