@@ -639,6 +639,13 @@ CREATE TABLE displayed_hourly_temperatures (
 		Description: "Align WU rain periods and queue historical rain checks",
 		Apply:       alignWURainPeriods,
 	},
+	{
+		Version:     38,
+		Description: "Record which feed supplied the primary rain counter",
+		SQL: `ALTER TABLE observations ADD COLUMN rain_source TEXT;
+CREATE INDEX idx_ha_console ON raw_payloads(station_id, fetched_at)
+WHERE source='ecowitt' AND endpoint='ha/observations';`,
+	},
 }
 
 func alignWURainPeriods(tx *sql.Tx) error {

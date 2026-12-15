@@ -51,13 +51,17 @@ Visit http://localhost:8080. Settings can also go in a `.env` file (see `.env.ex
 | `ECOWITT_FORWARD_SHA256` | No | Hex SHA-256 digest of Home Assistant's bearer token. Without it `POST /api/ecowitt` returns 404. |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_B64` or `APNS_KEY_PATH`, `APNS_BUNDLE_ID` | No | Enables Live Activity push delivery |
 
-### Home Assistant comparison feed
+### Home Assistant station feed
 
 Send one JSON report per console per minute over HTTPS to `POST /api/ecowitt` with `Authorization: Bearer <token>`. Keep the random 64-character hex token on Home Assistant. Hash the token text without a newline for the server.
 
 Include `station_id` (`IWANDI25` kitchen or `IWANDI23` study), `observed_at` (RFC 3339, the earlier of the temperature and humidity `last_reported` times), `temperature_c` and `humidity_pct`. This timestamp records receipt by Home Assistant, not the forwarding time. The server rejects reports more than five minutes old or one minute ahead.
 
-Optional numeric fields: `pressure_hpa` (absolute), `wind_kmh`, `gust_kmh`, `wind_direction_deg`, `rain_rate_mm_h` and `daily_rain_mm` (WH40 only), `uv_index`, `solar_w_m2`. Omit unavailable values or use null. A 204 means the report was accepted, including exact repeats. Check `ecowitt` / `ha/observations` in `ingest_runs` and `raw_payloads` for comparison. WU still supplies live observations.
+Optional numeric fields: `pressure_hpa` (absolute), `wind_kmh`, `gust_kmh`, `wind_direction_deg`, `rain_rate_mm_h` and `daily_rain_mm` (WH40 only), `uv_index`, `solar_w_m2`. Omit unavailable values or use null. A 204 means the report was accepted, including exact repeats. Check `ecowitt` / `ha/observations` in `ingest_runs` and `raw_payloads` for comparison.
+
+WU still supplies the primary observation, including temperature and UV. For rain the scheduler picks the closest eligible kitchen WH40 report, then tries study WH40, then WU `IWANDI23`. Check `observations.rain_source` on `IWANDI25` for the selected feed or `wh40_unavailable` (both rain fields missing). A repeat poll can fill missing rain without changing the other fields. A day already using the old gauge stays on it until Melbourne midnight.
+
+**Rollback:** If today's Melbourne observations already include WH40 rain, stop polling before midnight. Run the piezo-only build with `--no-poll` and resume only after WU serves an `IWANDI25` observation dated on the new Melbourne day, before any WH40 readings are stored for that day. The clock alone isn't enough: WU can still serve yesterday's reading. For an urgent rollback, pause polling immediately. Current conditions will go stale during the pause, but mixing counters can make a drop look like new rain.
 
 ## Tasks
 

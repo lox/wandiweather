@@ -83,7 +83,10 @@ func (s *Store) GetRawPayload(id int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decompressPayload(compressed)
+}
 
+func decompressPayload(compressed []byte) ([]byte, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(compressed))
 	if err != nil {
 		return nil, fmt.Errorf("create gzip reader: %w", err)

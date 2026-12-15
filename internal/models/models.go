@@ -29,6 +29,7 @@ type Observation struct {
 	WindDir        sql.NullInt64
 	PrecipRate     sql.NullFloat64
 	PrecipTotal    sql.NullFloat64
+	RainSource     string `json:",omitempty"`
 	SolarRadiation sql.NullFloat64
 	UV             sql.NullFloat64
 	HeatIndex      sql.NullFloat64
