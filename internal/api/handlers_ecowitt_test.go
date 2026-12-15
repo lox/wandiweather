@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -61,4 +62,54 @@ func TestEcowittForwarding(t *testing.T) {
 	if err != nil || len(runs) != 1 || runs[0].SuccessRuns != 4 || runs[0].TotalRecords != 2 {
 		t.Fatalf("unexpected audit totals: %+v, %v", runs, err)
 	}
+}
+
+func TestEcowittHealth(t *testing.T) {
+	st, loc := newMelbourneStore(t)
+	s := NewServer(st, "", loc, nil, t.TempDir())
+	start := time.Now().UTC().Truncate(time.Second)
+	now := start
+	s.now = func() time.Time { return now }
+	h := s.Handler()
+	token := strings.Repeat("ab", 32)
+	t.Setenv("ECOWITT_FORWARD_SHA256", fmt.Sprintf("%x", sha256.Sum256([]byte(token))))
+	post := func(id string, at time.Time, rain string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"station_id":%q,"observed_at":%q,"temperature_c":21,"humidity_pct":50,"daily_rain_mm":0,"rain_rate_mm_h":%s}`, id, at.Format(time.RFC3339), rain)
+		r := httptest.NewRequest("POST", "/api/ecowitt", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 204 {
+			t.Fatalf("upload: %d", w.Code)
+		}
+	}
+	check := func(kitchen, study string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/health/ecowitt", nil))
+		var feeds map[string]struct{ Status string }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &feeds) != nil || feeds["IWANDI25"].Status != kitchen || feeds["IWANDI23"].Status != study {
+			t.Fatalf("want %s/%s, got %d %.500s", kitchen, study, w.Code, w.Body.String())
+		}
+	}
+	check("stale", "stale")
+	post("IWANDI25", start, "0")
+	studyAt := start.Add(-4*time.Minute - 30*time.Second)
+	post("IWANDI23", studyAt, "0")
+	now = start.Add(5 * time.Minute)
+	post("IWANDI25", start, "0")
+	check("ok", "ok")
+	now = now.Add(time.Second)
+	check("stale", "ok")
+	post("IWANDI25", now, "null")
+	check("rain_stale", "ok")
+	now = studyAt.Add(10 * time.Minute)
+	post("IWANDI25", now, "0")
+	post("IWANDI25", now.Add(-5*time.Minute), "null")
+	check("ok", "ok")
+	now = now.Add(time.Second)
+	check("ok", "stale")
+	post("IWANDI23", now, "0")
+	check("ok", "ok")
 }

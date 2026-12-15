@@ -89,3 +89,53 @@ func (s *Server) storeEcowittReport(station string, body []byte) error {
 	}
 	return errors.Join(err, s.store.CompleteIngestRun(run))
 }
+
+type consoleHealth struct {
+	Status     string    `json:"status"`
+	ObservedAt time.Time `json:"observed_at,omitzero"`
+	RainAt     time.Time `json:"rain_at,omitzero"`
+}
+
+func (s *Server) handleEcowittHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	now := s.nowTime()
+	feeds := make(map[string]consoleHealth)
+	for id, limit := range map[string]time.Duration{"IWANDI25": 5 * time.Minute, "IWANDI23": 10 * time.Minute} {
+		feed, err := s.consoleHealth(id, now, limit)
+		if err != nil {
+			log.Printf("Ecowitt health %s: %v", id, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"status": "error"})
+			return
+		}
+		feeds[id] = feed
+	}
+	writeJSON(w, http.StatusOK, feeds)
+}
+
+func (s *Server) consoleHealth(id string, now time.Time, limit time.Duration) (consoleHealth, error) {
+	// Receipt order can differ from observation order. Include the minute of
+	// clock skew accepted by the receiver before the freshness window.
+	reports, err := s.store.ConsoleReports(id, now.Add(-limit-time.Minute), now)
+	if err != nil {
+		return consoleHealth{}, err
+	}
+	feed := consoleHealth{Status: "ok"}
+	for _, body := range reports {
+		var p ecowittReport
+		if err := json.Unmarshal(body, &p); err != nil {
+			return consoleHealth{}, err
+		}
+		if p.ObservedAt.After(feed.ObservedAt) {
+			feed.ObservedAt = p.ObservedAt
+		}
+		if p.DailyRain != nil && *p.DailyRain >= 0 && p.RainRate != nil && *p.RainRate >= 0 && p.ObservedAt.After(feed.RainAt) {
+			feed.RainAt = p.ObservedAt
+		}
+	}
+	if now.Sub(feed.ObservedAt) > limit {
+		feed.Status = "stale"
+	} else if now.Sub(feed.RainAt) > limit {
+		feed.Status = "rain_stale"
+	}
+	return feed, nil
+}

@@ -110,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/support", s.handleSupport)
 	mux.HandleFunc("/app", s.handleApp)
 	mux.HandleFunc("/health", s.handleHealth)
+	mux.HandleFunc("GET /health/ecowitt", s.handleEcowittHealth)
 
 	// Partials (HTMX)
 	mux.HandleFunc("/partials/current", s.handleCurrentPartial)
