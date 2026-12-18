@@ -114,10 +114,18 @@ All times are Melbourne time.
 | `/data` | Data collection and ingest health |
 | `/privacy`, `/support` | Privacy policy and support pages for the iOS app |
 | `/health`, `/metrics` | Health check and Prometheus metrics |
+| `/health/ecowitt` | Home Assistant feeds by station ID. Check each JSON `status` for `ok`, not just HTTP 200. |
 | `/api/current`, `/api/forecast`, `/api/hourly`, `/api/history`, `/api/stations`, `/api/air-quality` | JSON APIs |
 | `/api/widget` | Compact payload for the iOS app and widgets |
 | `/api/push/*` | Device and Live Activity token registration for APNs |
 | `/weather-image`, `/og-image` | Generated banner and Open Graph images |
+
+`/health/ecowitt` reports `stale` after 5 minutes for Kitchen (`IWANDI25`)
+or 10 minutes for Study (`IWANDI23`). `rain_stale` means observations are
+fresh but none in that window supplied both WH40 total and rate. Zero counts.
+`observed_at` and `rain_at` use station time, not upload time, and are omitted
+when no matching report was received within the window plus one minute.
+An HTTP error means feed health is unknown. `/health` remains independent.
 
 ## iOS App
 
