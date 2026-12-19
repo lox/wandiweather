@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Sign a single BuildKit OCI image in-place before copying it to Zot.
+set -euo pipefail
+layout=$(realpath "$1")
+key=${2:?Cosign signing key URI required}
+digest=$(jq -er 'select(.manifests | length == 1) | .manifests[0] |
+  select(.mediaType == "application/vnd.oci.image.manifest.v1+json") | .digest' "$layout/index.json")
+[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+manifest="$layout/blobs/sha256/${digest#sha256:}"
+echo "${digest#sha256:}  $manifest" | sha256sum -c >&2
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf '%s' '{"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json","rekorTlogConfig":{},"tsaConfig":{}}' > "$tmp/offline.json"
+cosign sign-blob --yes --key "$key" --signing-config "$tmp/offline.json" \
+  --bundle "$tmp/signature.json" "$manifest" >&2
+type=application/vnd.dev.sigstore.bundle.v0.3+json
+cd "$tmp"
+oras attach --oci-layout "$layout@$digest" --artifact-type "$type" "signature.json:$type" >&2
+printf '%s\n' "$digest"

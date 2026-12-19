@@ -55,3 +55,12 @@ steps:
     concurrency: 1
     concurrency_group: wandiweather-production
     timeout_in_minutes: 20
+
+  - label: ":package: Publish private OVH image"
+    key: ovh-publish
+    depends_on: check
+    if: build.branch == "main" && build.pull_request.id == null && build.env("OVH_TRIAL") == "1"
+    command: bash .buildkite/ovh/publish
+    concurrency: 1
+    concurrency_group: wandiweather-ovh
+    timeout_in_minutes: 25
