@@ -61,6 +61,7 @@ steps:
     depends_on: check
     if: build.branch == "main" && build.pull_request.id == null && build.env("OVH_TRIAL") == "1"
     env:
+      OVH_KEY_ARN: arn:aws:kms:ap-southeast-2:005820773040:key/9aac0276-ae6f-4ddc-9014-2e2ecfa0ddd2
       OVH_TS_CLIENT_ID: ToeWfswVDk61CNTRL-kG2wuggi5221CNTRL
     command: bash .buildkite/ovh/publish
     concurrency: 1
