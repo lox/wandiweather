@@ -41,12 +41,12 @@ steps:
 
   - <<: *build-image
     key: build-image-main
-    if: build.branch == "main" || build.merge_queue.base_branch != null || build.tag != null
+    if: (build.branch == "main" && build.env("OVH_TRIAL") != "1") || build.merge_queue.base_branch != null || build.tag != null
 
   - label: ":fly: Deploy main"
     key: deploy
     depends_on: [check, build-image-main]
-    if: build.branch == "main" && build.pull_request.id == null
+    if: build.branch == "main" && build.pull_request.id == null && build.env("OVH_TRIAL") != "1"
     plugins:
       - mise#v1.1.6:
           version: "2026.12.3"
