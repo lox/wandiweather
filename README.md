@@ -77,8 +77,6 @@ Tasks are defined in `mise.toml`:
 | `mise run check` | Run build, test, and lint |
 | `mise run once` | Run single ingestion and exit |
 | `mise run daily` | Run daily jobs manually |
-| `mise run pull-db` | Pull production database from Fly.io |
-| `mise run deploy` | Deploy to Fly.io manually |
 
 ## CLI Flags
 
@@ -158,14 +156,8 @@ docs/                 # Forecast notes, active plans, WU API reference
 
 ## Deployment
 
-Merges to `main` are built and deployed automatically to Fly.io (`wandiweather`) via Buildkite (`.buildkite/pipeline.yml`).
+Buildkite publishes signed images from `main` to the private OVH registry. A successful publish confirms registry delivery. Check the node's release status separately for rollout or rollback.
 
 - Pull requests run `go test -trimpath -vet=all ./...` and `staticcheck ./...` concurrently, and verify the `linux/amd64` Docker image build when image-relevant files change.
-- Non-PR builds on `main` push `registry.fly.io/wandiweather:<commit>` and deploy it with `flyctl deploy --ha=false --yes` (single machine for SQLite volume safety), then check `https://wandiweather.fly.dev/api/stations`. A build skips the deploy when a newer commit is already on `main`.
+- After checks pass, `ovh-publish` builds linux/amd64, skips superseded revisions, signs with AWS KMS and publishes over Tailscale using short-lived Buildkite identities. The node verifies the signature and replaces the single SQLite writer.
 - The Dockerfile is a multi-stage Go build (`golang:1.25.5-bookworm` -> `debian:bookworm-slim`).
-
-For manual deployment:
-
-```bash
-mise run deploy
-```

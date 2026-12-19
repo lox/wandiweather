@@ -2,7 +2,6 @@
 go = "1.25.5"
 golangci-lint = "2.7.2"
 staticcheck = "2026.1" # v0.7.0 prebuilt binary
-flyctl = "0.4.104"
 
 [tasks.dev]
 description = "Run local development server with hot reload (no API polling)"
@@ -39,15 +38,3 @@ run = "go run ./cmd/wandiweather --db data/wandiweather.db --once"
 [tasks.daily]
 description = "Run daily jobs manually"
 run = "go run ./cmd/wandiweather --db data/wandiweather.db --daily"
-
-[tasks.pull-db]
-description = "Pull production database from Fly.io"
-run = [
-  "rm -f data/wandiweather.db data/wandiweather.db-shm data/wandiweather.db-wal",
-  "fly sftp get /data/wandiweather.db data/wandiweather.db -a wandiweather",
-  "fly sftp get /data/wandiweather.db-wal data/wandiweather.db-wal -a wandiweather || true",
-]
-
-[tasks.deploy]
-description = "Deploy to Fly.io"
-run = "fly deploy -a wandiweather --ha=false"

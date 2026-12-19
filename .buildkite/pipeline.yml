@@ -2,13 +2,9 @@ agents:
   queue: default
 
 x-build-image: &build-image
-  label: ":docker: Build deployment image"
+  label: ":docker: Verify deployment image"
   cancel_on_build_failing: true
-  plugins:
-    - mise#v1.1.6:
-        version: "2026.12.3"
-        install_args: flyctl
-  command: .buildkite/build-image
+  command: docker buildx build --platform linux/amd64 --provenance=false --sbom=false .
   timeout_in_minutes: 15
 
 # Toolchains install into job-local /mise so branch jobs never write executables shared
@@ -29,7 +25,7 @@ steps:
 
   - <<: *build-image
     key: build-image
-    if: build.branch != "main" && build.merge_queue.base_branch == null && build.tag == null
+    if: (build.branch != "main" || build.pull_request.id != null) && build.merge_queue.base_branch == null && build.tag == null
     if_changed:
       - "Dockerfile"
       - ".dockerignore"
@@ -40,26 +36,13 @@ steps:
       - ".buildkite/**"
 
   - <<: *build-image
-    key: build-image-main
-    if: (build.branch == "main" && build.env("OVH_TRIAL") != "1") || build.merge_queue.base_branch != null || build.tag != null
+    key: build-image-queue-or-tag
+    if: build.merge_queue.base_branch != null || build.tag != null
 
-  - label: ":fly: Deploy main"
-    key: deploy
-    depends_on: [check, build-image-main]
-    if: build.branch == "main" && build.pull_request.id == null && build.env("OVH_TRIAL") != "1"
-    plugins:
-      - mise#v1.1.6:
-          version: "2026.12.3"
-          install_args: flyctl
-    command: .buildkite/deploy
-    concurrency: 1
-    concurrency_group: wandiweather-production
-    timeout_in_minutes: 20
-
-  - label: ":package: Publish private OVH image"
+  - label: ":package: Sign and publish to OVH"
     key: ovh-publish
     depends_on: check
-    if: build.branch == "main" && build.pull_request.id == null && build.env("OVH_TRIAL") == "1"
+    if: build.branch == "main" && build.pull_request.id == null && build.merge_queue.base_branch == null && build.tag == null
     env:
       OVH_KEY_ARN: arn:aws:kms:ap-southeast-2:005820773040:key/9aac0276-ae6f-4ddc-9014-2e2ecfa0ddd2
       OVH_TS_CLIENT_ID: ToeWfswVDk61CNTRL-kG2wuggi5221CNTRL
