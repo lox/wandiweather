@@ -60,6 +60,8 @@ steps:
     key: ovh-publish
     depends_on: check
     if: build.branch == "main" && build.pull_request.id == null && build.env("OVH_TRIAL") == "1"
+    env:
+      OVH_TS_CLIENT_ID: ToeWfswVDk61CNTRL-kG2wuggi5221CNTRL
     command: bash .buildkite/ovh/publish
     concurrency: 1
     concurrency_group: wandiweather-ovh
