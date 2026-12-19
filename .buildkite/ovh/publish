@@ -15,6 +15,12 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
+# Fetch public tools while BuildKit runs. Wait and verify before requesting any identity.
+curl --parallel --fail-early -fsSL --max-time 120 \
+  https://pkgs.tailscale.com/stable/tailscale_1.106.5_amd64.tgz -o "$tmp/ts.tgz" \
+  https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_amd64.tar.gz -o "$tmp/oras.tgz" \
+  https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64 -o "$tmp/cosign" &
+pid=$!
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
   --label "lox.sh/app=$app" --label "lox.sh/build=$BUILDKITE_BUILD_NUMBER" \
   --label "org.opencontainers.image.revision=$BUILDKITE_COMMIT" --output "type=oci,dest=$tmp/image.tar" .
@@ -23,9 +29,8 @@ if [[ $latest != "$BUILDKITE_COMMIT" ]]; then echo 'Skipping superseded main bui
 cd "$tmp"
 mkdir layout auth
 tar xf image.tar -C layout
-curl -fsSL https://pkgs.tailscale.com/stable/tailscale_1.106.5_amd64.tgz -o ts.tgz
-curl -fsSL https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_amd64.tar.gz -o oras.tgz
-curl -fsSL https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64 -o cosign
+wait "$pid"
+unset pid
 sha256sum -c <<'EOF'
 260dac5f494b7cac5f15afcf52231295e225d7d4200d3cee5af8ba53bc6ccf60  ts.tgz
 d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1  oras.tgz
@@ -43,7 +48,7 @@ rm aws.jwt
 tailscaled --state=mem: --tun=userspace-networking --socket="$tmp/ts.sock" \
   --outbound-http-proxy-listen=127.0.0.1:19081 >daemon.log 2>&1 &
 pid=$!
-for i in {1..15}; do [[ -S $tmp/ts.sock ]] && break; sleep 1; done
+for i in {1..150}; do [[ -S $tmp/ts.sock ]] && break; sleep 0.1; done
 kill -0 "$pid"
 oidc "api.tailscale.com/$OVH_TS_CLIENT_ID" > identity
 tailscale --socket="$tmp/ts.sock" up --timeout=45s --accept-dns=false --shields-up \
