@@ -25,7 +25,7 @@ steps:
 
   - <<: *build-image
     key: build-image
-    if: build.branch != "main" && build.merge_queue.base_branch == null && build.tag == null
+    if: (build.branch != "main" || build.pull_request.id != null) && build.merge_queue.base_branch == null && build.tag == null
     if_changed:
       - "Dockerfile"
       - ".dockerignore"
