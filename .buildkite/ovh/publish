@@ -23,12 +23,11 @@ curl --parallel --fail-early -fsSL --max-time 120 \
 pid=$!
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
   --label "lox.sh/app=$app" --label "lox.sh/build=$BUILDKITE_BUILD_NUMBER" \
-  --label "org.opencontainers.image.revision=$BUILDKITE_COMMIT" --output "type=oci,dest=$tmp/image.tar" .
+  --label "org.opencontainers.image.revision=$BUILDKITE_COMMIT" --output "type=oci,tar=false,dest=$tmp/layout" .
 latest=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
 if [[ $latest != "$BUILDKITE_COMMIT" ]]; then echo 'Skipping superseded main build'; exit 0; fi
 cd "$tmp"
-mkdir layout auth
-tar xf image.tar -C layout
+mkdir auth
 wait "$pid"
 unset pid
 sha256sum -c <<'EOF'
