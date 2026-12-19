@@ -13,7 +13,6 @@ mise run lint      # Run staticcheck
 mise run check     # Run build, test, and lint
 mise run once      # Run single ingestion and exit
 mise run daily     # Run daily jobs manually
-mise run pull-db   # Pull production database from Fly.io
 ```
 
 ## iOS Releases
@@ -22,23 +21,7 @@ Upload TestFlight and App Store builds with `ios/scripts/testflight.sh <build-nu
 
 ## Production Commands
 
-Merges to `main` deploy automatically via Buildkite (`.buildkite/pipeline.yml`) using the `WANDIWEATHER_FLY_DEPLOY` Hosted cluster secret (app-scoped Fly deploy token, rotated every 90 days via `fly tokens create deploy --app wandiweather --name buildkite --expiry 2160h`).
-
-```bash
-# Manual deploy to Fly.io (single machine for SQLite volume)
-fly deploy --ha=false
-
-# View recent logs (use --no-tail to avoid streaming/hanging)
-fly logs --app wandiweather --no-tail
-
-# Run backfill on prod (must specify --db path)
-fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --backfill-daily"
-
-# Run daily jobs on prod
-fly ssh console -C "/app/wandiweather --db /data/wandiweather.db --daily"
-```
-
-**Note:** The prod container does not have `sqlite3` installed. Use `mise run pull-db` to pull the production database locally for queries.
+After Buildkite publishes a signed image, check `kubectl lox release wandiweather` on OVH for promotion or rollback. Keep a single poller. For data analysis use a consistent SQLite backup, never separate live database and WAL downloads.
 
 ## Project Structure
 
