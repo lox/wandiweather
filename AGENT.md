@@ -21,7 +21,7 @@ Upload TestFlight and App Store builds with `ios/scripts/testflight.sh <build-nu
 
 ## Production Commands
 
-After Buildkite publishes a signed image, check `kubectl lox release wandiweather` on OVH for promotion or rollback. Keep a single poller. For data analysis use a consistent SQLite backup, never separate live database and WAL downloads.
+Use `checking-production` for alerts and stale data. After Buildkite publishes a signed image, run `kubectl lox release` then `kubectl lox events` in a private owner-only WandiWeather orb. Only an operator with a configured kubeconfig should pass `wandiweather` as an argument. Keep a single poller. For data analysis use a consistent SQLite backup, never separate live database and WAL downloads.
 
 ## Project Structure
 
