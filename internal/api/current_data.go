@@ -80,6 +80,8 @@ func (s *Server) getCurrentData() (*CurrentData, error) {
 // and the request's outlook (nil when forecasts could not be loaded).
 func (s *Server) buildCurrentData(now time.Time, observations *stationObservations, outlook *forecast.Outlook) (*CurrentData, error) {
 	data := &CurrentData{
+		issued:      now,
+		station:     observations.PrimaryID,
 		Stations:    make(map[string]*models.Observation),
 		StationMeta: make(map[string]models.Station),
 		Primary:     observations.Primary,

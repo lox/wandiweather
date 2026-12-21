@@ -11,6 +11,8 @@ import (
 
 // CurrentData contains all the data needed to render the current conditions view.
 type CurrentData struct {
+	issued         time.Time
+	station        string
 	Primary        *models.Observation
 	ValleyTemp     float64
 	TempChangeRate *float64

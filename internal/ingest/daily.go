@@ -101,6 +101,11 @@ func (d *DailyJobs) verifyHourly(date time.Time) error {
 	if err := d.logHourlyShadow(primary.StationID, day, start, end, obs); err != nil {
 		log.Printf("daily: hourly shadow error: %v", err)
 	}
+	if high, ok := forecast.DaytimeHigh(day, obs); ok {
+		if err := d.store.RecordHighActual(primary.StationID, day, high); err != nil {
+			log.Printf("daily: high shadow error: %v", err)
+		}
+	}
 	return d.store.RecordHourlyActuals(primary.StationID, forecast.HourlyActuals(day, obs))
 }
 

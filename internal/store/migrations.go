@@ -646,6 +646,19 @@ CREATE TABLE displayed_hourly_temperatures (
 CREATE INDEX idx_ha_console ON raw_payloads(station_id, fetched_at)
 WHERE source='ecowitt' AND endpoint='ha/observations';`,
 	},
+	{
+		Version:     39,
+		Description: "Pair served daily highs with a prospective morning hold",
+		SQL: `CREATE TABLE high_shadow (
+    station_id TEXT NOT NULL, local_date TEXT NOT NULL, version TEXT NOT NULL,
+    morning_at DATETIME NOT NULL, morning REAL NOT NULL, morning_source TEXT NOT NULL, morning_raw REAL NOT NULL,
+    afternoon_at DATETIME, afternoon REAL, afternoon_source TEXT, afternoon_raw REAL,
+    daytime_floor REAL, held REAL, observed REAL,
+    live_error REAL GENERATED ALWAYS AS (abs(afternoon - observed)),
+    held_error REAL GENERATED ALWAYS AS (abs(held - observed)),
+    PRIMARY KEY (station_id, local_date, version)
+);`,
+	},
 }
 
 func alignWURainPeriods(tx *sql.Tx) error {
