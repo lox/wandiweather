@@ -653,7 +653,9 @@ WHERE source='ecowitt' AND endpoint='ha/observations';`,
     station_id TEXT NOT NULL, local_date TEXT NOT NULL, version TEXT NOT NULL,
     morning_at DATETIME NOT NULL, morning REAL NOT NULL, morning_source TEXT NOT NULL, morning_raw REAL NOT NULL,
     afternoon_at DATETIME, afternoon REAL, afternoon_source TEXT, afternoon_raw REAL,
-    daytime_floor REAL, held REAL, observed REAL,
+    daytime_floor REAL, observed REAL,
+    held REAL GENERATED ALWAYS AS (CASE WHEN afternoon_at IS NOT NULL
+        THEN max(morning, coalesce(round(daytime_floor), morning)) END) STORED,
     live_error REAL GENERATED ALWAYS AS (abs(afternoon - observed)),
     held_error REAL GENERATED ALWAYS AS (abs(held - observed)),
     PRIMARY KEY (station_id, local_date, version)

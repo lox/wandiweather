@@ -87,7 +87,7 @@ func TestHighShadow(t *testing.T) {
 	}
 	check(sql.NullFloat64{}) // 13:30 to 14:02 is too long.
 	read(14, 0, 29)
-	if err := jobs.RunAll(day); err != nil {
+	if err := jobs.RunAll(day.AddDate(0, 0, 1)); err != nil {
 		t.Fatal(err)
 	}
 	check(sql.NullFloat64{Valid: true, Float64: 35})
@@ -100,7 +100,8 @@ func TestHighShadow(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO observations(station_id,observed_at,created_at,temp,qc_status,raw_json,obs_type) VALUES ('IWANDI25',?,?,27,1,'{}','instant')`, at(13, 55).UTC(), at(14, 5).UTC()); err != nil {
 		t.Fatal(err)
 	}
-	serve(at(14, 1), 26)
+	read(14, 1, 28) // SQLite cannot tell which came first in this second.
+	serve(at(14, 1).Add(time.Millisecond), 26)
 	var held float64
 	if err := db.QueryRow(`SELECT held FROM high_shadow WHERE local_date=?`, day.Format(time.DateOnly)).Scan(&held); err != nil || held != 24 {
 		t.Fatalf("held=%g, want 24: %v", held, err)

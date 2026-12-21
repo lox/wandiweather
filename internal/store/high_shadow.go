@@ -1,7 +1,7 @@
 package store
 
 import (
-	"math"
+	"database/sql"
 	"time"
 )
 
@@ -19,7 +19,10 @@ func (s *Store) RecordHighShadow(station string, issue time.Time, source string,
 	if issue.Hour() == 7 {
 		_, err := s.db.Exec(`INSERT INTO high_shadow
 			(station_id, local_date, version, morning_at, morning, morning_source, morning_raw)
-			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, station, day, highVersion, issue.UTC(), displayed, source, raw)
+			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET
+			morning_at=excluded.morning_at, morning=excluded.morning,
+			morning_source=excluded.morning_source, morning_raw=excluded.morning_raw
+			WHERE excluded.morning_at < morning_at AND observed IS NULL`, station, day, highVersion, issue.UTC(), displayed, source, raw)
 		return err
 	}
 	start := time.Date(issue.Year(), issue.Month(), issue.Day(), daytimeStart, 0, 0, 0, issue.Location())
@@ -27,19 +30,19 @@ func (s *Store) RecordHighShadow(station string, issue time.Time, source string,
 	if err != nil {
 		return err
 	}
-	floor := math.Inf(-1)
+	// CURRENT_TIMESTAMP has second precision. An arrival in the issue
+	// second might have happened while the response was being written.
+	cutoff := issue.Truncate(time.Second)
+	var floor sql.NullFloat64
 	for _, o := range obs {
-		if !o.CreatedAt.After(issue) {
-			floor = max(floor, o.Temp)
+		if o.CreatedAt.Before(cutoff) && (!floor.Valid || o.Temp > floor.Float64) {
+			floor = sql.NullFloat64{Float64: o.Temp, Valid: true}
 		}
 	}
-	if math.IsInf(floor, -1) {
-		return nil
-	}
-	_, err = s.db.Exec(`UPDATE high_shadow SET afternoon_at=?, afternoon=?, afternoon_source=?, afternoon_raw=?,
-		daytime_floor=?, held=max(morning, ?)
-		WHERE station_id=? AND local_date=? AND version=? AND afternoon_at IS NULL`,
-		issue.UTC(), displayed, source, raw, floor, math.Round(floor), station, day, highVersion)
+	_, err = s.db.Exec(`UPDATE high_shadow SET afternoon_at=?, afternoon=?, afternoon_source=?, afternoon_raw=?, daytime_floor=?
+		WHERE station_id=? AND local_date=? AND version=? AND observed IS NULL
+		AND (afternoon_at IS NULL OR afternoon_at > ?)`,
+		issue.UTC(), displayed, source, raw, floor, station, day, highVersion, issue.UTC())
 	return err
 }
 
