@@ -25,6 +25,7 @@ type Decision struct {
 	Response    string   `json:"response,omitempty"`
 	Scope       string   `json:"scope"`
 	Reason      string   `json:"reason"`
+	Review      string   `json:"review,omitempty"`
 	DistanceKM  *float64 `json:"distance_km,omitempty"`
 	LiveKM      *float64 `json:"live_km"`
 	LiveLevel   string   `json:"live_level,omitempty"`
@@ -60,6 +61,9 @@ func (c *Client) shadow(features []Feature, live []Alert) []Decision {
 			d.Scope, d.Reason = "local", "station in affected area"
 			if restriction := outsideRestriction(p); restriction != "" {
 				d.Scope, d.Reason = "regional", "station in affected area; "+restriction
+				if strings.HasSuffix(strings.TrimSpace(p.WebHeadline), "...") {
+					d.Review = "truncated excerpt; verify full BOM bulletin before changing delivery"
+				}
 			}
 		case footprint.invalid:
 			d.Scope, d.Reason = "local", "uncertain geometry; keep visible"
@@ -137,8 +141,13 @@ func (a *coverage) inspect(g *Geometry, lon, lat float64) {
 		return
 	}
 	a.area = true
-	if geom.Intersects(shape, geom.NewPointXY(lon, lat).AsGeometry()) {
-		a.inside = true
+	station := geom.NewPointXY(lon, lat).AsGeometry()
+	for _, polygon := range shape.Dump() {
+		if polygon.IsEmpty() {
+			a.invalid = true
+		} else if geom.Intersects(polygon, station) {
+			a.inside = true
+		}
 	}
 }
 
@@ -162,6 +171,9 @@ func outsideRestriction(p Properties) string {
 		return ""
 	}
 	if m := otherCatchment.FindStringSubmatch(p.Name); m != nil && (headline == "" || strings.EqualFold(headline, p.Name)) {
+		if p.Location != "" && !strings.EqualFold(p.Location, m[1]+" River Catchment") {
+			return ""
+		}
 		return m[1] + " River catchment only, outside Ovens"
 	}
 	if !strings.EqualFold(p.Name, "Severe Weather Warning for DAMAGING WINDS") {

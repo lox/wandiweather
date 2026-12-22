@@ -21,6 +21,8 @@ func TestWarningShadow(t *testing.T) {
 	}{
 		{"fire beyond marker cutoff", `{"type":"GeometryCollection","geometries":[` + far + `,` + area + `]}`, "warning", "Emergency Warning", "Bushfire - leave now", "local", false},
 		{"storm without marker", `{"type":"MultiPolygon","coordinates":[[` + shell + `]]}`, "warning", "Severe Thunderstorm Warning", "", "local", false},
+		{"empty member beside exclusion", `{"type":"MultiPolygon","coordinates":[[],[` + shell + `,` + hole + `]]}`, "warning", "Emergency Warning", "", "local", false},
+		{"empty member beside hit", `{"type":"MultiPolygon","coordinates":[[],[` + shell + `]]}`, "incident", wind, alpine, "regional", false},
 		{"excluded despite marker", `{"type":"GeometryCollection","geometries":[` + marker + `,{"type":"Polygon","coordinates":[` + shell + `,` + hole + `]}]}`, "warning", "Watch & Act", "", "regional", true},
 		{"nearby fire", marker, "incident", "Bushfire", "", "nearby", true},
 		{"distant fire", far, "incident", "Bushfire", "", "", false},
@@ -90,7 +92,11 @@ func TestWarningShadowKeepsIssuerAction(t *testing.T) {
 	if fire := d[0]; fire.ID != "fire" || fire.Scope != "local" || fire.Hazard != "Bushfire" || fire.Name != "Emergency Warning" || fire.Action != "Leave Now" || fire.Response != "Evacuate" || fire.CAPSeverity != "Extreme" {
 		t.Fatalf("fire: %+v", fire)
 	}
-	if wind := d[1]; wind.Scope != "regional" || wind.Status != "Warning" || wind.Action != "" || wind.LiveLevel != "Watch and Act" || !strings.Contains(wind.Reason, "1500 m") {
+	if wind := d[1]; wind.Scope != "regional" || wind.Status != "Warning" || wind.Action != "" || wind.LiveLevel != "Watch and Act" || !strings.Contains(wind.Reason, "1500 m") || !strings.Contains(wind.Review, "truncated") {
 		t.Fatalf("wind: %+v", wind)
+	}
+	feed.Features[1].Properties = Properties{FeedType: "warning", SourceOrg: "AU/BOM", Status: "Warning", Name: "Flood Warning for the Yarra River Catchment", Location: "Ovens River"}
+	if got := c.shadow(feed.Features[1:], nil); len(got) != 1 || got[0].Scope != "local" {
+		t.Fatalf("conflicting issuer location: %+v", got)
 	}
 }
