@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log"
 	"slices"
@@ -478,6 +479,14 @@ func (s *Scheduler) ingestEmergency() {
 			s.lastLoggedFireDanger = summary
 			log.Printf("scheduler: fire danger %s: %s%s", today.Date.Format("Mon"), today.Rating, tfb)
 		}
+	}
+	for _, decision := range feed.Shadow {
+		line, err := json.Marshal(decision)
+		if err != nil {
+			log.Printf("scheduler: encode warning shadow: %v", err)
+			continue
+		}
+		log.Printf("warning_shadow %s", line)
 	}
 }
 

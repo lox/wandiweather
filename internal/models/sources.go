@@ -27,6 +27,9 @@ const (
 	SourceOpenMeteoPrefix = "open_meteo_"
 )
 
+// WandiligongElevationM is the primary station elevation above sea level.
+const WandiligongElevationM = 386
+
 // Forecast location identifiers, as stored in location_id.
 const (
 	// LocationWandiligong is the "lat,lon" geocode WU and Open-Meteo rows use.

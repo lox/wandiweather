@@ -36,11 +36,11 @@ type Feature struct {
 	Properties Properties `json:"properties"`
 }
 
-// Geometry represents GeoJSON geometry (Point, Polygon, GeometryCollection).
+// Keep full rings for shadow evaluation. Only the live marker path uses Coords.
 type Geometry struct {
-	Type        string     `json:"type"`
-	Coordinates Coords     `json:"coordinates,omitempty"`
-	Geometries  []Geometry `json:"geometries,omitempty"`
+	Type        string          `json:"type"`
+	Coordinates json.RawMessage `json:"coordinates,omitempty"`
+	Geometries  []Geometry      `json:"geometries,omitempty"`
 }
 
 // Coords handles variable coordinate formats in GeoJSON.
@@ -72,8 +72,8 @@ func (c *Coords) UnmarshalJSON(data []byte) error {
 }
 
 // Properties contains the metadata for an emergency event.
-// Note: Several fields use FlexString/FlexAny because VicEmergency API 
-// inconsistently returns them as either strings, numbers, or arrays 
+// Note: Several fields use FlexString/FlexAny because VicEmergency API
+// inconsistently returns them as either strings, numbers, or arrays
 // depending on the source.
 type Properties struct {
 	FeedType    string     `json:"feedType"`

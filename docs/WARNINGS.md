@@ -1,0 +1,16 @@
+# Reviewing warning relevance
+
+Every five minutes the poller logs `warning_shadow` followed by JSON for each warning and nearby incident. These are proposals. Only the existing marker filter writes alerts used by the web page, iOS, widgets and APNs. North East Total Fire Bans still come directly from district conditions. There is no activation switch.
+
+Start with a copy of the application logs. This selects warnings the live filter missed locally and alerts that would move to regional information:
+
+```sh
+sed -n 's/^.*warning_shadow //p' server.log | jq -c 'select(
+  (.scope == "local" and (.live_km == null or .live_km > 15)) or
+  (.scope == "regional" and .live_km != null)
+)'
+```
+
+Compare each `id` and `reason` with the issuer’s map and bulletin. `live_km` is the marker distance at ingestion, not proof of delivery. The web and widget cutoff is 15 km and watches can reach 50 km. Only genuine point incidents get a proposed `distance_km`. Check `live_level` against the issuer’s `name`, `status`, `action` and CAP fields. For example, BOM’s damaging winds `Warning` above 1,500 m should be regional at 386 m even if the live level says `Watch and Act`.
+
+Before changing delivery, review uncertain local cases and every proposed downgrade of an urgent alert. A broken polygon cannot establish exclusion. Only narrow BOM alpine wind wording and explicit single-catchment flood titles for the Yarra, Barwon or Glenelg can override coverage. Other wording stays visible. Station readings never rule out danger. Logs repeat each poll and expire with application logs, so retain examples for review.
