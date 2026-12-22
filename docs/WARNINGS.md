@@ -2,10 +2,11 @@
 
 Every five minutes the poller logs `warning_shadow` followed by JSON for each warning and nearby incident. These are proposals. Only the existing marker filter writes alerts used by the web page, iOS, widgets and APNs. North East Total Fire Bans still come directly from district conditions. There is no activation switch.
 
-Start with a copy of the application logs. This selects warnings the live filter missed locally and alerts that would move to regional information:
+Start with a copy of the application logs. This selects every flagged excerpt, warnings the live filter missed locally and alerts that would move to regional information:
 
 ```sh
 sed -n 's/^.*warning_shadow //p' server.log | jq -c 'select(
+  .review != null or
   (.scope == "local" and (.live_km == null or .live_km > 15)) or
   (.scope == "regional" and .live_km != null)
 )'
