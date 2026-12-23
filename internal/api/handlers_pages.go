@@ -183,6 +183,13 @@ func (s *Server) handleHourlyPartial(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	view := buildHourlyPartialData(hourly, now, s.hourlyReadings(now))
+	if s.renderTemplate(w, "hourly.html", view) {
+		s.recordHourly(w, r, hourly.sample)
+	}
+}
+
+func (s *Server) hourlyReadings(now time.Time) []store.TemperatureReading {
 	var history []store.TemperatureReading
 	primary, err := s.store.GetPrimaryStation()
 	if err == nil && primary != nil && primary.Active {
@@ -191,10 +198,7 @@ func (s *Server) handleHourlyPartial(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("hourly history: %v", err)
 	}
-	view := buildHourlyPartialData(hourly, now, history)
-	if s.renderTemplate(w, "hourly.html", view) {
-		s.recordHourly(w, r, hourly.sample)
-	}
+	return history
 }
 
 func (s *Server) handleAccuracy(w http.ResponseWriter, r *http.Request) {

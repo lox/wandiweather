@@ -13,6 +13,8 @@ public struct WidgetResponse: Codable, Sendable, Equatable {
     public let fireDanger: WidgetFireDanger?
     public let alerts: [WidgetAlert]
     public let hourly: [HourlyForecastPoint]
+    public var history: [TemperatureReading]?
+    public var historyGapSeconds: TimeInterval?
     public let daily: [WidgetDailyDay]
     public let moon: WidgetMoon?
 
@@ -29,9 +31,16 @@ public struct WidgetResponse: Codable, Sendable, Equatable {
         case fireDanger = "fire_danger"
         case alerts
         case hourly
+        case history
+        case historyGapSeconds = "history_gap_seconds"
         case daily
         case moon
     }
+}
+
+public struct TemperatureReading: Codable, Sendable, Equatable {
+    public let time: Date
+    public let temp: Double
 }
 
 public struct WidgetCondition: Codable, Sendable, Equatable {
@@ -244,6 +253,11 @@ public struct WidgetAlert: Codable, Sendable, Equatable, Identifiable {
 
 public enum WandiClock {
     public static let melbourneTimeZone = TimeZone(identifier: "Australia/Melbourne") ?? .current
+    static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = melbourneTimeZone
+        return calendar
+    }()
 
     private static let hourStyle: Date.FormatStyle = {
         var style = Date.FormatStyle.dateTime.hour(.defaultDigits(amPM: .abbreviated))
@@ -443,19 +457,26 @@ public struct UVSummary: Sendable, Equatable {
 }
 
 public struct RainWindowSummary: Identifiable, Sendable, Equatable {
-    public let id: String
+    public var id: Date { end }
     public let start: Date
     public let end: Date
-    public let chance: Int
-    public let minMM: Double
-    public let maxMM: Double
+    public let chance: Int?
+    public let minMM: Double?
+    public let maxMM: Double?
+
+    public var isWet: Bool { (chance ?? 0) >= 20 || amountDisplay != nil }
+
+    public var summary: String {
+        [chance.map { "\($0)%" }, amountDisplay].compactMap { $0 }.joined(separator: " · ")
+    }
 
     public var amountDisplay: String? {
-        guard maxMM > 0 else { return nil }
-        if minMM > 0, minMM != maxMM {
-            return String(format: "%.0f–%.0fmm", minMM, maxMM)
+        guard let amount = maxMM ?? minMM, amount >= 0.05 else { return nil }
+        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...1))
+        if let minMM, minMM != amount {
+            return "\(minMM.formatted(format))–\(amount.formatted(format))mm"
         }
-        return String(format: "%.0fmm", maxMM)
+        return "\(amount.formatted(format))mm"
     }
 }
 
@@ -566,41 +587,19 @@ public extension WidgetResponse {
     }
 
     var rainWindows: [RainWindowSummary] {
-        var result: [RainWindowSummary] = []
-        var indexByEpoch: [Int: Int] = [:]
-        for point in hourly {
-            let end = point.precipWindowEnd ?? point.time.addingTimeInterval(3600)
-            let epoch = Int(end.timeIntervalSince1970)
-            let chance = point.precipChance ?? 0
-            let minMM = point.precipMin ?? 0
-            let maxMM = point.precipMax ?? 0
-            if let idx = indexByEpoch[epoch] {
-                let existing = result[idx]
-                result[idx] = RainWindowSummary(
-                    id: existing.id,
-                    start: min(existing.start, point.time),
-                    end: existing.end,
-                    chance: max(existing.chance, chance),
-                    minMM: max(existing.minMM, minMM),
-                    maxMM: max(existing.maxMM, maxMM)
-                )
-            } else {
-                indexByEpoch[epoch] = result.count
-                result.append(RainWindowSummary(
-                    id: "\(epoch)",
-                    start: point.time,
-                    end: end,
-                    chance: chance,
-                    minMM: minMM,
-                    maxMM: maxMM
-                ))
-            }
+        let groups = Dictionary(grouping: hourly) { point in
+            point.precipWindowEnd ?? point.time.addingTimeInterval(3600)
         }
-        return result
+        return groups.map { end, points in
+            RainWindowSummary(start: points.map(\.time).min()!, end: end,
+                              chance: points.compactMap(\.precipChance).max(),
+                              minMM: points.compactMap(\.precipMin).max(),
+                              maxMM: points.compactMap(\.precipMax).max())
+        }.sorted { $0.start < $1.start }
     }
 
     var nextWetWindow: RainWindowSummary? {
-        rainWindows.first { $0.chance >= 25 || $0.maxMM > 0 }
+        rainWindows.first { ($0.chance ?? 0) >= 25 || $0.amountDisplay != nil }
     }
 
     var uvSummary: UVSummary {
@@ -679,7 +678,7 @@ public extension WidgetResponse {
         if let pill = statusPills.first {
             parts.append(pill.text)
         } else if let wet = nextWetWindow {
-            parts.append("\(wet.chance)% rain")
+            parts.append("\(wet.summary) rain")
         } else if let uvLabel = uvSummary.compactLabel {
             parts.append(uvLabel)
         } else {

@@ -70,9 +70,9 @@ public actor WandiAPIClient {
         return WandiSnapshot(response: cached, watercolorImageData: imageData, source: .cached)
     }
 
-    public func fetchSnapshot(baseURL: URL = WidgetSharedStore.baseURL, hourlyHours: Int = 24) async -> WandiSnapshot {
+    public func fetchSnapshot(baseURL: URL = WidgetSharedStore.baseURL, hourlyHours: Int = 24, history: Bool = false) async -> WandiSnapshot {
         do {
-            let response = try await fetchWidgetResponse(baseURL: baseURL, hourlyHours: hourlyHours)
+            let response = try await fetchWidgetResponse(baseURL: baseURL, hourlyHours: hourlyHours, history: history)
             saveCachedResponse(response)
             let imageData = await fetchWatercolorImage(baseURL: baseURL, response: response)
             return WandiSnapshot(response: response, watercolorImageData: imageData, source: .live)
@@ -84,9 +84,10 @@ public actor WandiAPIClient {
         }
     }
 
-    public func fetchWidgetResponse(baseURL: URL, hourlyHours: Int = 24) async throws -> WidgetResponse {
+    public func fetchWidgetResponse(baseURL: URL, hourlyHours: Int = 24, history: Bool = false) async throws -> WidgetResponse {
         var components = URLComponents(url: baseURL.appendingPathComponent("api/widget"), resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "hours", value: "\(hourlyHours)")]
+        if history { components.queryItems?.append(URLQueryItem(name: "history", value: "1")) }
 
         let (data, httpResp) = try await session.data(from: components.url!)
         if let status = (httpResp as? HTTPURLResponse)?.statusCode, status != 200 {

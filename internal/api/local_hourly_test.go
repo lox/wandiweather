@@ -197,6 +197,21 @@ func TestHourlyHistory(t *testing.T) {
 		return w.Body.String()
 	}
 	body := card()
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/widget?hours=25&history=1", nil))
+	var widget WidgetResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &widget); err != nil {
+		t.Fatal(err)
+	}
+	if widget.HistoryGapSeconds != 600 {
+		t.Fatalf("expected ten-minute freshness limit, got %ds", widget.HistoryGapSeconds)
+	}
+	if len(widget.History) != 3 || widget.History[0].Temp != 39 || widget.History[2].Temp != 20 || !widget.History[2].Time.Equal(now.Add(-4*time.Minute)) {
+		t.Fatalf("expected six hours of primary readings ending at 20°: %+v", widget.History)
+	}
+	if len(widget.Hourly) != 25 || *widget.Hourly[0].PrecipChance != 70 || *widget.Hourly[24].Temp != 37 {
+		t.Fatal("expected current rain and the 24th future temperature")
+	}
 	header := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(header, httptest.NewRequest("GET", "/partials/current", nil))
 	if !strings.Contains(header.Body.String(), `<div class="temp-now">20<span`) || !strings.Contains(header.Body.String(), `<span>20°`) {

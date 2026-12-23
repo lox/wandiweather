@@ -27,7 +27,6 @@ struct RootTabView: View {
 
 struct ValleyDashboardView: View {
     @Bindable var store: WeatherStore
-    @State private var selectedHour: HourlyForecastPoint?
     @State private var expandedDayID: String?
     @State private var showAllIncidents = false
     @State private var showAboutSheet = false
@@ -102,8 +101,10 @@ struct ValleyDashboardView: View {
                                 localAlertsBar(localAlerts, theme: theme)
                             }
 
-                            if !w.hourly.isEmpty {
-                                hourlyGlassCard(w: w, theme: theme)
+                            if !w.hourly.isEmpty || w.history?.isEmpty == false {
+                                TimelineView(.everyMinute) { context in
+                                    HourlyCard(data: HourlyTimeline(w, now: context.date), theme: theme)
+                                }
                             }
 
                             if !w.daily.isEmpty {
@@ -472,212 +473,6 @@ struct ValleyDashboardView: View {
         }
     }
 
-    // MARK: - Hourly & 3h Rain Glass Card
-
-    private func hourlyGlassCard(w: WidgetResponse, theme: AtmosphericTheme) -> some View {
-        let points = Array(w.hourly.prefix(18))
-        let temps = points.compactMap(\.temp)
-        let minT = (temps.min() ?? 5) - 2
-        let maxT = (temps.max() ?? 20) + 2
-        let palette = theme.palette
-        let nowOnCurve = Self.nowOnCurve(points, at: Date())
-
-        return VStack(alignment: .leading, spacing: 11) {
-            if let narrative = w.today?.narrative, !narrative.isEmpty {
-                Text(narrative)
-                    .font(.subheadline)
-                    .foregroundStyle(theme.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(height: 0.5)
-            }
-
-            HStack(alignment: .firstTextBaseline) {
-                Label("Hourly & 3h rain", systemImage: "clock")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(theme.secondaryText)
-                Spacer(minLength: 6)
-                if let pt = selectedHour {
-                    Text(hourReadout(pt))
-                        .font(.caption.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(palette.accentColor)
-                } else if let wet = w.nextWetWindow {
-                    Text("Next rain: \(wet.chance)%\(wet.amountDisplay.map { " (\($0))" } ?? "")")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accentColor)
-                } else {
-                    Text("Mostly dry next 18h")
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryText)
-                }
-            }
-
-            Chart {
-                ForEach(points) { pt in
-                    if let chance = pt.precipChance, chance >= 15 {
-                        let barTop = minT + (Double(chance) / 100.0) * (maxT - minT) * 0.65
-                        BarMark(
-                            x: .value("Hour", pt.time, unit: .hour),
-                            yStart: .value("Base", minT),
-                            yEnd: .value("Rain", barTop)
-                        )
-                        .foregroundStyle(palette.accentColor.opacity(0.34))
-                        .cornerRadius(3)
-                    }
-                    if let temp = pt.temp {
-                        AreaMark(
-                            x: .value("Hour", pt.time),
-                            yStart: .value("Floor", minT),
-                            yEnd: .value("Temp", temp)
-                        )
-                        .interpolationMethod(.catmullRom)
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [palette.accentAltColor.opacity(0.28), palette.accentAltColor.opacity(0.01)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        LineMark(
-                            x: .value("Hour", pt.time),
-                            y: .value("Temp", temp)
-                        )
-                        .interpolationMethod(.catmullRom)
-                        .lineStyle(StrokeStyle(lineWidth: 2.6, lineCap: .round))
-                        .foregroundStyle(palette.accentAltColor)
-                    }
-                }
-                if let now = nowOnCurve {
-                    RuleMark(x: .value("Now", now.time))
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
-                        .foregroundStyle(theme.primaryText.opacity(0.45))
-                    PointMark(x: .value("Now", now.time), y: .value("Temp", now.temp))
-                        .symbol {
-                            Circle()
-                                .fill(palette.accentAltColor)
-                                .frame(width: 11, height: 11)
-                                .overlay(Circle().stroke(.white, lineWidth: 2))
-                        }
-                        .annotation(
-                            position: .top,
-                            spacing: 4,
-                            overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
-                        ) {
-                            Text("Now \(Int(now.temp.rounded()))°")
-                                .font(.caption2.weight(.bold))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(palette.accentAltColor, in: Capsule())
-                        }
-                }
-                if let sel = selectedHour, let t = sel.temp {
-                    RuleMark(x: .value("Selected", sel.time))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        .foregroundStyle(theme.secondaryText)
-                    PointMark(x: .value("Selected", sel.time), y: .value("Temp", t))
-                        .foregroundStyle(palette.accentAltColor)
-                        .symbolSize(60)
-                }
-            }
-            .chartYScale(domain: minT...maxT)
-            .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { val in
-                    AxisGridLine().foregroundStyle(theme.hairline)
-                    AxisValueLabel {
-                        if let d = val.as(Double.self) {
-                            Text("\(Int(d.rounded()))°")
-                                .font(.caption2)
-                                .monospacedDigit()
-                                .foregroundStyle(theme.secondaryText)
-                        }
-                    }
-                }
-            }
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .hour, count: 3)) { val in
-                    AxisValueLabel {
-                        if let date = val.as(Date.self) {
-                            Text(WandiClock.hourLabel(date))
-                                .font(.caption2)
-                                .foregroundStyle(theme.secondaryText)
-                        }
-                    }
-                }
-            }
-            .chartOverlay { proxy in
-                GeometryReader { geo in
-                    Rectangle()
-                        .fill(.clear)
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { value in
-                                    guard let plotFrame = proxy.plotFrame else { return }
-                                    let xPos = value.location.x - geo[plotFrame].origin.x
-                                    if let date: Date = proxy.value(atX: xPos) {
-                                        selectedHour = points.min(by: {
-                                            abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date))
-                                        })
-                                    }
-                                }
-                                .onEnded { _ in selectedHour = nil }
-                        )
-                }
-            }
-            .frame(height: 148)
-
-            let wetWindows = w.rainWindows.filter { $0.chance >= 20 || $0.maxMM > 0 }
-            if !wetWindows.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(wetWindows.prefix(6)) { win in
-                            HStack(spacing: 4) {
-                                Text(WandiClock.hourLabel(win.start))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(theme.primaryText)
-                                Text("\(win.chance)%")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(palette.accentColor)
-                                if let mm = win.amountDisplay {
-                                    Text(mm)
-                                        .font(.caption2)
-                                        .foregroundStyle(theme.secondaryText)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(theme.trackFill, in: Capsule())
-                        }
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .atmosphericGlassCard(theme: theme)
-    }
-
-    /// The current time and forecast temperature interpolated between the bracketing hours,
-    /// so the "Now" dot sits on the curve. Nil when now falls outside the forecast range.
-    nonisolated static func nowOnCurve(_ points: [HourlyForecastPoint], at now: Date) -> (time: Date, temp: Double)? {
-        guard let next = points.firstIndex(where: { $0.time > now }), next > 0,
-              let t0 = points[next - 1].temp, let t1 = points[next].temp else { return nil }
-        let start = points[next - 1].time
-        let fraction = now.timeIntervalSince(start) / points[next].time.timeIntervalSince(start)
-        return (now, t0 + (t1 - t0) * fraction)
-    }
-
-    private func hourReadout(_ pt: HourlyForecastPoint) -> String {
-        let timeStr = WandiClock.hourLabel(pt.time)
-        let tempStr = pt.temp.map { String(format: "%.1f°", $0) } ?? "--°"
-        let rainStr = pt.precipChance.map { "\($0)% rain" } ?? ""
-        let uvStr = pt.uv.flatMap { $0 >= 1 ? "UV \(Int($0.rounded()))" : nil } ?? ""
-        return [timeStr, tempStr, uvStr, rainStr].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
     // MARK: - Native Visual Telemetry Instruments (2x2 Glass Grid)
 
     private func telemetryInstrumentsGrid(w: WidgetResponse, theme: AtmosphericTheme) -> some View {
@@ -1006,4 +801,226 @@ struct ValleyDashboardView: View {
 
 extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
+}
+
+struct HourlyTimeline {
+    struct Point: Identifiable {
+        var id: Date { time }
+        let time: Date
+        let temp: Double?
+        let forecast: HourlyForecastPoint?
+        let segment: Int
+    }
+
+    let now: Date
+    let start: Date
+    let end: Date
+    let narrative: String?
+    let current: TemperatureReading?
+    let last: TemperatureReading?
+    let points: [Point]
+    let rain: [RainWindowSummary]
+
+    init(_ weather: WidgetResponse, now: Date) {
+        self.now = now
+        narrative = weather.today?.narrative
+        let past = now.addingTimeInterval(-6 * 3600)
+        let horizon = now.addingTimeInterval(24 * 3600)
+        let history = (weather.history ?? []).filter { (past...now).contains($0.time) }
+        let gap = weather.historyGapSeconds ?? 0
+        last = history.last
+        current = history.last.flatMap { now.timeIntervalSince($0.time) <= gap ? $0 : nil }
+        start = history.isEmpty ? now : past
+        end = horizon
+        rain = weather.rainWindows.filter { $0.end > now && $0.start < horizon }
+
+        var series = [Point]()
+        var segment = 0
+        for reading in history {
+            if let prior = series.last, reading.time.timeIntervalSince(prior.time) > gap { segment += 1 }
+            series.append(Point(time: reading.time, temp: reading.temp, forecast: nil, segment: segment))
+        }
+        segment += 1
+        for hour in weather.hourly where hour.time > now && hour.time <= horizon {
+            if let prior = series.last, prior.temp == nil || hour.time.timeIntervalSince(prior.time) > 3600 { segment += 1 }
+            series.append(Point(time: hour.time, temp: hour.temp, forecast: hour, segment: segment))
+        }
+        points = series
+    }
+
+    var ticks: [Date] {
+        // Centre a whole-hour label in each six-hour span, away from clipped edges.
+        let first = start.timeIntervalSince1970 / 3600
+        return stride(from: first.rounded() + 3, to: end.timeIntervalSince1970 / 3600, by: 6)
+            .map { Date(timeIntervalSince1970: $0 * 3600) }
+    }
+
+    func rainLabel(_ window: RainWindowSummary) -> String {
+        let day = WandiClock.calendar.isDate(window.start, inSameDayAs: now) ? "" : "Tomorrow "
+        let from = window.start <= now ? "Now" : day + WandiClock.hourLabel(window.start)
+        return "\(from)–\(WandiClock.hourLabel(window.end))"
+    }
+}
+
+private struct HourlyCard: View {
+    let data: HourlyTimeline
+    let theme: AtmosphericTheme
+    @State private var selection: Date?
+    private var forecastColor: Color { theme.palette.accentAltColor }
+    private var rainColor: Color { theme.palette.accentColor }
+
+    var body: some View {
+        let future = data.points.compactMap { $0.forecast?.temp }
+        let selected = selection.flatMap { date in
+            data.points.min { abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date)) }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            if let narrative = data.narrative, !narrative.isEmpty {
+                Text(narrative).font(.subheadline).foregroundStyle(theme.primaryText)
+                Rectangle().fill(theme.hairline).frame(height: 0.5)
+            }
+            HStack {
+                Label("Hourly", systemImage: "clock").font(.footnote.weight(.semibold))
+                Spacer()
+                if data.last != nil {
+                    Text("Observed").foregroundStyle(theme.primaryText)
+                }
+                if !future.isEmpty {
+                    Text("Forecast").foregroundStyle(forecastColor)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            if let selected {
+                Text(readout(selected)).monospacedDigit().foregroundStyle(theme.primaryText)
+            } else if let last = data.last, data.current == nil {
+                Text("Last reading \(WandiClock.shortTime(last.time)) · \(last.temp, specifier: "%.1f")°")
+            } else if future.isEmpty {
+                Text("Temperature forecast unavailable")
+            } else if data.last == nil {
+                Text("Observations unavailable")
+            } else if let low = future.min(), let high = future.max() {
+                Text("Past 6 hours · Next 24 hours: \(low, specifier: "%.0f")°–\(high, specifier: "%.0f")°")
+            }
+            if data.last != nil || !future.isEmpty {
+                chart(selected: selected)
+            }
+            rainStrip
+        }
+        .font(.caption)
+        .foregroundStyle(theme.secondaryText)
+        .padding(16)
+        .atmosphericGlassCard(theme: theme)
+    }
+
+    private func readout(_ point: HourlyTimeline.Point) -> String {
+        let temp = point.temp.map { String(format: "%.1f°", $0) } ?? "—"
+        guard let hour = point.forecast else { return "\(WandiClock.shortTime(point.time)) · \(temp) · Observed" }
+        let uv = hour.uv.map { "UV \(Int($0.rounded()))" }
+        let rain = hour.precipChance.map { "\($0)% rain" }
+        return [WandiClock.hourLabel(point.time), temp, "Forecast", uv, rain].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func chart(selected: HourlyTimeline.Point?) -> some View {
+        let temps = data.points.compactMap(\.temp)
+        let low = (temps.min() ?? 0) - 1
+        let high = (temps.max() ?? 0) + 1
+        let band = max(1, (high - low) * 0.23)
+        return Chart {
+            ForEach(data.rain) { window in
+                if let chance = window.chance, chance > 0 {
+                    RectangleMark(xStart: .value("From", max(data.now, window.start)),
+                                  xEnd: .value("Until", min(data.end, window.end)),
+                                  yStart: .value("Base", low - band),
+                                  yEnd: .value("Chance", low - band + band * Double(chance) / 100))
+                        .foregroundStyle(rainColor.opacity(0.4))
+                        .cornerRadius(3)
+                        .accessibilityLabel(data.rainLabel(window))
+                        .accessibilityValue("\(chance)% rain")
+                }
+            }
+            RuleMark(x: .value("Now", data.now)).foregroundStyle(theme.secondaryText.opacity(0.45))
+            if let current = data.current, let first = data.points.first(where: { $0.forecast != nil }),
+               first.time.timeIntervalSince(data.now) <= 3600, first.temp != nil {
+                LineMark(x: .value("Time", current.time), y: .value("Temperature", current.temp),
+                         series: .value("Segment", first.segment))
+                    .foregroundStyle(forecastColor)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            }
+            ForEach(data.points) { point in
+                if let temp = point.temp {
+                    let color = point.forecast == nil ? theme.primaryText : forecastColor
+                    LineMark(x: .value("Time", point.time), y: .value("Temperature", temp),
+                             series: .value("Segment", point.segment))
+                        .foregroundStyle(color)
+                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    PointMark(x: .value("Time", point.time), y: .value("Temperature", temp))
+                        .symbolSize(6).foregroundStyle(color)
+                        .accessibilityLabel(readout(point))
+                }
+            }
+            if let current = data.current, selected == nil {
+                PointMark(x: .value("Time", current.time), y: .value("Temperature", current.temp))
+                    .foregroundStyle(theme.primaryText)
+                    .annotation(position: .top, spacing: 3) {
+                        Text("Now \(current.temp, specifier: "%.1f")°")
+                            .font(.caption2.bold()).foregroundStyle(theme.primaryText)
+                    }
+            }
+            if let selected {
+                RuleMark(x: .value("Selected", selected.time))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                if let temp = selected.temp {
+                    PointMark(x: .value("Time", selected.time), y: .value("Temperature", temp))
+                        .foregroundStyle(theme.primaryText)
+                }
+            }
+        }
+        .chartXScale(domain: data.start...data.end)
+        .chartYScale(domain: (low - band)...(high + band))
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 5)) { value in
+                if let t = value.as(Double.self), t >= low, t <= high {
+                    AxisGridLine().foregroundStyle(theme.hairline)
+                    AxisValueLabel { Text("\(t.formatted(.number.precision(.fractionLength(0...1))))°") }
+                }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: data.ticks) { value in
+                AxisValueLabel(centered: false, anchor: .top) {
+                    if let date = value.as(Date.self) { Text(WandiClock.hourLabel(date)) }
+                }
+            }
+        }
+        .chartXSelection(value: $selection)
+        .environment(\.timeZone, WandiClock.melbourneTimeZone)
+        .frame(height: 148)
+    }
+
+    @ViewBuilder private var rainStrip: some View {
+        let wet = data.rain.filter(\.isWet)
+        if wet.isEmpty {
+            if data.rain.allSatisfy({ $0.chance != nil }), let peak = data.rain.compactMap(\.chance).max() {
+                Label("Rain chance up to \(peak)%", systemImage: "drop")
+            } else {
+                Label("Rain forecast unavailable", systemImage: "drop")
+            }
+        } else {
+            Label("Rain chance and totals", systemImage: "drop.fill")
+                .font(.caption.weight(.semibold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(wet) { window in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(data.rainLabel(window)).foregroundStyle(theme.primaryText)
+                            Text(window.summary).foregroundStyle(rainColor).bold()
+                        }
+                        .padding(.horizontal, 11).padding(.vertical, 7)
+                        .background(theme.trackFill, in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
 }

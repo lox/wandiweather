@@ -292,11 +292,11 @@ public struct LargeWidgetContentView: View {
                         .foregroundStyle(w.palette.textMutedColor)
                     Spacer()
                     if let wet = w.nextWetWindow {
-                        Text("Rain \(wet.chance)%\(wet.amountDisplay.map { " · \($0)" } ?? "")")
+                        Text("Rain \(wet.summary)")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(w.palette.accentColor)
                     } else {
-                        Text("Dry window")
+                        Text(w.hourly.isEmpty || w.hourly.contains { $0.precipChance == nil } ? "Rain unavailable" : "Low rain chance")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(w.palette.textMutedColor)
                     }
@@ -369,7 +369,7 @@ public struct LockScreenCircularView: View {
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 if let wet = response.nextWetWindow {
-                    Text("\(wet.chance)%")
+                    Text(wet.chance.map { "\($0)%" } ?? wet.summary)
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
