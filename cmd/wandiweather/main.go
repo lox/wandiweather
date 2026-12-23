@@ -58,7 +58,7 @@ func imageCacheDir(dbPath string) string {
 }
 
 var defaultStations = []models.Station{
-	{StationID: "IWANDI25", Name: "Wandiligong (Primary)", Latitude: -36.794, Longitude: 146.977, Elevation: 386, ElevationTier: "valley_floor", IsPrimary: true, Active: true},
+	{StationID: "IWANDI25", Name: "Wandiligong (Primary)", Latitude: -36.794, Longitude: 146.977, Elevation: models.WandiligongElevationM, ElevationTier: "valley_floor", IsPrimary: true, Active: true},
 	{StationID: "IWANDI23", Name: "Wandiligong (WH26)", Latitude: -36.794, Longitude: 146.977, Elevation: 386, ElevationTier: "reference", IsPrimary: false, Active: true},
 	{StationID: "IBRIGH180", Name: "Bright", Latitude: -36.729, Longitude: 146.968, Elevation: 313, ElevationTier: "valley_floor", IsPrimary: false, Active: true},
 	{StationID: "IVICTORI162", Name: "Wandiligong", Latitude: -36.757, Longitude: 146.986, Elevation: 392, ElevationTier: "valley_floor", IsPrimary: false, Active: false},

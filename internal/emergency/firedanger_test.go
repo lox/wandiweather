@@ -135,6 +135,9 @@ func TestClient_FetchFromGeoJSON(t *testing.T) {
 	if len(feed.Alerts) != 1 || feed.Alerts[0].ID != "warn-123" {
 		t.Fatalf("Alerts = %+v, want only warn-123 (cfa-fdrtfb must be excluded)", feed.Alerts)
 	}
+	if len(feed.Shadow) != 1 || feed.Shadow[0].ID != "warn-123" || feed.Shadow[0].Scope != "regional" || feed.Shadow[0].Name != "Watch and Act" || feed.Shadow[0].Hazard != "Bushfire" {
+		t.Fatalf("shadow should exclude district bans and use the fire polygon, got %+v", feed.Shadow)
+	}
 
 	if len(feed.FireDanger) != 2 {
 		t.Fatalf("len(FireDanger) = %d, want 2", len(feed.FireDanger))

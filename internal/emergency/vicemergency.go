@@ -60,6 +60,7 @@ type Alert struct {
 type Feed struct {
 	Alerts     []Alert
 	FireDanger []FireDangerForecast
+	Shadow     []Decision `json:"-"`
 }
 
 // Client fetches VicEmergency alerts and fire danger ratings from events-geojson.json.
@@ -115,10 +116,24 @@ func (c *Client) Fetch(ctx context.Context) (*Feed, error) {
 		return nil, fmt.Errorf("decode geojson: %w", err)
 	}
 
+	alerts := c.filterAlerts(geoJSON.Features)
 	return &Feed{
-		Alerts:     c.filterAlerts(geoJSON.Features),
+		Alerts:     alerts,
+		Shadow:     c.shadow(geoJSON.Features, alerts),
 		FireDanger: extractFireDanger(geoJSON.Properties, c.fireDistrict, c.loc),
 	}, nil
+}
+
+// District bans come from conditions, never a marker or warning polygon.
+func (p Properties) candidate() bool {
+	return (p.FeedType == "warning" || p.FeedType == "incident") && p.SourceFeed != "cfa-fdrtfb" && !strings.EqualFold(p.Category2, "Total Fire Ban")
+}
+
+func (p Properties) alertID() string {
+	if p.ID != "" {
+		return string(p.ID)
+	}
+	return string(p.SourceID)
 }
 
 // filterAlerts processes GeoJSON features and returns relevant alerts.
@@ -127,21 +142,12 @@ func (c *Client) filterAlerts(features []Feature) []Alert {
 	seen := make(map[string]bool)
 
 	for _, f := range features {
-		// Skip non-warning/incident features and district TFB polygons
-		// (Total Fire Bans are handled structurally via properties.conditions).
-		feedType := f.Properties.FeedType
-		if feedType != "warning" && feedType != "incident" {
-			continue
-		}
-		if f.Properties.SourceFeed == "cfa-fdrtfb" || strings.EqualFold(f.Properties.Category2, "Total Fire Ban") {
+		if !f.Properties.candidate() {
 			continue
 		}
 
 		// Skip if already seen (dedupe by ID)
-		id := string(f.Properties.ID)
-		if id == "" {
-			id = string(f.Properties.SourceID)
-		}
+		id := f.Properties.alertID()
 		if seen[id] {
 			continue
 		}
@@ -251,9 +257,10 @@ func extractCoordinates(g *Geometry) (lat, lon float64) {
 
 	switch g.Type {
 	case "Point":
-		if len(g.Coordinates) >= 2 {
+		var point Coords
+		if json.Unmarshal(g.Coordinates, &point) == nil && len(point) >= 2 {
 			// GeoJSON is [lon, lat]
-			return g.Coordinates[1], g.Coordinates[0]
+			return point[1], point[0]
 		}
 	case "GeometryCollection":
 		for _, geom := range g.Geometries {
