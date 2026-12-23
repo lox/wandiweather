@@ -22,6 +22,9 @@ RUN apt-get update && \
 WORKDIR /app
 COPY --from=builder /wandiweather .
 
+# Remove once the WH41 has been checked against a reliable sensor.
+ENV DISABLE_CURRENT_AIR_QUALITY=1
+
 EXPOSE 8080
 
 CMD ["./wandiweather", "--db", "/data/wandiweather.db", "--port", "8080"]

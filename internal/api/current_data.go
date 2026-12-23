@@ -32,6 +32,9 @@ func airQualityIsStale(reading *ecowitt.AirQualityReading, now time.Time) bool {
 // dashboard and hero image, preferring live data only when it is fresh and more
 // useful than the stored fallback.
 func (s *Server) currentAirQuality(now time.Time) *ecowitt.AirQualityReading {
+	if s.airQualityPaused {
+		return nil
+	}
 	best := s.storedAirQuality(now)
 	if s.airQuality == nil {
 		return best
@@ -51,6 +54,9 @@ func (s *Server) currentAirQuality(now time.Time) *ecowitt.AirQualityReading {
 // storedAirQuality is the latest stored air-quality reading, or nil when it
 // is missing or stale. It never calls the live API.
 func (s *Server) storedAirQuality(now time.Time) *ecowitt.AirQualityReading {
+	if s.airQualityPaused {
+		return nil
+	}
 	reading, err := s.store.GetLatestAirQualityReading()
 	if err != nil {
 		log.Printf("get stored air quality: %v", err)
