@@ -61,6 +61,7 @@ final class WeatherStore {
     var weather: WidgetResponse { snapshot.response }
 
     func refresh() async {
+        guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         if snapshot.source == .sample, let cached = await WandiAPIClient.shared.loadCachedSnapshot() {
@@ -68,6 +69,7 @@ final class WeatherStore {
         }
         // Keep the enclosing hour for rain plus 24 future temperatures.
         let fetched = await WandiAPIClient.shared.fetchSnapshot(hourlyHours: 25, history: true)
+        guard !Task.isCancelled else { return }
         snapshot = fetched
         hasCompletedInitialFetch = true
         if fetched.source == .live {

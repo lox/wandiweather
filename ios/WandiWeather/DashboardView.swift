@@ -27,6 +27,7 @@ struct RootTabView: View {
 
 struct ValleyDashboardView: View {
     @Bindable var store: WeatherStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var expandedDayID: String?
     @State private var showAllIncidents = false
     @State private var showAboutSheet = false
@@ -131,6 +132,13 @@ struct ValleyDashboardView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                    await store.refreshIfStale()
+                }
+            }
             .sheet(isPresented: $showAboutSheet, onDismiss: {
                 if let pending = pendingWebSheetURL {
                     pendingWebSheetURL = nil
@@ -856,9 +864,8 @@ struct HourlyTimeline {
     }
 
     func rainLabel(_ window: RainWindowSummary) -> String {
-        let day = WandiClock.calendar.isDate(window.start, inSameDayAs: now) ? "" : "Tomorrow "
-        let from = window.start <= now ? "Now" : day + WandiClock.hourLabel(window.start)
-        return "\(from)–\(WandiClock.hourLabel(window.end))"
+        let tomorrow = window.start > now && !WandiClock.calendar.isDate(window.start, inSameDayAs: now)
+        return (tomorrow ? "Tomorrow " : "") + WandiClock.hourLabel(window.start) + "–" + WandiClock.hourLabel(window.end)
     }
 }
 
@@ -898,6 +905,8 @@ private struct HourlyCard: View {
                 Text("Temperature forecast unavailable")
             } else if data.last == nil {
                 Text("Observations unavailable")
+            } else if future.count < 24 {
+                Text("Partial temperature forecast")
             } else if let low = future.min(), let high = future.max() {
                 Text("Past 6 hours · Next 24 hours: \(low, specifier: "%.0f")°–\(high, specifier: "%.0f")°")
             }

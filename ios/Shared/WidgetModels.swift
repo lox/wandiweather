@@ -591,10 +591,15 @@ public extension WidgetResponse {
             point.precipWindowEnd ?? point.time.addingTimeInterval(3600)
         }
         return groups.map { end, points in
-            RainWindowSummary(start: points.map(\.time).min()!, end: end,
-                              chance: points.compactMap(\.precipChance).max(),
-                              minMM: points.compactMap(\.precipMin).max(),
-                              maxMM: points.compactMap(\.precipMax).max())
+            // The API trims elapsed hours but keeps the full window's total.
+            let start = points.map { point in
+                guard let until = point.precipWindowEnd, let hours = point.precipWindowHours else { return point.time }
+                return until.addingTimeInterval(-Double(hours) * 3600)
+            }.min()!
+            return RainWindowSummary(start: start, end: end,
+                                     chance: points.compactMap(\.precipChance).max(),
+                                     minMM: points.compactMap(\.precipMin).max(),
+                                     maxMM: points.compactMap(\.precipMax).max())
         }.sorted { $0.start < $1.start }
     }
 

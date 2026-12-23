@@ -190,8 +190,8 @@ final class WandiWeatherTests: XCTestCase {
         let points: [HourlyForecastPoint] = [
             // Window 1 points intentionally out of order with mixed nil/non-nil precip values.
             makePoint(offsetHours: 2, chance: 40, maxMM: 2.0, windowEnd: w1End),
-            // Window 2 starts before window 1 finishes appearing in array.
-            makePoint(offsetHours: 3, chance: nil, windowEnd: w2End),
+            // Only the final hour of the second three-hour window is present.
+            makePoint(offsetHours: 5, chance: nil, windowEnd: w2End),
             makePoint(offsetHours: 0, chance: 75, minMM: 3.0, maxMM: 8.0, windowEnd: w1End),
             // Point with nil precipWindowEnd falls back to time + 1h.
             makePoint(offsetHours: 6, chance: 25, minMM: 1.0, maxMM: 1.0, windowEnd: nil)
@@ -533,7 +533,8 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(chart.current?.temp, 0)
         XCTAssertEqual(chart.points.prefix(3).map(\.temp), [14, 0, 10.2])
         XCTAssertNotEqual(chart.points[0].segment, chart.points[1].segment)
-        XCTAssertTrue(chart.rainLabel(try XCTUnwrap(chart.rain.first)).hasPrefix("Now–"))
+        let active = try XCTUnwrap(chart.rain.first)
+        XCTAssertEqual(chart.rainLabel(active), WandiClock.hourLabel(weather.hourly[0].time) + "–" + WandiClock.hourLabel(active.end))
         let stale = HourlyTimeline(weather, now: now.addingTimeInterval(1))
         XCTAssertNil(stale.current)
         XCTAssertEqual(stale.last?.temp, 0)
