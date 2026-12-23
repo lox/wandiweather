@@ -96,11 +96,11 @@ func (g *Generator) Generate(ctx context.Context, condition forecast.WeatherCond
 		Quality:      openai.ImageGenerateParamsQualityMedium, // Low looked soft when shown full-bleed
 		OutputFormat: openai.ImageGenerateParamsOutputFormatPNG,
 	}
-	resp, err := g.images.Generate(ctx, params)
-	// The SDK evicts a rejected bearer on 401. Only replay that explicit
-	// rejection: a timeout or 5xx may already have incurred a charge.
-	var apiErr *openai.Error
-	if g.federated && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
+	var response *http.Response
+	resp, err := g.images.Generate(ctx, params, option.WithResponseInto(&response))
+	// The SDK evicts the bearer on 401 even if reading the error body fails.
+	// Only replay that explicit rejection: other failures may have incurred a charge.
+	if g.federated && response != nil && response.StatusCode == http.StatusUnauthorized && ctx.Err() == nil {
 		resp, err = g.images.Generate(ctx, params)
 	}
 	if err != nil {

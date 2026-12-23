@@ -5,12 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/lox/wandiweather/internal/forecast"
@@ -88,6 +90,7 @@ func TestWorkloadIdentityRetriesOnlyOneExplicitRejection(t *testing.T) {
 	}
 	var exchanges, attempts int
 	var status int
+	var truncated bool
 	var accepted string
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		defer r.Body.Close()
@@ -98,10 +101,18 @@ func TestWorkloadIdentityRetriesOnlyOneExplicitRejection(t *testing.T) {
 			fmt.Fprintf(w, `{"access_token":"fresh-%d","expires_in":500}`, exchanges)
 		} else {
 			attempts++
+			if status == 0 {
+				return nil, io.ErrUnexpectedEOF
+			}
 			if accepted != "" && r.Header.Get("Authorization") == accepted {
 				w.WriteString(`{"data":[{"b64_json":"cG5n"}]}`)
 			} else {
 				w.WriteHeader(status)
+				if truncated {
+					resp := w.Result()
+					resp.Body = io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))
+					return resp, nil
+				}
 				w.WriteString(`{"error":{"message":"rejected"}}`)
 			}
 		}
@@ -111,13 +122,16 @@ func TestWorkloadIdentityRetriesOnlyOneExplicitRejection(t *testing.T) {
 	for _, tc := range []struct {
 		accept                    string
 		failure, requests, tokens int
+		truncated                 bool
 	}{
-		{"Bearer fresh-1", http.StatusUnauthorized, 1, 1},
-		{"Bearer fresh-2", http.StatusUnauthorized, 2, 2},
-		{"", http.StatusServiceUnavailable, 1, 2},
-		{"", http.StatusUnauthorized, 2, 3},
+		{"Bearer fresh-1", http.StatusUnauthorized, 1, 1, false},
+		{"Bearer fresh-2", http.StatusUnauthorized, 2, 2, false},
+		{"", http.StatusServiceUnavailable, 1, 2, false},
+		{"", 0, 1, 2, false},
+		{"Bearer fresh-3", http.StatusUnauthorized, 2, 3, true},
+		{"", http.StatusUnauthorized, 2, 4, false},
 	} {
-		accepted, status, attempts = tc.accept, tc.failure, 0
+		accepted, status, attempts, truncated = tc.accept, tc.failure, 0, tc.truncated
 		_, err := gen.Generate(t.Context(), forecast.ConditionStorm, forecast.TimeDay, forecast.SmokeClear, time.Now(), Landscape)
 		if (err != nil) != (accepted == "") || attempts != tc.requests || exchanges != tc.tokens {
 			t.Fatalf("status %d: %d attempts, %d exchanges, error %v", status, attempts, exchanges, err)
