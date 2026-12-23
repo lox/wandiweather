@@ -69,9 +69,15 @@ func (s *Server) buildForecastData(now time.Time, outlook *forecast.Outlook) *Fo
 			if chance, ok := day.PrecipChance(); ok {
 				d.EffectivePrecipPct = &chance
 			} else if known && display == "" {
-				d.PrecipDisplay = fmt.Sprintf("%gmm", amount)
+				d.PrecipDisplay = fmt.Sprintf("%gmm", math.Round(amount*10)/10)
 			}
 			hi, lo, haveHi, haveLo := day.Temps()
+			// Independently corrected bounds may conflict as a pair even
+			// though Tonight can still use the low on its own.
+			if haveHi && haveLo && hi < lo {
+				d.GeneratedNarrative = day.Condition()
+				haveHi, haveLo = false, false
+			}
 			if haveHi {
 				d.EffectiveMax = &hi
 			}

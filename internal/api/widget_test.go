@@ -1055,6 +1055,34 @@ func TestCurrentCondition_BOMOutageUsesOpenMeteoCloud(t *testing.T) {
 	}
 }
 
+func TestTonightKeepsLowWhenDailyBoundsConflict(t *testing.T) {
+	st, loc := newMelbourneStore(t)
+	y, m, d := time.Now().In(loc).Date()
+	now := time.Date(y, m, d, 21, 30, 0, 0, loc)
+	day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	dayRain, nightRain := 0.1, 0.2
+	for _, fc := range []models.Forecast{
+		{Source: "wu", ValidDate: day, TempMax: sql.NullFloat64{Float64: 22, Valid: true}},
+		{Source: "wu", ValidDate: day.AddDate(0, 0, 1), DayOfForecast: 1,
+			TempMin: sql.NullFloat64{Float64: 13, Valid: true}, TempMax: sql.NullFloat64{Float64: 11, Valid: true},
+			PrecipAmount: sql.NullFloat64{Float64: dayRain + nightRain, Valid: true}},
+	} {
+		fc.FetchedAt = now.Add(-time.Hour).UTC()
+		if err := st.InsertForecast(fc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := NewServer(st, "8080", loc, nil, t.TempDir())
+	srv.now = func() time.Time { return now }
+	w := getWidget(t, srv)
+	if w.Today == nil || w.Today.Period != "tonight" || w.Today.TonightLow == nil || *w.Today.TonightLow != 13 {
+		t.Errorf("expected tonight's low of 13 without hourly data: %+v", w.Today)
+	}
+	if len(w.Daily) != 2 || w.Daily[1].PrecipDisplay != "0.3mm" {
+		t.Errorf("expected trace rain rounded to 0.3mm: %+v", w.Daily)
+	}
+}
+
 // Regression (BOM outage): tonight's text takes its sky and rain from
 // Open-Meteo when no BOM fetch is usable, instead of just the low.
 func TestTonight_BOMOutageUsesOpenMeteo(t *testing.T) {

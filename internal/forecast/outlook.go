@@ -196,10 +196,6 @@ func (d *Day) Temps() (hi, lo float64, haveHi, haveLo bool) {
 	case d.BOM != nil && d.BOM.TempMin.Valid:
 		lo, haveLo = d.BOM.TempMin.Float64, true
 	}
-	// Independently corrected sources can disagree on the day's bounds.
-	if haveHi && haveLo && hi < lo {
-		return 0, 0, false, false
-	}
 	return
 }
 
