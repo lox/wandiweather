@@ -196,6 +196,10 @@ func (d *Day) Temps() (hi, lo float64, haveHi, haveLo bool) {
 	case d.BOM != nil && d.BOM.TempMin.Valid:
 		lo, haveLo = d.BOM.TempMin.Float64, true
 	}
+	// Independently corrected sources can disagree on the day's bounds.
+	if haveHi && haveLo && hi < lo {
+		return 0, 0, false, false
+	}
 	return
 }
 
@@ -217,32 +221,34 @@ type PrecipRangeLookup interface {
 
 // Precip returns the day's display and numeric amount from the live BOM range
 // (e.g. "0–5mm"), then the last BOM range for the date, then WU's amount
-// from 0.5 mm. An explicit dry BOM range shows nothing.
-func (d *Day) Precip(lookup PrecipRangeLookup) (string, float64) {
-	if d.BOM != nil && d.BOM.PrecipRange.Valid {
+// from 0.5 mm. The boolean distinguishes a known amount (including zero)
+// from a missing amount, even when both have an empty compact label.
+func (d *Day) Precip(lookup PrecipRangeLookup) (string, float64, bool) {
+	if d.BOM != nil && d.BOM.PrecipRange.Valid && strings.TrimSpace(d.BOM.PrecipRange.String) != "" {
 		label, amount := formatPrecipRange(d.BOM.PrecipRange.String)
 		if d.BOM.PrecipAmount.Valid {
 			amount = d.BOM.PrecipAmount.Float64
 		}
-		return label, amount
+		return label, amount, true
 	}
 	if lookup != nil {
 		source := models.SourceBOMDaily
 		if d.BOM != nil && d.BOM.Source != "" {
 			source = d.BOM.Source
 		}
-		if r, err := lookup.GetLastForecastPrecipRange(source, d.Date); err == nil && r != "" {
-			return formatPrecipRange(r)
+		if r, err := lookup.GetLastForecastPrecipRange(source, d.Date); err == nil && strings.TrimSpace(r) != "" {
+			label, amount := formatPrecipRange(r)
+			return label, amount, true
 		}
 	}
 	if d.WU != nil && d.WU.PrecipAmount.Valid {
 		mm := d.WU.PrecipAmount.Float64
 		if mm >= 0.5 {
-			return fmt.Sprintf("%.0fmm", mm), mm
+			return fmt.Sprintf("%.0fmm", mm), mm, true
 		}
-		return "", mm
+		return "", mm, true
 	}
-	return "", 0
+	return "", 0, false
 }
 
 // formatPrecipRange converts BOM's "25 to 60 mm" to compact "25–60mm" and

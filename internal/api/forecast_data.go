@@ -59,7 +59,7 @@ func (s *Server) buildForecastData(now time.Time, outlook *forecast.Outlook) *Fo
 	var days []ForecastDay
 	for i := 0; i < 5; i++ {
 		if day := outlook.Day(i); day != nil {
-			display, _ := day.Precip(precipLookup)
+			display, amount, known := day.Precip(precipLookup)
 			d := ForecastDay{
 				Day:                *day,
 				SFSymbol:           dailySymbol(day.Condition()),
@@ -68,6 +68,8 @@ func (s *Server) buildForecastData(now time.Time, outlook *forecast.Outlook) *Fo
 			}
 			if chance, ok := day.PrecipChance(); ok {
 				d.EffectivePrecipPct = &chance
+			} else if known && display == "" {
+				d.PrecipDisplay = fmt.Sprintf("%gmm", amount)
 			}
 			hi, lo, haveHi, haveLo := day.Temps()
 			if haveHi {
@@ -108,7 +110,7 @@ func dailySymbol(condition string) string {
 		return "cloud.snow.fill"
 	case strings.Contains(c, "shower"), strings.Contains(c, "rain"), strings.Contains(c, "drizzle"):
 		return "cloud.rain.fill"
-	case strings.Contains(c, "partly cloudy"), strings.Contains(c, "mostly sunny"):
+	case strings.Contains(c, "partly cloudy"), strings.Contains(c, "mostly sunny"), strings.Contains(c, "sun and clouds"):
 		return "cloud.sun.fill"
 	case strings.Contains(c, "cloud"), strings.Contains(c, "overcast"):
 		return "cloud.fill"

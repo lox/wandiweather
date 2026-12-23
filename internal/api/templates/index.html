@@ -743,6 +743,7 @@
             width: 100%;
             min-width: 0;
         }
+        .forecast-section:empty { min-height: var(--outlook-height, 0); }
         .week-day + .week-day { border-top: 1px solid var(--track); }
         .week-day summary {
             display: grid;
@@ -1153,7 +1154,26 @@
             }
         });
 
+        // The minute refresh replaces the parent before the forecast loads again.
+        let openDay, focusedDay;
+        document.body.addEventListener('htmx:beforeSwap', function(e) {
+            const card = e.detail.target.querySelector('.forecast-card');
+            if (!card) return;
+            if (e.detail.target.id === 'current') {
+                e.detail.target.style.setProperty('--outlook-height', card.offsetHeight + 'px');
+            }
+            openDay = card.querySelector('.week-day[open]')?.id;
+            focusedDay = card.querySelector('.week-day:focus-within')?.id;
+        });
+
         document.body.addEventListener('htmx:afterSwap', function(e) {
+            if (e.detail.target.matches('.forecast-section')) {
+                const day = document.getElementById(openDay);
+                if (day) day.open = true;
+                if (focusedDay && document.activeElement === document.body) {
+                    document.getElementById(focusedDay)?.querySelector('summary').focus({preventScroll: true});
+                }
+            }
             if (e.detail.target && e.detail.target.id === 'current') {
                 applyInstruments();
                 onScroll();

@@ -4,7 +4,7 @@
         <span class="card-meta">High / Low</span>
     </div>
     {{range .Days}}
-    <details name="outlook" class="week-day">
+    <details name="outlook" class="week-day" id="outlook-{{.Date.Format "2006-01-02"}}">
         <summary>
             {{template "daily-icon" .SFSymbol}}
             <span><strong>{{if .IsToday}}Today{{else}}{{.DayName}}{{end}}</strong>{{with .Condition}} · {{.}}{{end}}<span class="week-rain">{{.RainLabel}}</span></span>

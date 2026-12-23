@@ -1686,6 +1686,7 @@ func TestDailyOutlookShowsConditionsAndDistinguishesMissingRain(t *testing.T) {
 		{1, 15, 30, 5},
 		{2, 0, 16, 0},
 		{3, 4, 18.5, -1},
+		{4, 13, 11, -1},
 	}
 	for _, d := range days {
 		if err := s.InsertForecast(models.Forecast{
@@ -1701,6 +1702,13 @@ func TestDailyOutlookShowsConditionsAndDistinguishesMissingRain(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("insert forecast day %d: %v", d.offset, err)
 		}
+	}
+	if err := s.InsertForecast(models.Forecast{
+		Source: models.SourceBOMDaily, FetchedAt: now.UTC(), ValidDate: today.AddDate(0, 0, 4), DayOfForecast: 4,
+		PrecipRange: sql.NullString{String: "0 mm", Valid: true},
+		Narrative:   sql.NullString{String: "Mix of sun and clouds.", Valid: true},
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	srv := api.NewServer(s, "8080", loc, nil, t.TempDir())
@@ -1722,7 +1730,7 @@ func TestDailyOutlookShowsConditionsAndDistinguishesMissingRain(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &widget); err != nil {
 		t.Fatal(err)
 	}
-	if len(widget.Daily) != 4 || widget.Daily[0].Condition != "Thundershowers" || widget.Daily[0].SFSymbol != "cloud.bolt.rain.fill" || widget.Daily[1].SFSymbol != "" {
+	if len(widget.Daily) != 5 || widget.Daily[0].Condition != "Thundershowers" || widget.Daily[0].SFSymbol != "cloud.bolt.rain.fill" || widget.Daily[1].SFSymbol != "" {
 		t.Fatalf("expected the day's condition without temperature prose or a guessed icon: %+v", widget.Daily)
 	}
 	if p := widget.Daily[2].PrecipChance; p == nil || *p != 0 || widget.Daily[3].PrecipChance != nil {
@@ -1730,6 +1738,16 @@ func TestDailyOutlookShowsConditionsAndDistinguishesMissingRain(t *testing.T) {
 	}
 	if d := widget.Daily[3]; d.TempMin != nil || d.TempMax == nil || *d.TempMax != 18.5 {
 		t.Fatalf("missing low must not hide the high: %+v", d)
+	}
+	d := widget.Daily[4]
+	if d.TempMin != nil || d.TempMax != nil || strings.Contains(d.Narrative, "11°C") || strings.Contains(body, "11°") {
+		t.Errorf("inverted high and low must be withheld: %+v", d)
+	}
+	if d.PrecipDisplay != "0mm" || !strings.Contains(body, ">0 mm<") {
+		t.Errorf("expected explicit zero rain even without a probability: %+v", d)
+	}
+	if d.SFSymbol != "cloud.sun.fill" {
+		t.Errorf("mixed sun and clouds: %+v", d)
 	}
 }
 
