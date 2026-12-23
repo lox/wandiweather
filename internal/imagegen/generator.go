@@ -11,6 +11,7 @@ import (
 
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/auth"
 	"github.com/openai/openai-go/v3/option"
 )
 
@@ -18,26 +19,36 @@ const defaultModel = "gpt-image-2.6-flare"
 
 // Generator handles weather image generation using OpenAI's API.
 type Generator struct {
-	client openai.Client
+	images openai.ImageService
 	model  string
 }
 
-// NewGenerator creates a new image generator.
-// It reads the OPENAI_API_KEY environment variable for authentication.
+// NewGenerator uses exactly one credential source. The SDK reopens the
+// projected file on exchange, so kubelet rotation needs no restart.
 func NewGenerator() (*Generator, error) {
 	apiKey := os.Getenv("OPENAI_API_KEY")
-	if apiKey == "" {
-		return nil, errors.New("OPENAI_API_KEY environment variable not set")
+	provider, hasProvider := os.LookupEnv("OPENAI_IDENTITY_PROVIDER_ID")
+	account, hasAccount := os.LookupEnv("OPENAI_SERVICE_ACCOUNT_ID")
+	path, hasPath := os.LookupEnv("OPENAI_K8S_TOKEN_PATH")
+	if hasProvider || hasAccount || hasPath {
+		if provider == "" || account == "" || path == "" || apiKey != "" {
+			return nil, errors.New("OpenAI workload identity requires provider ID, service account ID and token path without OPENAI_API_KEY")
+		}
+		// Use the service directly so ambient SDK headers and OPENAI_BASE_URL
+		// cannot redirect a federated bearer to a different endpoint.
+		images := openai.NewImageService(option.WithEnvironmentProduction(), option.WithMaxRetries(0),
+			option.WithWorkloadIdentity(auth.WorkloadIdentity{
+				IdentityProviderID:   provider,
+				ServiceAccountID:     account,
+				Provider:             auth.K8sServiceAccountTokenProvider(path),
+				RefreshBufferSeconds: 60, // The SDK default exceeds the 10-minute projection.
+			}))
+		return &Generator{images: images, model: defaultModel}, nil
 	}
-
-	client := openai.NewClient(
-		option.WithAPIKey(apiKey),
-	)
-
-	return &Generator{
-		client: client,
-		model:  defaultModel,
-	}, nil
+	if apiKey == "" {
+		return nil, errors.New("no OpenAI credentials configured")
+	}
+	return &Generator{images: openai.NewClient(option.WithAPIKey(apiKey)).Images, model: defaultModel}, nil
 }
 
 // Shape is a painting's orientation.
@@ -76,7 +87,7 @@ func (g *Generator) Generate(ctx context.Context, condition forecast.WeatherCond
 
 	log.Printf("Generating %s weather image for: %s (moon: %s)", shape, fullCondition, moon)
 
-	resp, err := g.client.Images.Generate(ctx, openai.ImageGenerateParams{
+	resp, err := g.images.Generate(ctx, openai.ImageGenerateParams{
 		Model:        g.model,
 		Prompt:       prompt,
 		Size:         size,

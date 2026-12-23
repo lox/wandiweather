@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,14 +17,125 @@ import (
 	"github.com/openai/openai-go/v3/option"
 )
 
+func clearWorkloadIdentity(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"OPENAI_IDENTITY_PROVIDER_ID", "OPENAI_SERVICE_ACCOUNT_ID", "OPENAI_K8S_TOKEN_PATH"} {
+		t.Setenv(name, "") // Restore the original environment on cleanup.
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestNewGenerator_MissingAPIKey(t *testing.T) {
+	clearWorkloadIdentity(t)
 	t.Setenv("OPENAI_API_KEY", "")
 	if _, err := NewGenerator(); err == nil {
 		t.Fatal("NewGenerator() error = nil, want non-nil")
 	}
 }
 
+func TestNewGeneratorRejectsMixedOrIncompleteIdentity(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	for _, name := range []string{"OPENAI_IDENTITY_PROVIDER_ID", "OPENAI_SERVICE_ACCOUNT_ID", "OPENAI_K8S_TOKEN_PATH"} {
+		clearWorkloadIdentity(t)
+		t.Setenv(name, "partial")
+		if _, err := NewGenerator(); err == nil {
+			t.Fatalf("fell back to an API key with only %s set", name)
+		}
+	}
+	for _, tc := range []struct{ key, provider, account, path string }{
+		{"test-key", "provider", "account", "/token"},
+		{"test-key", "provider", "", ""},
+		{"", "", "account", "/token"},
+		{"", "provider", "", "/token"},
+		{"", "provider", "account", ""},
+	} {
+		t.Setenv("OPENAI_API_KEY", tc.key)
+		t.Setenv("OPENAI_IDENTITY_PROVIDER_ID", tc.provider)
+		t.Setenv("OPENAI_SERVICE_ACCOUNT_ID", tc.account)
+		t.Setenv("OPENAI_K8S_TOKEN_PATH", tc.path)
+		if _, err := NewGenerator(); err == nil {
+			t.Fatal("accepted mixed or incomplete workload identity")
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestWorkloadIdentityRotationAndRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENAI_IDENTITY_PROVIDER_ID", "provider")
+	t.Setenv("OPENAI_SERVICE_ACCOUNT_ID", "account")
+	t.Setenv("OPENAI_K8S_TOKEN_PATH", path)
+	t.Setenv("OPENAI_BASE_URL", "https://unrelated.invalid")
+	gen, err := NewGenerator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exchanges, images int
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.String() {
+		case "https://auth.openai.com/oauth/token":
+			exchanges++
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body["identity_provider_id"] != "provider" ||
+				body["service_account_id"] != "account" || r.Header.Get("Authorization") != "" {
+				t.Fatal("invalid exchange")
+			}
+			switch body["subject_token"] {
+			case "first":
+				w.WriteString(`{"access_token":"one","expires_in":0}`)
+			case "outage":
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case "rotated":
+				w.WriteString(`{"access_token":"two","expires_in":500}`)
+			default:
+				w.WriteHeader(http.StatusForbidden)
+				w.WriteString(`{"error":"invalid_grant","error_description":"wrong-subject"}`)
+			}
+		case "https://api.openai.com/v1/images/generations":
+			want := "Bearer two"
+			if images == 0 {
+				want = "Bearer one"
+			}
+			if r.Header.Get("Authorization") != want {
+				t.Fatal("inference did not use the exchanged bearer")
+			}
+			images++
+			w.WriteString(`{"data":[{"b64_json":"cG5n"}]}`)
+		default:
+			t.Fatal("unexpected destination")
+		}
+		return w.Result(), nil
+	})
+	gen.images.Options = append(gen.images.Options, option.WithHTTPClient(&http.Client{Transport: transport}))
+	for _, token := range []string{"first", "wrong-subject", "outage", "rotated", "rotated"} {
+		if err := os.WriteFile(path, []byte(token), 0600); err != nil {
+			t.Fatal(err)
+		}
+		data, err := gen.Generate(t.Context(), forecast.ConditionStorm, forecast.TimeDay, forecast.SmokeClear, time.Now(), Landscape)
+		if token == "wrong-subject" || token == "outage" {
+			if err == nil || strings.Contains(err.Error(), token) || images != 1 {
+				t.Fatal("denied identity must stop before inference and redact the provider response")
+			}
+		} else if err != nil || string(data) != "png" {
+			t.Fatalf("expected image: %v", err)
+		}
+	}
+	if exchanges != 4 || images != 3 {
+		t.Fatalf("got %d exchanges, %d images; expected reuse of the unexpired bearer", exchanges, images)
+	}
+}
+
 func TestGeneratorGenerate_UsesActiveModelAndDecodesPNG(t *testing.T) {
+	clearWorkloadIdentity(t)
 	t.Setenv("OPENAI_API_KEY", "test-key")
 
 	wantBytes := []byte("\x89PNG\r\n\x1a\nfake-png-payload")
@@ -35,6 +148,9 @@ func TestGeneratorGenerate_UsesActiveModelAndDecodesPNG(t *testing.T) {
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Error("missing API key authentication")
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/images/generations" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -56,15 +172,11 @@ func TestGeneratorGenerate_UsesActiveModelAndDecodesPNG(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
+	t.Setenv("OPENAI_BASE_URL", srv.URL)
 	gen, err := NewGenerator()
 	if err != nil {
 		t.Fatalf("NewGenerator() error = %v", err)
 	}
-	gen.client = openai.NewClient(
-		option.WithAPIKey("test-key"),
-		option.WithBaseURL(srv.URL),
-		option.WithMaxRetries(0),
-	)
 
 	tests := []struct {
 		shape           Shape
@@ -118,7 +230,7 @@ func TestGeneratorGenerate_ReturnsAPIError(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	gen := &Generator{
-		client: openai.NewClient(
+		images: openai.NewImageService(
 			option.WithAPIKey("test-key"),
 			option.WithBaseURL(srv.URL),
 			option.WithMaxRetries(0),
