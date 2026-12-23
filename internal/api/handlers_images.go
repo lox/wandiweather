@@ -146,7 +146,7 @@ func (s *Server) handleWeatherImage(w http.ResponseWriter, r *http.Request) {
 
 	// Try any cached image as fallback (but not when testing with override)
 	if !hasOverride {
-		if data, ok := s.imageCache.GetAny(); ok {
+		if data, ok := s.imageCache.GetFallback(s.airQualityPaused); ok {
 			// Trigger async generation for the correct condition
 			go s.generateAndCache(baseCondition, tod, smoke, now, imagegen.Landscape)
 			s.serveOrResizeBanner(w, condition, data, reqWidth, asJPEG, false, false)
@@ -277,7 +277,7 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 
 	if weatherImage, ok := s.imageCache.Get(condition); ok {
 		ogImage, err = imagegen.GenerateOGImage(weatherImage, ogData)
-	} else if weatherImage, ok := s.imageCache.GetAny(); ok {
+	} else if weatherImage, ok := s.imageCache.GetFallback(s.airQualityPaused); ok {
 		ogImage, err = imagegen.GenerateOGImage(weatherImage, ogData)
 	} else {
 		// No weather image available - generate fallback

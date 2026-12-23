@@ -44,6 +44,26 @@ func setupImageTestServer(t *testing.T, airQuality airQualityProvider) *Server {
 	return NewServer(st, "8080", time.UTC, airQuality, t.TempDir())
 }
 
+func TestPausedAirQualitySkipsCachedSmoke(t *testing.T) {
+	t.Setenv("DISABLE_CURRENT_AIR_QUALITY", "1")
+	srv := setupImageTestServer(t, nil)
+	srv.imageGen = nil
+	// A non-image sentinel makes accidental decoding by the share card fail.
+	if err := srv.imageCache.Set("clear_cool_day_dense_smoke", []byte("smoke")); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	srv.handleWeatherImage(w, httptest.NewRequest(http.MethodGet, "/weather-image", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("banner status = %d, want 503 without a usable painting", w.Code)
+	}
+	w = httptest.NewRecorder()
+	srv.handleOGImage(w, httptest.NewRequest(http.MethodGet, "/og-image", nil))
+	if w.Code != http.StatusOK {
+		t.Errorf("share card status = %d, want 200 with fallback artwork", w.Code)
+	}
+}
+
 func TestGetCurrentSmokeLevel_IgnoresStaleStoredAirQuality(t *testing.T) {
 	t.Parallel()
 

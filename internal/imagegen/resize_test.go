@@ -121,7 +121,7 @@ func TestCacheResizedInvalidatesWhenBaseUpdated(t *testing.T) {
 	}
 }
 
-func TestCacheGetAnyIgnoresPortraitPaintings(t *testing.T) {
+func TestCacheGetFallbackIgnoresPortraitPaintings(t *testing.T) {
 	t.Parallel()
 
 	cache := NewCache(t.TempDir())
@@ -129,14 +129,16 @@ func TestCacheGetAnyIgnoresPortraitPaintings(t *testing.T) {
 	if err := cache.Set(Portrait.CacheKey(cond), []byte("portrait")); err != nil {
 		t.Fatalf("Set portrait: %v", err)
 	}
-	if got, ok := cache.GetAny(); ok {
-		t.Fatalf("GetAny() = %q, want no landscape fallback when only a portrait is cached", got)
+	if got, ok := cache.GetFallback(false); ok {
+		t.Fatalf("GetFallback(false) = %q, want no landscape fallback when only a portrait is cached", got)
 	}
 
 	if err := cache.Set(Landscape.CacheKey(cond), []byte("landscape")); err != nil {
 		t.Fatalf("Set landscape: %v", err)
 	}
-	if got, ok := cache.GetAny(); !ok || string(got) != "landscape" {
-		t.Fatalf("GetAny() = (%q, %v), want (landscape, true)", got, ok)
+	for _, smokeFreeOnly := range []bool{false, true} {
+		if got, ok := cache.GetFallback(smokeFreeOnly); !ok || string(got) != "landscape" {
+			t.Fatalf("GetFallback(%v) = (%q, %v), want (landscape, true)", smokeFreeOnly, got, ok)
+		}
 	}
 }
