@@ -132,7 +132,7 @@ The system is designed for future ML-based forecast correction:
 ## Environment
 
 - `PWS_API_KEY` - Weather Underground API key (required when polling)
-- `OPENAI_API_KEY` - Enables watercolor banner generation (optional)
+- Optional [banner authentication](README.md#banner-authentication): Kubernetes workload identity or `OPENAI_API_KEY`
 - `ECOWITT_API_KEY`, `ECOWITT_APP_KEY`, `ECOWITT_MAC` - Enable air quality (optional)
 - `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_B64` or `APNS_KEY_PATH`, `APNS_BUNDLE_ID` - Enable Live Activity pushes (optional)
 

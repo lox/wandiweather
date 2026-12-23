@@ -46,11 +46,18 @@ Visit http://localhost:8080. Settings can also go in a `.env` file (see `.env.ex
 |----------|----------|---------|
 | `PWS_API_KEY` | Yes, when polling | Weather Underground API key |
 | `PORT` | No | HTTP port (default `8080`) |
-| `OPENAI_API_KEY` | No | Enables watercolor banner generation |
+| `OPENAI_API_KEY` | No | Generate watercolor banners with an API key instead of workload identity |
+| `OPENAI_IDENTITY_PROVIDER_ID`, `OPENAI_SERVICE_ACCOUNT_ID`, `OPENAI_K8S_TOKEN_PATH` | No | Generate banners with [Kubernetes workload identity](#banner-authentication). Set all three together. |
 | `ECOWITT_API_KEY`, `ECOWITT_APP_KEY` (or `ECOWITT_APPLICATION_KEY`), `ECOWITT_MAC` | No | Enables Ecowitt air quality; all three are needed |
 | `DISABLE_CURRENT_AIR_QUALITY` | No | The Docker image sets `1` to hide current WH41 readings and smoke while collection and history continue. Set `0` and restart to restore them once the sensor is reliable. |
 | `ECOWITT_FORWARD_SHA256` | No | Hex SHA-256 digest of Home Assistant's bearer token. Without it `POST /api/ecowitt` returns 404. |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_B64` or `APNS_KEY_PATH`, `APNS_BUNDLE_ID` | No | Enables Live Activity push delivery |
+
+### Banner authentication
+
+Choose one credential source. For [OpenAI federation](https://developers.openai.com/api/docs/guides/workload-identity-federation/kubernetes), use the two OpenAI IDs and the path to a projected token with audience `https://api.openai.com/v1`. Mount the directory read-only, without `subPath`, so the SDK can read a fresh token on each exchange. The app calls `auth.openai.com` and `api.openai.com` directly. Federation ignores `OPENAI_BASE_URL` and never falls back to an API key.
+
+Missing, incomplete or mixed credentials disable generation. If exchange fails, cached banners and weather collection remain available. An uncached request without a fallback returns 503. The next generation attempt can recover without a restart after token rotation or an outage.
 
 ### Home Assistant station feed
 

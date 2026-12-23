@@ -49,7 +49,7 @@ func NewServer(store *store.Store, port string, loc *time.Location, airQuality a
 		imageCacheDir = "data/images"
 	}
 
-	// Initialize image generator (optional - may not have API key)
+	// Image generation is optional. Cached images remain available without credentials.
 	var imageGen *imagegen.Generator
 	if gen, err := imagegen.NewGenerator(); err != nil {
 		log.Printf("Image generation disabled: %v", err)
