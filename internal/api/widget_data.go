@@ -159,6 +159,8 @@ type WidgetAlert struct {
 }
 
 type WidgetDailyDay struct {
+	Condition     string   `json:"condition,omitempty"`
+	SFSymbol      string   `json:"sf_symbol,omitempty"`
 	Date          string   `json:"date"`
 	DayName       string   `json:"day_name"`
 	DateStr       string   `json:"date_str"`
@@ -445,6 +447,9 @@ func (s *Server) getWidgetData(hourlyHours int, localTemps bool) (*WidgetRespons
 		uvOutlook := s.uvOutlook(now)
 		for _, d := range fc.Days[:limit] {
 			wd := WidgetDailyDay{
+				Condition:     d.Condition(),
+				SFSymbol:      d.SFSymbol,
+				PrecipChance:  d.EffectivePrecipPct,
 				Date:          d.Date.Format("2006-01-02"),
 				DayName:       d.DayName,
 				DateStr:       d.DateStr,
@@ -453,10 +458,6 @@ func (s *Server) getWidgetData(hourlyHours int, localTemps bool) (*WidgetRespons
 				TempMax:       d.EffectiveMax,
 				PrecipDisplay: d.PrecipDisplay,
 				Narrative:     d.GeneratedNarrative,
-			}
-			if d.HasPrecipChance {
-				p := d.EffectivePrecipPct
-				wd.PrecipChance = &p
 			}
 			if uv, ok := dayUV(d.BOM, uvOutlook, d.Date, s.loc); ok {
 				wd.UVMax = &uv.Max

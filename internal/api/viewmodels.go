@@ -188,13 +188,10 @@ type ForecastDay struct {
 	forecast.Day
 	GeneratedNarrative string   `json:"generated_narrative"`
 	PrecipDisplay      string   `json:"precip_display,omitempty"`
-	BarLeftPct         float64  `json:"-"`
-	BarWidthPct        float64  `json:"-"`
-	HasRangeBar        bool     `json:"-"`
+	SFSymbol           string   `json:"-"`
 	EffectiveMin       *float64 `json:"-"`
 	EffectiveMax       *float64 `json:"-"`
-	EffectivePrecipPct int64    `json:"-"`
-	HasPrecipChance    bool     `json:"-"`
+	EffectivePrecipPct *int64   `json:"-"`
 	// UVMax and UVCategory are the day's UV forecast for the 5-day card.
 	UVMax      *float64 `json:"-"`
 	UVCategory string   `json:"-"`

@@ -231,7 +231,7 @@ func TestDayPrecipDisplay(t *testing.T) {
 		},
 	}
 
-	got, _ := (&Day{
+	got, _, _ := (&Day{
 		Date: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
 		BOM:  &models.Forecast{Source: "bom_daily_api"},
 	}).Precip(store)
@@ -239,7 +239,7 @@ func TestDayPrecipDisplay(t *testing.T) {
 		t.Fatalf("PrecipDisplay() = %q, want daily API range", got)
 	}
 
-	got, _ = (&Day{
+	got, _, _ = (&Day{
 		Date: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
 	}).Precip(store)
 	if got != "3–8mm" {
@@ -247,7 +247,7 @@ func TestDayPrecipDisplay(t *testing.T) {
 	}
 
 	store.ranges["bom_daily_api"] = ""
-	got, _ = (&Day{
+	got, _, _ = (&Day{
 		Date: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
 		BOM:  &models.Forecast{Source: "bom_daily_api"},
 		WU:   &models.Forecast{PrecipAmount: sql.NullFloat64{Float64: 4, Valid: true}},
@@ -258,7 +258,7 @@ func TestDayPrecipDisplay(t *testing.T) {
 
 	// Explicit BOM dry day ("0 mm") must omit precip display and not fall back to stale ranges or WU.
 	store.ranges["bom_daily_api"] = "3 to 8 mm"
-	got, _ = (&Day{
+	got, _, _ = (&Day{
 		Date: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
 		BOM: &models.Forecast{
 			Source:      "bom_daily_api",
@@ -348,8 +348,8 @@ func TestDayPrecipAmountMatchesDisplaySource(t *testing.T) {
 		},
 		WU: &models.Forecast{TempMax: sql.NullFloat64{Float64: 28, Valid: true}},
 	}
-	got, mm := d.Precip(nil)
-	if got != "3–8mm" {
+	got, mm, known := d.Precip(nil)
+	if !known || got != "3–8mm" {
 		t.Fatalf("PrecipDisplay = %q, want 3–8mm", got)
 	}
 	if mm != 5 {
@@ -359,7 +359,7 @@ func TestDayPrecipAmountMatchesDisplaySource(t *testing.T) {
 	d.WU.PrecipAmount = sql.NullFloat64{Float64: 4, Valid: true}
 	for r, want := range map[string]float64{"0 mm": 0, "3 to 8 mm": 8} {
 		lookup := fakePrecipRangeLookup{ranges: map[string]string{models.SourceBOMDaily: r}}
-		if label, amount := d.Precip(lookup); amount != want || (label == "") != (want == 0) {
+		if label, amount, known := d.Precip(lookup); !known || amount != want || (label == "") != (want == 0) {
 			t.Errorf("stored %s: got %q, %v mm; want %v mm", r, label, amount, want)
 		}
 	}

@@ -1,31 +1,36 @@
 <article class="card forecast-card">
     <div class="card-head">
-        <span class="card-title">{{template "icon" "calendar"}}5-Day Outlook</span>
-        <span class="card-meta">{{if .SourceMeta}}{{.SourceMeta}}{{else}}BOM + WU bias-corrected{{end}}</span>
+        <span class="card-title" title="{{.SourceMeta}}">{{template "icon" "calendar"}}5-Day Outlook</span>
+        <span class="card-meta">High / Low</span>
     </div>
-    <div class="week-list">
-        {{range .Days}}
-        <div class="week-row{{if .IsToday}} today{{end}}">
-            <span class="week-day">{{if .IsToday}}Today{{else}}{{.DayName}}{{end}}</span>
-            {{if and .HasPrecipChance (gt .EffectivePrecipPct 10)}}
-            <span class="week-rain{{if ge .EffectivePrecipPct 30}} wet{{end}}">
-                {{.EffectivePrecipPct}}%
-                {{with .PrecipDisplay}}<span class="week-rain-mm">{{.}}</span>{{end}}
-            </span>
-            {{else}}
-            <span class="week-rain">Dry</span>
-            {{end}}
-            {{if .UVMax}}<span class="week-uv uv-{{.UVCategory}}" title="UV {{printf "%.0f" (deref .UVMax)}}, {{template "uv-label" .UVCategory}}">{{printf "%.0f" (deref .UVMax)}}</span>{{else}}<span></span>{{end}}
-            <div class="range-bar-track" aria-hidden="true">
-                {{if .HasRangeBar}}
-                <div class="range-bar-fill" style="left:{{printf "%.1f" .BarLeftPct}}%;width:{{printf "%.1f" .BarWidthPct}}%"></div>
-                {{end}}
-            </div>
+    {{range .Days}}
+    <details name="outlook" class="week-day" id="outlook-{{.Date.Format "2006-01-02"}}">
+        <summary>
+            {{template "daily-icon" .SFSymbol}}
+            <span><strong>{{if .IsToday}}Today{{else}}{{.DayName}}{{end}}</strong>{{with .Condition}} · {{.}}{{end}}<span class="week-rain">{{.RainLabel}}</span></span>
             <span class="week-temps">
-                <span class="week-low">{{if .EffectiveMin}}{{printf "%.0f" (deref .EffectiveMin)}}°{{else}}—{{end}}</span>
-                <span class="week-high">{{if .EffectiveMax}}{{printf "%.0f" (deref .EffectiveMax)}}°{{else}}—{{end}}</span>
+                <strong>{{if .EffectiveMax}}{{rounded .EffectiveMax}}°{{else}}—{{end}}</strong>
+                Low {{if .EffectiveMin}}{{rounded .EffectiveMin}}°{{else}}—{{end}}
             </span>
-        </div>
-        {{end}}
-    </div>
+        </summary>
+        <div class="week-detail">{{.GeneratedNarrative}} {{if .UVMax}}UV {{rounded .UVMax}} · {{template "uv-label" .UVCategory}}{{else}}UV unavailable{{end}}</div>
+    </details>
+    {{end}}
 </article>
+
+{{define "daily-icon"}}
+<svg aria-hidden="true" width="30" height="30" viewBox="0 0 32 32">
+    {{if eq . "sun.max.fill" "cloud.sun.fill"}}
+    <g fill="#ffb124" stroke="#ffb124" stroke-width="2" stroke-linecap="round" {{if eq . "cloud.sun.fill"}}transform="translate(13 0) scale(.57)"{{end}}>
+        <circle cx="16" cy="16" r="7"/><path d="M16 2v3m0 22v3M2 16h3m22 0h3M6 6l2 2m16 16 2 2M6 26l2-2M24 8l2-2"/>
+    </g>
+    {{end}}
+    {{if and . (ne . "sun.max.fill")}}
+    <path fill="color-mix(in srgb, var(--text) 62%, var(--p-card))" d="M8 21a6 6 0 0 1 0-12 8 8 0 0 1 15 2 5 5 0 1 1 1 10Z"/>
+    {{end}}
+    {{if eq . "cloud.rain.fill" "cloud.bolt.rain.fill"}}
+    <path stroke="#409ce8" stroke-width="2.4" stroke-linecap="round" d="M9 24l-2 4m16-4-2 4{{if eq . "cloud.rain.fill"}}m-5-4-2 4{{end}}"/>
+    {{else if eq . "cloud.snow.fill"}}<path stroke="currentColor" stroke-width="3" stroke-linecap="round" d="M9 25h0m7 3h0m7-3h0"/>{{end}}
+    {{if eq . "cloud.bolt.rain.fill"}}<path fill="#ffb124" d="M17 16l-6 9h5l-2 7 8-11h-5l3-5Z"/>{{end}}
+</svg>
+{{end}}

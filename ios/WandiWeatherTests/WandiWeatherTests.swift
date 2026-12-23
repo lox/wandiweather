@@ -3,6 +3,21 @@ import XCTest
 @testable import WandiWeather
 
 final class WandiWeatherTests: XCTestCase {
+    func testDailyRainDoesNotAssumeMissingMeansDry() throws {
+        let json = """
+        [
+          {"date":"2026-12-23","day_name":"Wed","date_str":"Dec 23","is_today":true,"precip_chance":0},
+          {"date":"2026-12-24","day_name":"Thu","date_str":"Dec 24","is_today":false},
+          {"date":"2026-12-25","day_name":"Fri","date_str":"Dec 25","is_today":false,"precip_display":"2–5mm"},
+          {"date":"2026-12-26","day_name":"Sat","date_str":"Dec 26","is_today":false,"precip_chance":7,"precip_display":"1 mm","condition":"Showers","sf_symbol":"cloud.rain.fill"}
+        ]
+        """
+        let days = try JSONDecoder().decode([WidgetDailyDay].self, from: Data(json.utf8))
+        XCTAssertEqual(days.map(\.rainLabel), ["0% rain", "Rain unavailable", "2–5 mm", "7% rain · 1 mm"])
+        XCTAssertNil(days[0].condition)
+        XCTAssertEqual(days[3].sfSymbol, "cloud.rain.fill")
+    }
+
     func testDecodesGoWidgetJSONPayload() throws {
         let json = """
         {

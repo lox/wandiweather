@@ -109,7 +109,7 @@ struct ValleyDashboardView: View {
                             }
 
                             if !w.daily.isEmpty {
-                                dailyForecastGlassCard(days: w.daily, currentTemp: w.current.displayTemp, theme: theme)
+                                dailyForecastGlassCard(days: w.daily, theme: theme)
                             }
 
                             telemetryInstrumentsGrid(w: w, theme: theme)
@@ -692,132 +692,81 @@ struct ValleyDashboardView: View {
 
     // MARK: - Expandable 5-Day Forecast Glass Card
 
-    private func dailyForecastGlassCard(
-        days: [WidgetDailyDay],
-        currentTemp: Double?,
-        theme: AtmosphericTheme
-    ) -> some View {
-        let allMins = days.compactMap(\.tempMin)
-        let allMaxs = days.compactMap(\.tempMax)
-        let globalMin = allMins.min() ?? 0
-        let globalMax = max(globalMin + 1, allMaxs.max() ?? 30)
-        let palette = theme.palette
-
-        return VStack(alignment: .leading, spacing: 6) {
+    private func dailyForecastGlassCard(days: [WidgetDailyDay], theme: AtmosphericTheme) -> some View {
+        let large = dynamicTypeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                           : AnyLayout(HStackLayout(spacing: 10))
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Label("5-Day Forecast", systemImage: "calendar")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(theme.secondaryText)
                 Spacer()
-                Text("Bias-corrected")
-                    .font(.caption2)
-                    .foregroundStyle(theme.secondaryText)
+                if !large { Text("High / Low").font(.caption) }
             }
-            .padding(.bottom, 4)
+            .foregroundStyle(theme.secondaryText)
+            .padding(.bottom, 6)
 
-            ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
-                if index > 0 {
-                    Rectangle()
-                        .fill(theme.hairline)
-                        .frame(height: 0.5)
-                }
-
-                let isExpanded = expandedDayID == day.id
+            ForEach(days) { day in
+                if day.id != days.first?.id { Divider() }
+                let expanded = expandedDayID == day.id
+                let high = day.tempMax.map { "\(Int($0.rounded()))°" } ?? "—"
+                let low = day.tempMin.map { "\(Int($0.rounded()))°" } ?? "—"
                 Button {
                     withAnimation(.snappy(duration: 0.22)) {
-                        expandedDayID = isExpanded ? nil : day.id
+                        expandedDayID = expanded ? nil : day.id
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 10) {
-                            Text(day.isToday ? "Today" : day.dayName)
-                                .font(.subheadline.weight(day.isToday ? .semibold : .medium))
-                                .foregroundStyle(theme.primaryText)
-                                .frame(width: 48, alignment: .leading)
-
-                            if let chance = day.precipChance, chance >= 20 {
-                                Label("\(chance)%", systemImage: "drop.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(palette.accentColor)
-                                    .frame(width: 52, alignment: .leading)
-                            } else {
-                                Text("Dry")
-                                    .font(.caption)
-                                    .foregroundStyle(theme.secondaryText)
-                                    .frame(width: 52, alignment: .leading)
-                            }
-
-                            Text(day.tempMin.map { "\(Int($0.rounded()))°" } ?? "—")
-                                .font(.caption.weight(.medium))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.secondaryText)
-                                .frame(width: 28, alignment: .trailing)
-
-                            GeometryReader { geo in
-                                let lo = day.tempMin ?? globalMin
-                                let hi = day.tempMax ?? globalMax
-                                let span = max(1, globalMax - globalMin)
-                                let startFrac = max(0, (lo - globalMin) / span)
-                                let widthFrac = max(0.08, (hi - lo) / span)
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(theme.trackFill)
-                                    Capsule()
-                                        .fill(
-                                            LinearGradient(
-                                                colors: [palette.accentColor, palette.accentAltColor],
-                                                startPoint: .leading,
-                                                endPoint: .trailing
-                                            )
-                                        )
-                                        .frame(width: geo.size.width * widthFrac)
-                                        .offset(x: geo.size.width * startFrac)
-
-                                    if day.isToday, let cur = currentTemp {
-                                        let curFrac = min(1, max(0, (cur - globalMin) / span))
-                                        Circle()
-                                            .fill(Color.white)
-                                            .frame(width: 9, height: 9)
-                                            .overlay(Circle().stroke(Color.black.opacity(0.3), lineWidth: 1))
-                                            .offset(x: max(0, min(geo.size.width - 9, geo.size.width * curFrac - 4.5)))
-                                    }
+                            if !large {
+                                Group {
+                                    if let symbol = day.sfSymbol {
+                                        Image(systemName: symbol).symbolRenderingMode(.multicolor)
+                                            .font(.title2)
+                                    } else { Color.clear.frame(height: 1) }
                                 }
+                                .frame(width: 30).accessibilityHidden(true)
                             }
-                            .frame(height: 6)
-
-                            Text(day.tempMax.map { "\(Int($0.rounded()))°" } ?? "—")
-                                .font(.caption.weight(.semibold))
+                            layout {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    (Text(day.isToday ? "Today" : day.dayName).bold() + Text(day.condition.map { " · \($0)" } ?? ""))
+                                        .font(.subheadline)
+                                    Text(day.rainLabel)
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(theme.palette.isDarkSurface ? Color.cyan : Color(red: 0.08, green: 0.38, blue: 0.66))
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                VStack(alignment: large ? .leading : .trailing, spacing: 1) {
+                                    Text(large ? "High \(high)" : high)
+                                        .font(.title3.bold()).accessibilityLabel("High \(high)")
+                                    Text("Low \(low)").font(.caption).foregroundStyle(theme.secondaryText)
+                                }
                                 .monospacedDigit()
-                                .foregroundStyle(theme.primaryText)
-                                .frame(width: 28, alignment: .trailing)
+                                .fixedSize(horizontal: !large, vertical: true)
+                            }
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(.caption2.bold()).foregroundStyle(theme.secondaryText).accessibilityHidden(true)
                         }
-
-                        if isExpanded, let narrative = day.narrative, !narrative.isEmpty {
-                            HStack(spacing: 6) {
-                                Text(narrative)
-                                    .font(.caption)
-                                    .foregroundStyle(theme.secondaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if let mm = day.precipDisplay, !mm.isEmpty {
-                                    Spacer(minLength: 4)
-                                    Text(mm)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(palette.accentColor)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(theme.trackFill, in: Capsule())
-                                }
+                        if expanded {
+                            VStack(alignment: .leading, spacing: 3) {
+                                if let text = day.narrative { Text(text) }
+                                if let uv = day.uvMax {
+                                    Text("UV \(Int(uv.rounded())) · \(UVCategory.forIndex(uv).label)")
+                                } else { Text("UV unavailable") }
                             }
-                            .padding(.top, 2)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .font(.footnote).foregroundStyle(theme.secondaryText)
+                            .padding(.leading, large ? 0 : 40)
                         }
                     }
-                    .padding(.vertical, 6)
+                    .foregroundStyle(theme.primaryText)
+                    .padding(.vertical, 9)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             }
         }
-        .padding(16)
+        .padding(14)
         .atmosphericGlassCard(theme: theme)
     }
 
