@@ -292,6 +292,36 @@ func TestAPIWidget_FetchesLiveAirQualityOnce(t *testing.T) {
 	}
 }
 
+func TestCurrentAirQualityDisabled(t *testing.T) {
+	t.Setenv("DISABLE_CURRENT_AIR_QUALITY", "1")
+	now := time.Date(2026, 12, 23, 9, 40, 0, 0, time.UTC)
+	reading := ecowitt.AirQualityReading{ObservedAt: now.Add(-time.Minute), PM25: 408, RealTimeAQI: 439, HasRealTimeAQI: true}
+	provider := &countingAirQualityProvider{reading: &reading}
+	srv := setupImageTestServer(t, provider)
+	srv.now = func() time.Time { return now }
+	if _, err := srv.store.UpsertAirQualityReadings([]ecowitt.AirQualityReading{reading}); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	srv.handleAPIWidget(w, httptest.NewRequest(http.MethodGet, "/api/widget", nil))
+	if w.Code != http.StatusOK || bytes.Contains(w.Body.Bytes(), []byte(`"air_quality"`)) {
+		t.Errorf("widget status %d, want 200 without air_quality", w.Code)
+	}
+	if srv.CurrentNow().Smoke != forecast.SmokeClear || srv.PrewarmNow().Smoke != forecast.SmokeClear {
+		t.Error("current or prewarmed banner still uses sensor smoke")
+	}
+	if provider.calls != 0 {
+		t.Errorf("live provider called %d times", provider.calls)
+	}
+	w = httptest.NewRecorder()
+	srv.handleAPIAirQuality(w, httptest.NewRequest(http.MethodGet, "/api/air-quality", nil))
+	var history []ecowitt.AirQualityReading
+	if err := json.Unmarshal(w.Body.Bytes(), &history); err != nil || len(history) != 1 || history[0].PM25 != 408 {
+		t.Errorf("expected sensor sample in history, got %s", w.Body.String())
+	}
+}
+
 func TestAPIWidget_IncludesLiveAndForecastUV(t *testing.T) {
 	t.Parallel()
 

@@ -24,20 +24,21 @@ type airQualityProvider interface {
 
 // Server is the HTTP server for the weather API.
 type Server struct {
-	store           *store.Store
-	port            string
-	loc             *time.Location
-	tmpl            *template.Template
-	airQuality      airQualityProvider
-	imageCache   *imagegen.Cache
-	imageGen     *imagegen.Generator
-	genMu        sync.Mutex // Prevents concurrent generation of same image
-	ogImageCache *imagegen.OGImageCache
-	pushEnabled  bool
-	pushLimiter  pushRateLimiter
-	hourly       localHourly
-	replay       accuracyCache
-	now          func() time.Time
+	store            *store.Store
+	port             string
+	loc              *time.Location
+	tmpl             *template.Template
+	airQuality       airQualityProvider
+	airQualityPaused bool
+	imageCache       *imagegen.Cache
+	imageGen         *imagegen.Generator
+	genMu            sync.Mutex // Prevents concurrent generation of same image
+	ogImageCache     *imagegen.OGImageCache
+	pushEnabled      bool
+	pushLimiter      pushRateLimiter
+	hourly           localHourly
+	replay           accuracyCache
+	now              func() time.Time
 }
 
 // NewServer creates a new Server instance.
@@ -57,16 +58,17 @@ func NewServer(store *store.Store, port string, loc *time.Location, airQuality a
 	}
 
 	return &Server{
-		store:        store,
-		port:         port,
-		loc:          loc,
-		tmpl:         tmpl,
-		airQuality:   airQuality,
-		imageCache:   imagegen.NewCache(imageCacheDir),
-		imageGen:     imageGen,
-		ogImageCache: imagegen.NewOGImageCache(5 * time.Minute),
-		hourly:       localHourly{disabled: os.Getenv("DISABLE_LOCAL_HOURLY") == "1"},
-		now:          time.Now,
+		store:            store,
+		port:             port,
+		loc:              loc,
+		tmpl:             tmpl,
+		airQuality:       airQuality,
+		airQualityPaused: os.Getenv("DISABLE_CURRENT_AIR_QUALITY") == "1",
+		imageCache:       imagegen.NewCache(imageCacheDir),
+		imageGen:         imageGen,
+		ogImageCache:     imagegen.NewOGImageCache(5 * time.Minute),
+		hourly:           localHourly{disabled: os.Getenv("DISABLE_LOCAL_HOURLY") == "1"},
+		now:              time.Now,
 	}
 }
 

@@ -48,6 +48,7 @@ Visit http://localhost:8080. Settings can also go in a `.env` file (see `.env.ex
 | `PORT` | No | HTTP port (default `8080`) |
 | `OPENAI_API_KEY` | No | Enables watercolor banner generation |
 | `ECOWITT_API_KEY`, `ECOWITT_APP_KEY` (or `ECOWITT_APPLICATION_KEY`), `ECOWITT_MAC` | No | Enables Ecowitt air quality; all three are needed |
+| `DISABLE_CURRENT_AIR_QUALITY` | No | The Docker image sets `1` to hide current WH41 readings and smoke while collection and history continue. Set `0` and restart to restore them once the sensor is reliable. |
 | `ECOWITT_FORWARD_SHA256` | No | Hex SHA-256 digest of Home Assistant's bearer token. Without it `POST /api/ecowitt` returns 404. |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_B64` or `APNS_KEY_PATH`, `APNS_BUNDLE_ID` | No | Enables Live Activity push delivery |
 
