@@ -192,8 +192,8 @@ final class WandiWeatherTests: XCTestCase {
         let points: [HourlyForecastPoint] = [
             // Window 1 points intentionally out of order with mixed nil/non-nil precip values.
             makePoint(offsetHours: 2, chance: 40, maxMM: 2.0, windowEnd: w1End),
-            // Window 2 starts before window 1 finishes appearing in array.
-            makePoint(offsetHours: 3, chance: nil, windowEnd: w2End),
+            // Only the final hour of the second three-hour window is present.
+            makePoint(offsetHours: 5, chance: nil, windowEnd: w2End),
             makePoint(offsetHours: 0, chance: 75, minMM: 3.0, maxMM: 8.0, windowEnd: w1End),
             // Point with nil precipWindowEnd falls back to time + 1h.
             makePoint(offsetHours: 6, chance: 25, minMM: 1.0, maxMM: 1.0, windowEnd: nil)
@@ -229,7 +229,8 @@ final class WandiWeatherTests: XCTestCase {
 
         XCTAssertEqual(windows[1].start, base.addingTimeInterval(3 * 3600))
         XCTAssertEqual(windows[1].end, w2End)
-        XCTAssertEqual(windows[1].chance, 0)
+        XCTAssertNil(windows[1].chance)
+        XCTAssertEqual(windows[1].summary, "")
         XCTAssertNil(windows[1].amountDisplay)
 
         XCTAssertEqual(windows[2].start, base.addingTimeInterval(6 * 3600))
@@ -522,17 +523,34 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(AirQualityScale.normalizedPosition(pm25: 180), 1.0, accuracy: 0.0001)
     }
 
-    func testHourlyNowMarkerInterpolatesBetweenBracketingHours() throws {
-        let hours = WidgetResponse.sample.hourly // 8.4°, 10.2°, 12.6° … on the hour
-        let start = hours[0].time
+    func testHourlyNowRequiresFreshMeasurement() throws {
+        var weather = WidgetResponse.sample
+        let now = weather.hourly[0].time.addingTimeInterval(900)
+        XCTAssertNil(HourlyTimeline(weather, now: now).current)
+        weather.historyGapSeconds = 600
+        weather.history = [TemperatureReading(time: now.addingTimeInterval(-21601), temp: 41),
+                           TemperatureReading(time: now.addingTimeInterval(-21600), temp: 14),
+                           TemperatureReading(time: now.addingTimeInterval(-600), temp: 0)]
+        let chart = HourlyTimeline(weather, now: now)
+        XCTAssertEqual(chart.current?.temp, 0)
+        XCTAssertEqual(chart.points.prefix(3).map(\.temp), [14, 0, 10.2])
+        XCTAssertNotEqual(chart.points[0].segment, chart.points[1].segment)
+        let active = try XCTUnwrap(chart.rain.first)
+        XCTAssertEqual(chart.rainLabel(active), WandiClock.hourLabel(weather.hourly[0].time) + "–" + WandiClock.hourLabel(active.end))
+        let stale = HourlyTimeline(weather, now: now.addingTimeInterval(1))
+        XCTAssertNil(stale.current)
+        XCTAssertEqual(stale.last?.temp, 0)
+    }
 
-        let quarterPast = try XCTUnwrap(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(15 * 60)))
-        XCTAssertEqual(quarterPast.temp, 8.85, accuracy: 0.001)
-        let secondHourMid = try XCTUnwrap(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(90 * 60)))
-        XCTAssertEqual(secondHourMid.temp, 11.4, accuracy: 0.001)
-
-        XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: start.addingTimeInterval(-60)))
-        XCTAssertNil(ValleyDashboardView.nowOnCurve(hours, at: hours.last!.time.addingTimeInterval(60)))
+    func testRainAmountWithoutProbabilityIsNotZeroPercent() {
+        let start = Date(timeIntervalSince1970: 0)
+        let end = start.addingTimeInterval(10800)
+        let drizzle = RainWindowSummary(start: start, end: end, chance: nil, minMM: nil, maxMM: 0.3)
+        XCTAssertEqual(drizzle.summary, "0.3mm")
+        XCTAssertTrue(drizzle.isWet)
+        let dry = RainWindowSummary(start: start, end: end, chance: 0, minMM: 0, maxMM: 0)
+        XCTAssertEqual(dry.summary, "0%")
+        XCTAssertFalse(dry.isWet)
     }
 
     @MainActor

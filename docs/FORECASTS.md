@@ -4,7 +4,9 @@ The hourly curve and daily outlook answer different questions. **Hourly** predic
 
 ## Hourly temperatures
 
-The web card shows six hours of primary station readings before Now. A reading no more than ten minutes old anchors the forecast line. Older readings stop at their timestamps, with a gap before the forecast. The range covers only future hourly temperatures. Rain includes the window already in progress.
+The web and iPhone cards show six hours of primary station readings before Now. A reading no more than ten minutes old anchors the forecast line. Older readings stop at their timestamps, with a gap before the forecast. The range covers only future hourly temperatures. Rain includes the window already in progress.
+
+The iPhone requests `/api/widget?hours=25&history=1`: the enclosing hour for rain and the next 24 temperatures. `history=1` adds `history` (each reading's `time` and `temp`, omitted when empty) and `history_gap_seconds` for both line breaks and freshness. Without history the chart shows forecasts only.
 
 The website, app and widgets use the same [local blend](../internal/forecast/hourly.go) through 24 hours ahead. Each model learns its typical error at each Melbourne hour from the last 30 days at `IWANDI25`. For the first four hours, the difference between the latest reading and each corrected curve fades linearly to zero. We average the two estimates and limit the change to ±4°C from ECMWF. Feels-like shifts by the same amount. Rain, wind and humidity stay on ECMWF.
 

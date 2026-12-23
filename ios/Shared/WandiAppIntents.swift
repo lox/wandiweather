@@ -91,7 +91,7 @@ public struct CheckWandiWeatherIntent: AppIntent {
         if w.current.isRaining, let rate = w.current.precipRate {
             sentences.append(String(format: "Currently raining at %.1f millimetres per hour.", rate))
         } else if let wet = w.nextWetWindow {
-            sentences.append("Next rain window is \(wet.chance) percent.")
+            sentences.append("Next rain window: \(wet.summary).")
         }
         if let aq = w.airQuality, aq.hasWarning {
             sentences.append("Air quality is \(aq.category.lowercased()) with PM2.5 at \(Int(aq.pm25.rounded())).")

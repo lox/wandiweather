@@ -36,6 +36,14 @@ type WidgetResponse struct {
 	Hourly     []HourlyForecastPoint `json:"hourly"`
 	Daily      []WidgetDailyDay      `json:"daily"`
 	Moon       *WidgetMoon           `json:"moon,omitempty"`
+
+	History           []widgetReading `json:"history,omitempty"`
+	HistoryGapSeconds int             `json:"history_gap_seconds,omitempty"`
+}
+
+type widgetReading struct {
+	Time time.Time `json:"time"`
+	Temp float64   `json:"temp"`
 }
 
 type WidgetCondition struct {
@@ -187,6 +195,12 @@ func (s *Server) handleAPIWidget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Query().Get("history") == "1" {
+		resp.HistoryGapSeconds = int(hourlyGap.Seconds())
+		for _, reading := range s.hourlyReadings(s.nowTime()) {
+			resp.History = append(resp.History, widgetReading{Time: reading.ObservedAt, Temp: reading.Temp})
+		}
+	}
 	w.Header().Set("Cache-Control", "public, max-age=60")
 	if writeJSON(w, http.StatusOK, resp) {
 		s.recordHourly(w, r, resp.sample)
