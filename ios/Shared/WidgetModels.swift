@@ -620,8 +620,10 @@ public extension WidgetResponse {
         )
     }
 
+    /// The Valley screen shows urgent warnings in their own card, so its hero
+    /// pills leave them out; widgets keep them through `statusPills`.
     var dashboardPills: [StatusPill] {
-        var pills = statusPills
+        var pills = statusPills.filter { !$0.id.hasPrefix("alert-") }
         if let uvPill = dashboardUVPill, !pills.contains(where: { $0.id == "uv" }) {
             pills.append(uvPill)
         }

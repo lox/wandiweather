@@ -93,13 +93,13 @@ struct ValleyDashboardView: View {
                             floatingHero(w: w)
 
                             if !urgentAlerts.isEmpty {
-                                urgentAlertsSection(urgentAlerts, theme: theme)
+                                urgentAlertsSection(urgentAlerts)
                             }
 
                             watchStatusBanner(w: w, theme: theme)
 
                             if !localAlerts.isEmpty {
-                                localAlertsBar(localAlerts, theme: theme)
+                                nearbyIncidentsCard(localAlerts, theme: theme)
                             }
 
                             if !w.hourly.isEmpty {
@@ -323,104 +323,147 @@ struct ValleyDashboardView: View {
         .atmosphericGlassCard(theme: theme, cornerRadius: 16, accentBorder: Color(hex: "#f59e0b"))
     }
 
-    private func urgentAlertsSection(_ alerts: [WidgetAlert], theme: AtmosphericTheme) -> some View {
-        VStack(spacing: 8) {
-            ForEach(alerts) { alert in
-                alertBannerRow(alert, showPinAction: store.activeActivityKind != .emergency)
-            }
-        }
-    }
-
-    private func localAlertsBar(_ alerts: [WidgetAlert], theme: AtmosphericTheme) -> some View {
-        VStack(spacing: 8) {
-            Button {
-                withAnimation(.snappy) { showAllIncidents.toggle() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .foregroundStyle(Color(hex: "#f97316"))
-                    Text("\(alerts.count) VicEmergency \(alerts.count == 1 ? "notice" : "notices") nearby")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.primaryText)
-                    if let first = alerts.first {
-                        Text("· \(first.displayTitle) (\(Int(first.distanceKM.rounded())) km)")
-                            .font(.caption)
-                            .foregroundStyle(theme.secondaryText)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Image(systemName: showAllIncidents ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(theme.secondaryText)
+    private func urgentAlertsSection(_ alerts: [WidgetAlert]) -> some View {
+        let red = Color(hex: "#b91c1c")
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(alerts.enumerated()), id: \.element.id) { index, alert in
+                if index > 0 {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.3))
+                        .frame(height: 0.5)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .atmosphericGlassCard(theme: theme, cornerRadius: 16, accentBorder: Color(hex: "#f97316"))
+                urgentAlertRow(alert, showHeadline: index == 0)
             }
-            .buttonStyle(.plain)
 
-            if showAllIncidents {
-                ForEach(alerts) { alert in
-                    alertBannerRow(alert, showPinAction: false)
-                }
-            }
-        }
-    }
-
-    private func alertBannerRow(_ alert: WidgetAlert, showPinAction: Bool) -> some View {
-        let bgColor = alert.urgent ? Color(hex: "#b91c1c") : Color(hex: "#c2410c")
-        return HStack(spacing: 10) {
-            Button {
-                if let raw = alert.url, let url = URL(string: raw) {
-                    webSheetURL = url
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(alert.displayTitle) · \(alert.location ?? "Nearby") (\(Int(alert.distanceKM.rounded())) km)")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.leading)
-                        if let headline = alert.headline, !headline.isEmpty {
-                            Text(headline)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.9))
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    if !showPinAction, let raw = alert.url, URL(string: raw) != nil {
-                        Image(systemName: "arrow.up.right")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-
-            if showPinAction {
-                Button("Pin live") {
+            if store.activeActivityKind != .emergency {
+                Button {
                     Task { await store.startLiveActivity(kind: .emergency) }
+                } label: {
+                    Label("Pin live", systemImage: "pin.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(red)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.white, in: Capsule())
                 }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.22), in: Capsule())
                 .buttonStyle(.plain)
+                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 30)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(bgColor.opacity(0.88), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(red.opacity(0.9), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
         )
-        .shadow(color: bgColor.opacity(0.28), radius: 12, y: 5)
+        .shadow(color: red.opacity(0.28), radius: 12, y: 5)
+    }
+
+    /// Shows the warning's official title and areas. Warnings cover regions, so the
+    /// distance to their map marker is left out.
+    private func urgentAlertRow(_ alert: WidgetAlert, showHeadline: Bool) -> some View {
+        let url = alert.url.flatMap(URL.init(string:))
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        return Button {
+            webSheetURL = url
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                layout {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.headline)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(alert.displayTitle)
+                            .font(.headline)
+                        if let areas = alert.location, !areas.isEmpty {
+                            Text(areas)
+                                .font(.footnote)
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        if showHeadline, let headline = alert.headline, !headline.isEmpty {
+                            Text(headline)
+                                .font(.footnote)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 4)
+                if url != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+            }
+            .foregroundStyle(.white)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(url == nil)
+        .accessibilityHint(url == nil ? "" : "Opens VicEmergency details")
+    }
+
+    private func nearbyIncidentsCard(_ alerts: [WidgetAlert], theme: AtmosphericTheme) -> some View {
+        let visible = showAllIncidents ? alerts : Array(alerts.prefix(1))
+        return VStack(alignment: .leading, spacing: 10) {
+            if alerts.count > 1 {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Nearby incidents · \(alerts.count)")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(theme.secondaryText)
+                    Spacer(minLength: 6)
+                    Button(showAllIncidents ? "Show less" : "Show all") {
+                        withAnimation(.snappy) { showAllIncidents.toggle() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(theme.palette.accentColor)
+                    .buttonStyle(.plain)
+                }
+            }
+            ForEach(visible) { alert in
+                incidentRow(alert, label: alerts.count == 1 ? "Nearby incident" : nil, theme: theme)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .atmosphericGlassCard(theme: theme, cornerRadius: 18)
+    }
+
+    private func incidentRow(_ alert: WidgetAlert, label: String?, theme: AtmosphericTheme) -> some View {
+        let url = alert.url.flatMap(URL.init(string:))
+        let place = [label, alert.location, "\(Int(alert.distanceKM.rounded())) km away"]
+            .compactMap { $0?.isEmpty == false ? $0 : nil }
+            .joined(separator: " · ")
+        return Button {
+            webSheetURL = url
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(Color(hex: "#f97316"))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(alert.displayTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.primaryText)
+                    Text(place)
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                if url != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(url == nil)
+        .accessibilityHint(url == nil ? "" : "Opens VicEmergency details")
     }
 
     @ViewBuilder
