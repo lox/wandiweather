@@ -116,6 +116,8 @@ final class WandiWeatherTests: XCTestCase {
 
         // Urgent VicEmergency alerts take top pill priority.
         XCTAssertEqual(decoded.statusPills.first?.tone, .emergency)
+        // The Valley screen shows the warning in its own card, not again in the hero pills.
+        XCTAssertFalse(decoded.dashboardPills.contains { $0.id.hasPrefix("alert-") })
         XCTAssertEqual(decoded.inversion?.elevationTiers.map(\.id), ["valley_floor", "upper"])
         XCTAssertEqual(decoded.inversion?.elevationTiers.first?.elevationLabel, "386m")
         XCTAssertEqual(decoded.inversion?.elevationTiers.last?.title, "Smoko")
