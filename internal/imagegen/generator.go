@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"time"
 
@@ -19,8 +20,9 @@ const defaultModel = "gpt-image-2.6-flare"
 
 // Generator handles weather image generation using OpenAI's API.
 type Generator struct {
-	images openai.ImageService
-	model  string
+	images    openai.ImageService
+	model     string
+	federated bool
 }
 
 // NewGenerator uses exactly one credential source. The SDK reopens the
@@ -43,7 +45,7 @@ func NewGenerator() (*Generator, error) {
 				Provider:             auth.K8sServiceAccountTokenProvider(path),
 				RefreshBufferSeconds: 60, // The SDK default exceeds the 10-minute projection.
 			}))
-		return &Generator{images: images, model: defaultModel}, nil
+		return &Generator{images: images, model: defaultModel, federated: true}, nil
 	}
 	if apiKey == "" {
 		return nil, errors.New("no OpenAI credentials configured")
@@ -87,13 +89,20 @@ func (g *Generator) Generate(ctx context.Context, condition forecast.WeatherCond
 
 	log.Printf("Generating %s weather image for: %s (moon: %s)", shape, fullCondition, moon)
 
-	resp, err := g.images.Generate(ctx, openai.ImageGenerateParams{
+	params := openai.ImageGenerateParams{
 		Model:        g.model,
 		Prompt:       prompt,
 		Size:         size,
 		Quality:      openai.ImageGenerateParamsQualityMedium, // Low looked soft when shown full-bleed
 		OutputFormat: openai.ImageGenerateParamsOutputFormatPNG,
-	})
+	}
+	resp, err := g.images.Generate(ctx, params)
+	// The SDK evicts a rejected bearer on 401. Only replay that explicit
+	// rejection: a timeout or 5xx may already have incurred a charge.
+	var apiErr *openai.Error
+	if g.federated && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
+		resp, err = g.images.Generate(ctx, params)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("image generation failed: %w", err)
 	}

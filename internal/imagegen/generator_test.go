@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,7 +66,8 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestWorkloadIdentityRotationAndRecovery(t *testing.T) {
+func workloadGenerator(t *testing.T) (*Generator, string) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "token")
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("OPENAI_IDENTITY_PROVIDER_ID", "provider")
@@ -76,6 +78,55 @@ func TestWorkloadIdentityRotationAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return gen, path
+}
+
+func TestWorkloadIdentityRetriesOnlyOneExplicitRejection(t *testing.T) {
+	gen, path := workloadGenerator(t)
+	if err := os.WriteFile(path, []byte("projected"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var exchanges, attempts int
+	var status int
+	var accepted string
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Host == "auth.openai.com" {
+			exchanges++
+			fmt.Fprintf(w, `{"access_token":"fresh-%d","expires_in":500}`, exchanges)
+		} else {
+			attempts++
+			if accepted != "" && r.Header.Get("Authorization") == accepted {
+				w.WriteString(`{"data":[{"b64_json":"cG5n"}]}`)
+			} else {
+				w.WriteHeader(status)
+				w.WriteString(`{"error":{"message":"rejected"}}`)
+			}
+		}
+		return w.Result(), nil
+	})
+	gen.images.Options = append(gen.images.Options, option.WithHTTPClient(&http.Client{Transport: transport}))
+	for _, tc := range []struct {
+		accept                    string
+		failure, requests, tokens int
+	}{
+		{"Bearer fresh-1", http.StatusUnauthorized, 1, 1},
+		{"Bearer fresh-2", http.StatusUnauthorized, 2, 2},
+		{"", http.StatusServiceUnavailable, 1, 2},
+		{"", http.StatusUnauthorized, 2, 3},
+	} {
+		accepted, status, attempts = tc.accept, tc.failure, 0
+		_, err := gen.Generate(t.Context(), forecast.ConditionStorm, forecast.TimeDay, forecast.SmokeClear, time.Now(), Landscape)
+		if (err != nil) != (accepted == "") || attempts != tc.requests || exchanges != tc.tokens {
+			t.Fatalf("status %d: %d attempts, %d exchanges, error %v", status, attempts, exchanges, err)
+		}
+	}
+}
+
+func TestWorkloadIdentityRotationAndRecovery(t *testing.T) {
+	gen, path := workloadGenerator(t)
 	var exchanges, images int
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		defer r.Body.Close()
