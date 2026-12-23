@@ -1669,7 +1669,7 @@ func TestIndex_SolarPaletteSummerEvening(t *testing.T) {
 	}
 }
 
-func TestForecastPartial_RendersHorizontalRangeBars(t *testing.T) {
+func TestDailyOutlookShowsConditionsAndDistinguishesMissingRain(t *testing.T) {
 	t.Parallel()
 
 	s, loc := setupTestStore(t)
@@ -1684,6 +1684,8 @@ func TestForecastPartial_RendersHorizontalRangeBars(t *testing.T) {
 	}{
 		{0, 10, 20, 80},
 		{1, 15, 30, 5},
+		{2, 0, 16, 0},
+		{3, 4, 18.5, -1},
 	}
 	for _, d := range days {
 		if err := s.InsertForecast(models.Forecast{
@@ -1691,9 +1693,11 @@ func TestForecastPartial_RendersHorizontalRangeBars(t *testing.T) {
 			FetchedAt:     now.UTC(),
 			ValidDate:     today.AddDate(0, 0, d.offset),
 			DayOfForecast: d.offset,
-			TempMin:       sql.NullFloat64{Float64: d.min, Valid: true},
+			TempMin:       sql.NullFloat64{Float64: d.min, Valid: d.offset != 3},
 			TempMax:       sql.NullFloat64{Float64: d.max, Valid: true},
-			PrecipChance:  sql.NullInt64{Int64: d.chance, Valid: true},
+			PrecipChance:  sql.NullInt64{Int64: d.chance, Valid: d.chance >= 0},
+			Narrative:     sql.NullString{String: "Thundershowers. Highs of 32 degrees.", Valid: d.offset == 0},
+			PrecipAmount:  sql.NullFloat64{Float64: 12, Valid: d.offset == 0},
 		}); err != nil {
 			t.Fatalf("insert forecast day %d: %v", d.offset, err)
 		}
@@ -1707,11 +1711,25 @@ func TestForecastPartial_RendersHorizontalRangeBars(t *testing.T) {
 	}
 
 	body := w.Body.String()
-	// Week span is 10..30 (20°): day 0 (10..20) => left:0.0%;width:50.0%, day 1 (15..30) => left:25.0%;width:75.0%.
-	for _, want := range []string{"5-Day Outlook", "left:0.0%;width:50.0%", "left:25.0%;width:75.0%", "80%", "Dry"} {
+	for _, want := range []string{"5-Day Outlook", "Thundershowers", "80% rain · 12 mm", "5% rain", ">0% rain", "Rain unavailable", "Low 0°", "30°", ">19°<", "Low —"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("forecast partial missing %q; body=%s", want, body)
 		}
+	}
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/widget", nil))
+	var widget api.WidgetResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &widget); err != nil {
+		t.Fatal(err)
+	}
+	if len(widget.Daily) != 4 || widget.Daily[0].Condition != "Thundershowers" || widget.Daily[0].SFSymbol != "cloud.bolt.rain.fill" || widget.Daily[1].SFSymbol != "" {
+		t.Fatalf("expected the day's condition without temperature prose or a guessed icon: %+v", widget.Daily)
+	}
+	if p := widget.Daily[2].PrecipChance; p == nil || *p != 0 || widget.Daily[3].PrecipChance != nil {
+		t.Fatal("expected a zero chance followed by an unknown chance")
+	}
+	if d := widget.Daily[3]; d.TempMin != nil || d.TempMax == nil || *d.TempMax != 18.5 {
+		t.Fatalf("missing low must not hide the high: %+v", d)
 	}
 }
 

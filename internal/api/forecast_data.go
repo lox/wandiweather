@@ -60,15 +60,25 @@ func (s *Server) buildForecastData(now time.Time, outlook *forecast.Outlook) *Fo
 	for i := 0; i < 5; i++ {
 		if day := outlook.Day(i); day != nil {
 			display, _ := day.Precip(precipLookup)
-			days = append(days, ForecastDay{
+			d := ForecastDay{
 				Day:                *day,
+				SFSymbol:           dailySymbol(day.Condition()),
 				PrecipDisplay:      display,
 				GeneratedNarrative: day.Narrative(),
-			})
+			}
+			if chance, ok := day.PrecipChance(); ok {
+				d.EffectivePrecipPct = &chance
+			}
+			hi, lo, haveHi, haveLo := day.Temps()
+			if haveHi {
+				d.EffectiveMax = &hi
+			}
+			if haveLo {
+				d.EffectiveMin = &lo
+			}
+			days = append(days, d)
 		}
 	}
-
-	populateRangeBars(days)
 
 	sourceMeta := "WU bias-corrected"
 	for _, d := range outlook.Days {
@@ -89,59 +99,38 @@ func (s *Server) buildForecastData(now time.Time, outlook *forecast.Outlook) *Fo
 	return data
 }
 
-func populateRangeBars(days []ForecastDay) {
-	var weekMin, weekMax float64
-	haveBounds := false
-	for i := range days {
-		if chance, ok := days[i].PrecipChance(); ok {
-			days[i].EffectivePrecipPct = chance
-			days[i].HasPrecipChance = true
-		}
-		hi, lo, haveHi, haveLo := days[i].Temps()
-		if !haveHi || !haveLo || hi < lo {
-			continue
-		}
-		loCopy, hiCopy := lo, hi
-		days[i].EffectiveMin = &loCopy
-		days[i].EffectiveMax = &hiCopy
-		if !haveBounds {
-			weekMin, weekMax, haveBounds = lo, hi, true
-			continue
-		}
-		if lo < weekMin {
-			weekMin = lo
-		}
-		if hi > weekMax {
-			weekMax = hi
-		}
+func dailySymbol(condition string) string {
+	c := strings.ToLower(condition)
+	switch {
+	case strings.Contains(c, "thunder"), strings.Contains(c, "storm"):
+		return "cloud.bolt.rain.fill"
+	case strings.Contains(c, "snow"):
+		return "cloud.snow.fill"
+	case strings.Contains(c, "shower"), strings.Contains(c, "rain"), strings.Contains(c, "drizzle"):
+		return "cloud.rain.fill"
+	case strings.Contains(c, "partly cloudy"), strings.Contains(c, "mostly sunny"):
+		return "cloud.sun.fill"
+	case strings.Contains(c, "cloud"), strings.Contains(c, "overcast"):
+		return "cloud.fill"
+	case strings.Contains(c, "sunny"), c == "clear":
+		return "sun.max.fill"
 	}
-	if !haveBounds {
-		return
-	}
-	span := weekMax - weekMin
-	if span < 1 {
-		span = 1
-	}
-	for i := range days {
-		if days[i].EffectiveMin == nil || days[i].EffectiveMax == nil {
-			continue
+	return ""
+}
+
+func (d ForecastDay) RainLabel() string {
+	amount := strings.Replace(d.PrecipDisplay, "mm", " mm", 1)
+	if d.EffectivePrecipPct == nil {
+		if amount == "" {
+			return "Rain unavailable"
 		}
-		lo, hi := *days[i].EffectiveMin, *days[i].EffectiveMax
-		left := ((lo - weekMin) / span) * 100
-		width := ((hi - lo) / span) * 100
-		if width < 10 {
-			width = 10
-		}
-		if left+width > 100 {
-			left = 100 - width
-			if left < 0 {
-				left = 0
-			}
-		}
-		days[i].BarLeftPct = math.Round(left*10) / 10
-		days[i].BarWidthPct = math.Round(width*10) / 10
-		days[i].HasRangeBar = true
+		return amount
 	}
+	label := fmt.Sprintf("%d%% rain", *d.EffectivePrecipPct)
+	if amount != "" {
+		label += " · " + amount
+	}
+	return label
 }
 
 const (

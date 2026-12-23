@@ -737,85 +737,44 @@
             color: #f97316;
         }
 
-        /* 5-Day Horizontal Range Bars */
+        /* 5-Day Outlook */
         .forecast-section {
             display: block;
             width: 100%;
             min-width: 0;
         }
-        .week-list {
-            display: flex;
-            flex-direction: column;
-        }
-        .week-row {
+        .week-day + .week-day { border-top: 1px solid var(--track); }
+        .week-day summary {
             display: grid;
-            grid-template-columns: 48px 46px 26px minmax(0, 1fr) 70px;
+            grid-template-columns: auto 1fr auto auto;
             align-items: center;
-            gap: 0.55rem;
-            padding: 0.6rem 0;
-            border-top: 0.5px solid var(--card-border);
-            font-size: 0.95rem;
+            gap: .75rem;
+            padding: .65rem 0;
+            font-size: .95rem;
+            cursor: pointer;
+            list-style: none;
         }
-        .week-row:first-child {
-            border-top: 0;
-            padding-top: 0.15rem;
+        .week-day summary::-webkit-details-marker { display: none; }
+        .week-day summary::after {
+            content: "";
+            width: .4rem;
+            height: .4rem;
+            border: solid var(--text-muted);
+            border-width: 0 1.5px 1.5px 0;
+            transform: rotate(-45deg);
+            margin-right: .25rem;
         }
-        .week-row:last-child {
-            padding-bottom: 0.1rem;
-        }
-        .week-day {
-            font-weight: 600;
-            white-space: nowrap;
-        }
-        .week-uv {
-            font-size: 0.7rem;
-            font-weight: 700;
-            color: #fff;
-            text-align: center;
-            border-radius: 6px;
-            padding: 1px 0;
-        }
+        .week-day[open] summary::after { transform: rotate(45deg); }
         .week-rain {
-            font-size: 0.75rem;
-            color: var(--text-muted);
-            line-height: 1.15;
-            white-space: nowrap;
-        }
-        .week-rain.wet {
-            color: var(--accent);
-            font-weight: 500;
-        }
-        .week-rain-mm {
             display: block;
-            font-size: 0.68rem;
-            color: var(--text-muted);
-            font-weight: 400;
+            color: color-mix(in srgb, var(--text) 45%, #1685ef);
+            font-size: .85rem;
+            margin-top: .15rem;
         }
-        .range-bar-track {
-            height: 6px;
-            border-radius: 999px;
-            background: var(--track);
-            position: relative;
-        }
-        .range-bar-fill {
-            position: absolute;
-            top: 0;
-            bottom: 0;
-            border-radius: 999px;
-            background: linear-gradient(90deg, var(--accent), var(--accent-alt));
-        }
-        .week-temps {
-            text-align: right;
-            white-space: nowrap;
-        }
-        .week-low {
-            color: var(--text-muted);
-            margin-right: 0.3rem;
-        }
-        .week-high {
-            font-weight: 600;
-            color: var(--text);
-        }
+        .week-temps, .week-detail { font-size: .82rem; color: var(--text-muted); }
+        .week-temps { text-align: right; font-variant-numeric: tabular-nums; }
+        .week-temps strong { display: block; font-size: 1.25rem; color: var(--text); }
+        .week-detail { padding: 0 0 .75rem calc(30px + .75rem); }
 
         /* Telemetry Tabs Card */
         .telemetry-card > .card-title { margin-bottom: 0.6rem; }

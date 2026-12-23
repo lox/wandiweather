@@ -335,6 +335,8 @@ public struct HourlyForecastPoint: Codable, Sendable, Equatable, Identifiable {
 }
 
 public struct WidgetDailyDay: Codable, Sendable, Equatable, Identifiable {
+    public var condition: String?
+    public var sfSymbol: String?
     public let date: String
     public let dayName: String
     public let dateStr: String
@@ -349,8 +351,18 @@ public struct WidgetDailyDay: Codable, Sendable, Equatable, Identifiable {
 
     public var id: String { date }
 
+    public var rainLabel: String {
+        var parts: [String] = []
+        if let precipChance { parts.append("\(precipChance)% rain") }
+        if let amount = precipDisplay, !amount.isEmpty {
+            parts.append(amount.replacingOccurrences(of: " ?mm$", with: " mm", options: .regularExpression))
+        }
+        return parts.isEmpty ? "Rain unavailable" : parts.joined(separator: " · ")
+    }
+
     enum CodingKeys: String, CodingKey {
-        case date, narrative
+        case date, narrative, condition
+        case sfSymbol = "sf_symbol"
         case dayName = "day_name"
         case dateStr = "date_str"
         case isToday = "is_today"

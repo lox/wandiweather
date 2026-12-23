@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"html/template"
+	"math"
 	"strings"
 )
 
@@ -13,6 +14,7 @@ var templateFS embed.FS
 // newTemplates creates and parses the HTML templates with custom functions.
 func newTemplates() *template.Template {
 	funcs := template.FuncMap{
+		"rounded": func(f float64) int { return int(math.Round(f)) },
 		"deref": func(f *float64) float64 {
 			if f == nil {
 				return 0

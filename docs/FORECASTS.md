@@ -82,6 +82,12 @@ An existing watch can stay open below the start threshold while recent rain rema
 
 Pushes, previews and pins use [the same server-built content](../internal/apns/payload.go). The app requests `/api/push/status?content=1&device_id=…` before replacing a pin. If the request fails, the existing card stays put. A push-started card carries its reservation timestamp so a late callback cannot dismiss its replacement.
 
+### Five-day outlook
+
+The website and iOS app show the high and low independently. A missing temperature displays as “—”. The rain line keeps small chances and 0% distinct from missing data. It shows the amount alone when only the amount is known, and “Rain unavailable” when neither value is available. Expand a day for the narrative and UV forecast.
+
+Each `/api/widget` daily entry can include `condition` from `Day.Condition()` and `sf_symbol` for a recognised condition. Older responses without these fields still show the day, temperatures and rain.
+
 ### Forecast period (Today card, `today.narrative`)
 
 | Period | When (local) | Text |
