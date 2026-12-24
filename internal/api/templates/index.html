@@ -442,7 +442,7 @@
             margin-bottom: 0.3rem;
         }
         .hourly-readout {
-            font-size: 0.9rem;
+            font-size: min(0.9rem, 3.6vw);
             font-weight: 500;
             color: var(--text);
             min-height: 1.25rem;
@@ -450,6 +450,11 @@
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+        .rain-note {
+            margin-top: 0.55rem;
+            font-size: 0.76rem;
+            color: var(--text-muted);
         }
         .hourly-chart-wrap {
             width: 100%;

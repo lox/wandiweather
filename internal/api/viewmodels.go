@@ -80,6 +80,7 @@ type TodayForecast struct {
 	PrecipChance      int64
 	PrecipAmount      float64
 	PrecipDisplay     string
+	RainNote          string `json:"-"`
 	Narrative         string
 	// Period is which part of the day Narrative describes: "today",
 	// "rest_of_today" or "tonight"; PeriodLabel is its title.

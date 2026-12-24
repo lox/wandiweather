@@ -199,15 +199,15 @@ func (d *Day) Temps() (hi, lo float64, haveHi, haveLo bool) {
 	return
 }
 
-// PrecipChance is the day's rain chance: BOM's, then WU's.
-func (d *Day) PrecipChance() (int64, bool) {
+// PrecipChance returns the day's rain chance and its source, or an empty source if unknown.
+func (d *Day) PrecipChance() (int64, string) {
 	if d.BOM != nil && d.BOM.PrecipChance.Valid {
-		return d.BOM.PrecipChance.Int64, true
+		return d.BOM.PrecipChance.Int64, models.SourceBOMDaily
 	}
 	if d.WU != nil && d.WU.PrecipChance.Valid {
-		return d.WU.PrecipChance.Int64, true
+		return d.WU.PrecipChance.Int64, models.SourceWU
 	}
-	return 0, false
+	return 0, ""
 }
 
 // PrecipRangeLookup finds the last BOM rain range forecast for a date.
@@ -216,8 +216,8 @@ type PrecipRangeLookup interface {
 }
 
 // Precip returns the day's display and numeric amount from the live BOM range
-// (e.g. "0–5mm"), then the last BOM range for the date, then WU's amount
-// from 0.5 mm. The boolean distinguishes a known amount (including zero)
+// (e.g. "0–5mm"), then the last BOM range for the date, then WU's amount.
+// The boolean distinguishes a known amount (including zero)
 // from a missing amount, even when both have an empty compact label.
 func (d *Day) Precip(lookup PrecipRangeLookup) (string, float64, bool) {
 	if d.BOM != nil && d.BOM.PrecipRange.Valid && strings.TrimSpace(d.BOM.PrecipRange.String) != "" {
@@ -239,6 +239,9 @@ func (d *Day) Precip(lookup PrecipRangeLookup) (string, float64, bool) {
 	}
 	if d.WU != nil && d.WU.PrecipAmount.Valid {
 		mm := d.WU.PrecipAmount.Float64
+		if _, source := d.PrecipChance(); mm > 0 && mm < 1 && source != "" {
+			return "<1mm", mm, true
+		}
 		if mm >= 0.5 {
 			return fmt.Sprintf("%.0fmm", mm), mm, true
 		}

@@ -271,6 +271,16 @@ func TestDayPrecipDisplay(t *testing.T) {
 	}
 }
 
+func TestLightDailyRain(t *testing.T) {
+	d := Day{WU: &models.Forecast{PrecipChance: sql.NullInt64{Int64: 57, Valid: true}}}
+	for mm, want := range map[float64]string{0: "", 0.44: "<1mm", 0.99: "<1mm", 1: "1mm"} {
+		d.WU.PrecipAmount = sql.NullFloat64{Float64: mm, Valid: true}
+		if label, amount, known := d.Precip(nil); !known || label != want || amount != mm {
+			t.Errorf("%g mm: got %q, %g, %t; want %q with unchanged amount", mm, label, amount, known, want)
+		}
+	}
+}
+
 func TestFormatPrecipRangeAndDayPrecipChance(t *testing.T) {
 	rangeCases := []struct {
 		in   string
@@ -293,11 +303,11 @@ func TestFormatPrecipRangeAndDayPrecipChance(t *testing.T) {
 	// BOM precip chance takes precedence over WU, with WU fallback when BOM is absent.
 	bomWet := &models.Forecast{PrecipChance: sql.NullInt64{Int64: 60, Valid: true}}
 	wuDry := &models.Forecast{PrecipChance: sql.NullInt64{Int64: 13, Valid: true}}
-	if got, ok := (&Day{BOM: bomWet, WU: wuDry}).PrecipChance(); !ok || got != 60 {
-		t.Fatalf("PrecipChance(BOM 60, WU 13) = (%d, %v), want (60, true)", got, ok)
+	if got, source := (&Day{BOM: bomWet, WU: wuDry}).PrecipChance(); source != models.SourceBOMDaily || got != 60 {
+		t.Fatalf("PrecipChance(BOM 60, WU 13) = (%d, %q), want 60 from BOM", got, source)
 	}
-	if got, ok := (&Day{BOM: &models.Forecast{}, WU: wuDry}).PrecipChance(); !ok || got != 13 {
-		t.Fatalf("PrecipChance(empty BOM, WU 13) = (%d, %v), want (13, true)", got, ok)
+	if got, source := (&Day{BOM: &models.Forecast{}, WU: wuDry}).PrecipChance(); source != models.SourceWU || got != 13 {
+		t.Fatalf("PrecipChance(empty BOM, WU 13) = (%d, %q), want 13 from WU", got, source)
 	}
 }
 

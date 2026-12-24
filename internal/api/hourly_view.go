@@ -169,6 +169,8 @@ func buildHourlyPartialData(data *HourlyForecastData, now time.Time, history []s
 	// Group contiguous hours sharing one 3-hour precipitation window.
 	blocks := make([]HourlyRainBlock, 0, (n/bomPrecipWindowHours)+2)
 	hourBlockIdx := make([]int, n)
+	lowPeak := 0
+	rainKnown := true
 	for i := 0; i < n; {
 		winKey := hourlyWindowKey(hours[i])
 		j := i + 1
@@ -179,8 +181,10 @@ func buildHourlyPartialData(data *HourlyForecastData, now time.Time, history []s
 		chance := 0
 		var pMin, pMax *float64
 		for k := i; k < j; k++ {
-			if hours[k].PrecipChance != nil && *hours[k].PrecipChance > chance {
-				chance = *hours[k].PrecipChance
+			if hours[k].PrecipChance != nil {
+				chance = max(chance, *hours[k].PrecipChance)
+			} else if hours[k].Time.Before(end) {
+				rainKnown = false
 			}
 			if hours[k].PrecipMin != nil && (pMin == nil || *hours[k].PrecipMin > *pMin) {
 				v := *hours[k].PrecipMin
@@ -194,7 +198,11 @@ func buildHourlyPartialData(data *HourlyForecastData, now time.Time, history []s
 
 		amountDisplay, hasAmount := formatHourlyRainRange(pMin, pMax)
 		// A rain window starting exactly at the right edge is outside the summary.
-		isWet := hours[i].Time.Before(end) && (chance >= 20 || hasAmount)
+		inRange := hours[i].Time.Before(end)
+		isWet := inRange && (chance >= 20 || hasAmount)
+		if inRange && !isWet {
+			lowPeak = max(lowPeak, chance)
+		}
 
 		rawX := max(x(now), x(hours[i].Time))
 		rawW := min(x(end), x(hours[j-1].Time.Add(time.Hour))) - rawX
@@ -316,20 +324,18 @@ func buildHourlyPartialData(data *HourlyForecastData, now time.Time, history []s
 	axisTicks, midnightX := buildHourlyAxisTicks(start, now, end, x)
 
 	var wetBlocks []HourlyRainBlock
-	peakChance := 0
-	var peakAmount string
+	var wetPeak HourlyRainBlock
 	for _, b := range blocks {
 		if !b.IsWet {
 			continue
 		}
 		wetBlocks = append(wetBlocks, b)
-		if b.Chance > peakChance || (b.Chance == peakChance && b.HasAmount && peakAmount == "") {
-			peakChance = b.Chance
-			peakAmount = b.AmountDisplay
+		if b.Chance > wetPeak.Chance || (b.Chance == wetPeak.Chance && b.HasAmount && !wetPeak.HasAmount) {
+			wetPeak = b
 		}
 	}
 
-	summary := buildHourlySummary(hasAnyTemp, minTemp, maxTemp, len(wetBlocks) > 0, peakChance, peakAmount)
+	summary := buildHourlySummary(hasAnyTemp, minTemp, maxTemp, wetPeak, rainKnown, lowPeak)
 	title := fmt.Sprintf("Next %d Hours", len(future))
 	if len(history) > 0 {
 		title = "Hourly"
@@ -625,6 +631,8 @@ func buildHourReadout(h HourlyForecastPoint, block HourlyRainBlock) string {
 		}
 	} else if h.PrecipChance != nil && *h.PrecipChance > 0 {
 		parts = append(parts, fmt.Sprintf("%d%% rain", *h.PrecipChance))
+	} else if h.PrecipChance == nil {
+		parts = append(parts, "Rain unavailable")
 	} else {
 		parts = append(parts, "Dry")
 	}
@@ -640,18 +648,21 @@ func buildHourReadout(h HourlyForecastPoint, block HourlyRainBlock) string {
 	return strings.Join(parts, " · ")
 }
 
-func buildHourlySummary(hasTemp bool, minTemp, maxTemp float64, hasRain bool, peakChance int, peakAmount string) string {
+func buildHourlySummary(hasTemp bool, minTemp, maxTemp float64, peak HourlyRainBlock, rainKnown bool, lowPeak int) string {
 	var parts []string
 	if hasTemp {
 		parts = append(parts, fmt.Sprintf("%.0f°–%.0f°", math.Round(minTemp), math.Round(maxTemp)))
 	}
-	if hasRain {
-		if peakAmount != "" {
-			parts = append(parts, fmt.Sprintf("Rain up to %d%% (%s / 3h)", peakChance, peakAmount))
-		} else {
-			parts = append(parts, fmt.Sprintf("Rain up to %d%%", peakChance))
-		}
-	} else {
+	switch {
+	case peak.HasAmount:
+		parts = append(parts, fmt.Sprintf("Rain up to %d%% (%s / 3h)", peak.Chance, peak.AmountDisplay))
+	case peak.IsWet:
+		parts = append(parts, fmt.Sprintf("Rain up to %d%%", peak.Chance))
+	case !rainKnown:
+		parts = append(parts, "Rain unavailable")
+	case lowPeak > 0:
+		parts = append(parts, fmt.Sprintf("Rain chance up to %d%%", lowPeak))
+	default:
 		parts = append(parts, "Dry")
 	}
 	return strings.Join(parts, " · ")
