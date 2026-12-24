@@ -164,6 +164,26 @@ func TestHourlyPeakComparison(t *testing.T) {
 	}
 }
 
+func TestHourlyRainSummary(t *testing.T) {
+	st, loc := newMelbourneStore(t)
+	now := time.Date(2026, 12, 24, 7, 1, 0, 0, loc)
+	hours := make([]omHour, 27)
+	hours[0].chance = 12 // Only the last hour of the 5–8 am block is still visible.
+	hours[1].chance = 8
+	insertOpenMeteoHours(t, st, now, hours)
+	srv := NewServer(st, "", loc, nil, t.TempDir())
+	srv.SetNowFunc(func() time.Time { return now })
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/hourly", nil))
+	body := w.Body.String()
+	if !strings.Contains(body, "Rain chance up to 12%") || !strings.Contains(body, "Now–8 AM · 12% chance of rain") {
+		t.Error("hourly headline and first rain bar should both report 12%")
+	}
+	if strings.Contains(body, `class="hourly-rain-chip`) {
+		t.Error("low chances should not trigger wet weather chips")
+	}
+}
+
 func TestHourlyHistory(t *testing.T) {
 	t.Parallel()
 	st, loc := newMelbourneStore(t)

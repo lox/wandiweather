@@ -66,7 +66,7 @@ func (s *Server) buildForecastData(now time.Time, outlook *forecast.Outlook) *Fo
 				PrecipDisplay:      display,
 				GeneratedNarrative: day.Narrative(),
 			}
-			if chance, ok := day.PrecipChance(); ok {
+			if chance, source := day.PrecipChance(); source != "" {
 				d.EffectivePrecipPct = &chance
 			} else if known && display == "" {
 				d.PrecipDisplay = fmt.Sprintf("%gmm", math.Round(amount*10)/10)

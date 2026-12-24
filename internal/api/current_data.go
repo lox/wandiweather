@@ -278,9 +278,13 @@ func (s *Server) todayForecast(outlook *forecast.Outlook, now time.Time) *TodayF
 		Explanation:       temps.Explanation,
 	}
 	tf.PrecipDisplay, tf.PrecipAmount, _ = day.Precip(s.freshPrecipLookup(now))
-	if chance, ok := day.PrecipChance(); ok {
+	if chance, source := day.PrecipChance(); source != "" {
 		tf.PrecipChance = chance
 		tf.HasPrecip = chance > 10
+		tf.RainNote = "BOM · Daily rain chance"
+		if source == models.SourceWU {
+			tf.RainNote = "Weather Underground · Peak day or night rain chance"
+		}
 	}
 	if uv, ok := dayUV(day.BOM, s.uvOutlook(now), outlook.TodayDate, s.loc); ok {
 		tf.UVMax = &uv.Max

@@ -113,6 +113,7 @@
                 </div>
                 {{end}}
             </div>
+            {{if .TodayForecast.HasPrecip}}<div class="rain-note">{{.TodayForecast.RainNote}}</div>{{end}}
             {{end}}
             <div id="forecast-explain" class="forecast-explanation">
                 <div class="explain-title">How this forecast is calculated</div>
