@@ -14,6 +14,7 @@ import (
 	"github.com/lox/wandiweather/internal/emergency"
 	"github.com/lox/wandiweather/internal/forecast"
 	"github.com/lox/wandiweather/internal/imagegen"
+	"github.com/lox/wandiweather/internal/metrics"
 	"github.com/lox/wandiweather/internal/models"
 	"github.com/lox/wandiweather/internal/store"
 	"github.com/robfig/cron/v3"
@@ -29,7 +30,6 @@ type Scheduler struct {
 	daily                *DailyJobs
 	stationIDs           []string
 	loc                  *time.Location
-	obsInterval          time.Duration
 	imageGen             *imagegen.Generator
 	imageCache           *imagegen.Cache
 	imageGenMu           *sync.Mutex // Shared with server to prevent duplicate API calls
@@ -58,7 +58,6 @@ func NewScheduler(store *store.Store, pws *PWS, forecast *ForecastClient, statio
 		daily:           NewDailyJobs(store),
 		stationIDs:      stationIDs,
 		loc:             loc,
-		obsInterval:     5 * time.Minute,
 		emergencyClient: nil, // Set via SetEmergencyClient
 	}
 }
@@ -83,21 +82,40 @@ func (s *Scheduler) SetAirQualityClient(client *ecowitt.Client) {
 	s.airQualityClient = client
 }
 
-// SetOnDataUpdated registers a callback invoked after live observations,
-// air quality, alerts, or fire danger are ingested (e.g. for APNs Live Activities).
+// SetOnDataUpdated registers a callback for the latest live data. Updates
+// arriving during evaluation trigger one more evaluation of the newest snapshot.
 func (s *Scheduler) SetOnDataUpdated(fn func(context.Context)) {
 	s.onDataUpdated = fn
 }
 
-func (s *Scheduler) notifyDataUpdated(ctx context.Context) {
-	if s.onDataUpdated == nil {
-		return
+const pollBudget = 4 * time.Minute
+
+// Each source owns one worker, including its initial poll. Never start a
+// replacement for a stuck call: a deadline cannot preempt arbitrary Go code.
+func poll(ctx context.Context, name string, fetch func(context.Context), updates chan<- struct{}) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	started := metrics.PollStarted.WithLabelValues(name)
+	finished := metrics.PollFinished.WithLabelValues(name)
+	for ctx.Err() == nil {
+		started.SetToCurrentTime()
+		cycle, cancel := context.WithTimeout(ctx, pollBudget)
+		fetch(cycle)
+		cancel()
+		finished.SetToCurrentTime()
+		if ctx.Err() != nil {
+			return
+		}
+		select {
+		case updates <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
-	go func() {
-		evalCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		s.onDataUpdated(evalCtx)
-	}()
 }
 
 func (s *Scheduler) Run(ctx context.Context) {
@@ -106,15 +124,21 @@ func (s *Scheduler) Run(ctx context.Context) {
 		log.Printf("scheduler: startup bias stats refresh failed: %v", err)
 	}
 
-	// Initial ingestion on startup
-	s.ingestObservations()
-	s.ingestAirQuality()
+	updates := make(chan struct{}, 1)
+	var workers sync.WaitGroup
+	workers.Go(func() { poll(ctx, "observations", s.ingestObservations, updates) })
+	if s.airQualityClient != nil {
+		workers.Go(func() { poll(ctx, "air_quality", s.ingestAirQuality, updates) })
+	}
+	if s.emergencyClient != nil {
+		workers.Go(func() { poll(ctx, "emergency", s.ingestEmergency, updates) })
+	}
+	defer workers.Wait()
+
 	s.ingestForecasts()
 	s.ingestBOMHourlyForecasts()
 	s.ingestOpenMeteoForecasts()
-	s.ingestEmergency()
 	s.checkWeatherImage()
-	s.notifyDataUpdated(ctx)
 
 	// Set up cron scheduler for fixed-time forecast fetching
 	// Times are in Melbourne timezone (AEDT/AEST)
@@ -171,12 +195,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 		log.Println("scheduler: cron started (daily forecasts at 5am, 11am, 5pm, 11pm; Open-Meteo new runs checked at :20 Melbourne time)")
 	}
 
-	// Interval-based tickers for frequent polling
-	obsTicker := time.NewTicker(s.obsInterval)
-	emergencyTicker := time.NewTicker(5 * time.Minute)
-	imageTicker := time.NewTicker(1 * time.Hour)
-	defer obsTicker.Stop()
-	defer emergencyTicker.Stop()
+	imageTicker := time.NewTicker(time.Hour)
 	defer imageTicker.Stop()
 
 	for {
@@ -185,13 +204,12 @@ func (s *Scheduler) Run(ctx context.Context) {
 			log.Println("scheduler: shutting down")
 			s.cron.Stop()
 			return
-		case <-obsTicker.C:
-			s.ingestObservations()
-			s.ingestAirQuality()
-			s.notifyDataUpdated(ctx)
-		case <-emergencyTicker.C:
-			s.ingestEmergency()
-			s.notifyDataUpdated(ctx)
+		case <-updates:
+			if s.onDataUpdated != nil {
+				evalCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				s.onDataUpdated(evalCtx)
+				cancel()
+			}
 		case <-imageTicker.C:
 			s.checkWeatherImage()
 		}
@@ -435,12 +453,12 @@ func (s *Scheduler) checkWeatherImage() {
 	}()
 }
 
-func (s *Scheduler) ingestEmergency() {
+func (s *Scheduler) ingestEmergency(ctx context.Context) {
 	if s.emergencyClient == nil {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	feed, err := s.emergencyClient.Fetch(ctx)
@@ -490,12 +508,18 @@ func (s *Scheduler) ingestEmergency() {
 	}
 }
 
-func (s *Scheduler) ingestObservations() {
+func (s *Scheduler) ingestObservations(ctx context.Context) {
 	log.Println("scheduler: ingesting observations")
 	var pendingRain *models.Observation
 	for i, stationID := range s.stationIDs {
+		if ctx.Err() != nil {
+			return
+		}
 		studyPending := stationID == "IWANDI25" && slices.Contains(s.stationIDs[i+1:], "IWANDI23")
-		obs := s.ingestObservation(stationID, studyPending)
+		// Reserve time for later stations even when the primary is retrying.
+		stationCtx, cancel := context.WithTimeout(ctx, pollBudget/time.Duration(len(s.stationIDs)))
+		obs := s.ingestObservation(stationCtx, stationID, studyPending)
+		cancel()
 		if studyPending && obs != nil && obs.RainSource == bucketUnavailable {
 			pendingRain = obs
 		}
@@ -511,10 +535,10 @@ func (s *Scheduler) ingestObservations() {
 	}
 }
 
-func (s *Scheduler) ingestObservation(stationID string, studyPending bool) *models.Observation {
+func (s *Scheduler) ingestObservation(ctx context.Context, stationID string, studyPending bool) *models.Observation {
 	run, _ := s.store.StartIngestRun(models.SourceWU, "pws/observations/current", &stationID, nil)
 
-	obs, rawJSON, fetchResult, err := s.pws.FetchCurrent(stationID)
+	obs, rawJSON, fetchResult, err := s.pws.FetchCurrent(ctx, stationID)
 	applyFetchOutcome(run, fetchResult, err, false, "PWS "+stationID)
 	s.storeRawPayload(run, models.SourceWU, "pws/observations/current", &stationID, nil, rawJSON, "PWS "+stationID)
 
@@ -549,14 +573,14 @@ func (s *Scheduler) ingestObservation(stationID string, studyPending bool) *mode
 	return obs
 }
 
-func (s *Scheduler) ingestAirQuality() {
+func (s *Scheduler) ingestAirQuality(ctx context.Context) {
 	if s.airQualityClient == nil {
 		return
 	}
 
 	run, _ := s.store.StartIngestRun("ecowitt", "device/real_time", nil, nil)
 
-	reading, rawBody, fetchResult, err := s.airQualityClient.FetchCurrentAirQuality()
+	reading, rawBody, fetchResult, err := s.airQualityClient.FetchCurrentAirQuality(ctx)
 	applyFetchOutcome(run, ecowittFetchResult(fetchResult), err, false, "Ecowitt")
 	s.storeRawPayload(run, "ecowitt", "device/real_time", nil, nil, rawBody, "Ecowitt")
 
@@ -584,12 +608,13 @@ func (s *Scheduler) ingestAirQuality() {
 }
 
 func (s *Scheduler) IngestOnce() error {
-	s.ingestObservations()
-	s.ingestAirQuality()
+	ctx := context.Background()
+	s.ingestObservations(ctx)
+	s.ingestAirQuality(ctx)
 	s.ingestForecasts()
 	s.ingestBOMHourlyForecasts()
 	s.ingestOpenMeteoForecasts()
-	s.ingestEmergency()
+	s.ingestEmergency(ctx)
 	return nil
 }
 

@@ -6,6 +6,15 @@ import (
 )
 
 var (
+	PollStarted = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "wandiweather_poll_started_timestamp_seconds",
+		Help: "Start time of the latest live poll.",
+	}, []string{"source"})
+	PollFinished = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "wandiweather_poll_finished_timestamp_seconds",
+		Help: "End time of the latest completed live poll, including failures.",
+	}, []string{"source"})
+
 	PWSAPICallsTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "wandiweather_pws_api_calls_total",

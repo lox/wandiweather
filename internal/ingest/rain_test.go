@@ -81,7 +81,7 @@ func TestPrimaryBucketRain(t *testing.T) {
 	primary := func(when time.Time) models.Observation {
 		t.Helper()
 		feed.at = when
-		s.ingestObservations()
+		s.ingestObservations(t.Context())
 		got, err := st.GetLatestObservation("IWANDI25")
 		if err != nil || got == nil || !got.ObservedAt.Equal(when) || got.Temp.Float64 != 17 || got.UV.Float64 != 3 || !strings.Contains(got.RawJSON, `"temp":17,"precipTotal":2.31,"precipRate":0.61`) {
 			t.Fatalf("primary: %+v %v", got, err)

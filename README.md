@@ -111,6 +111,10 @@ All times are Melbourne time.
 | 6am | Daily summaries and temperature verification, including the hourly experiment |
 | 7:10am | Check WU rain after the 7am close and catch up on ungraded dates |
 
+Observations, air quality and VicEmergency each poll at startup and every five minutes. A slow poll never overlaps its next run. The four stations share a four-minute request budget in order, one minute each.
+
+On the private debug listener, compare `wandiweather_poll_started_timestamp_seconds` and `wandiweather_poll_finished_timestamp_seconds` by `source`. A newer start means the poll is still running. A finish includes failed attempts, so check `/data` for errors and `/health` for freshness.
+
 ## Web Routes
 
 | Route | Description |
@@ -119,7 +123,7 @@ All times are Melbourne time.
 | `/accuracy` | Forecast accuracy |
 | `/data` | Data collection and ingest health |
 | `/privacy`, `/support` | Privacy policy and support pages for the iOS app |
-| `/health`, `/metrics` | Health check and Prometheus metrics |
+| `/health` | Station and forecast freshness. Prometheus `/metrics` is on `--debug-addr` only. |
 | `/health/ecowitt` | Home Assistant feeds by station ID. Check each JSON `status` for `ok`, not just HTTP 200. |
 | `/api/current`, `/api/forecast`, `/api/hourly`, `/api/history`, `/api/stations`, `/api/air-quality` | JSON APIs |
 | `/api/widget` | Compact payload for the iOS app and widgets |

@@ -692,6 +692,15 @@ func TestIngestRun_GetRecentErrors(t *testing.T) {
 	if errors[0].ErrorMessage.String != "server error" {
 		t.Errorf("ErrorMessage = %q, want 'server error'", errors[0].ErrorMessage.String)
 	}
+
+	run.ErrorMessage.String = `Get "https://example.org/current?apiKey=private": timeout`
+	if err := store.CompleteIngestRun(run); err != nil {
+		t.Fatal(err)
+	}
+	public, err := store.GetRecentIngestErrorsForDisplay(1)
+	if err != nil || len(public) != 1 || public[0].ErrorMessage != "Request failed (URL withheld)" {
+		t.Fatalf("expected a public failure without the request URL, got %+v, %v", public, err)
+	}
 }
 
 func TestGetLatestObservation_NoData(t *testing.T) {
