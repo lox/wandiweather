@@ -266,7 +266,7 @@ func (p *PWS) fetchHistory(stationID, endpoint string) ([]models.Observation, er
 
 	var body []byte
 	operation := func() error {
-		resp, err := p.client.Get(url)
+		resp, err := httputil.Get(context.Background(), p.client, url)
 		if err != nil {
 			return fmt.Errorf("fetch history: %w", err)
 		}

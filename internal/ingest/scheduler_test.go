@@ -3,7 +3,9 @@ package ingest
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -79,6 +81,22 @@ func TestLivePollIsolation(t *testing.T) {
 		got, err := st.GetLatestObservation("IWANDI25")
 		if err != nil || got == nil || !got.ObservedAt.Equal(time.Now()) {
 			t.Fatalf("want a fresh reading after two ticks at %v, got %+v, err %v", time.Now(), got, err)
+		}
+	})
+}
+
+// Fetch errors reach the logs and the ingest audit, and WU takes its key in the URL.
+func TestConnectionErrorsOmitAPIKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: pollTransport(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("connection refused")
+		})}
+		_, _, _, forecastErr := (&ForecastClient{apiKey: "secret-key", client: client}).Fetch5Day()
+		_, historyErr := (&PWS{apiKey: "secret-key", client: client}).FetchHistory7Day("IWANDI25")
+		for name, err := range map[string]error{"forecast": forecastErr, "history": historyErr} {
+			if err == nil || !strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "secret-key") {
+				t.Errorf("%s: want the connection failure without the key, got %v", name, err)
+			}
 		}
 	})
 }

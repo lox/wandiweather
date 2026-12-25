@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -57,7 +58,7 @@ func (f *ForecastClient) Fetch5Day() ([]models.Forecast, string, *FetchResult, e
 	url := fmt.Sprintf("https://api.weather.com/v3/wx/forecast/daily/5day?geocode=%.4f,%.4f&format=json&units=m&language=en-AU&apiKey=%s", f.lat, f.lon, f.apiKey)
 	result := &FetchResult{}
 
-	resp, err := f.client.Get(url)
+	resp, err := httputil.Get(context.Background(), f.client, url)
 	if err != nil {
 		result.Error = fmt.Errorf("fetch forecast: %w", err)
 		return nil, "", result, result.Error
