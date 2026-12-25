@@ -1,6 +1,7 @@
 package ecowitt
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -109,7 +110,7 @@ func (c *Client) CurrentAirQuality() (*AirQualityReading, error) {
 		return &reading, nil
 	}
 
-	reading, _, _, err := c.FetchCurrentAirQuality()
+	reading, _, _, err := c.FetchCurrentAirQuality(context.Background())
 	if err != nil {
 		if c.cached != nil {
 			cached := *c.cached
@@ -162,14 +163,14 @@ type historyMeasurement struct {
 }
 
 // FetchCurrentAirQuality fetches the latest WH41 reading without using the in-memory cache.
-func (c *Client) FetchCurrentAirQuality() (*AirQualityReading, string, *FetchResult, error) {
+func (c *Client) FetchCurrentAirQuality(ctx context.Context) (*AirQualityReading, string, *FetchResult, error) {
 	params := url.Values{}
 	params.Set("application_key", c.appKey)
 	params.Set("api_key", c.apiKey)
 	params.Set("mac", c.mac)
 	params.Set("call_back", "all")
 
-	body, result, _, err := c.doAPIRequest("/real_time", params)
+	body, result, _, err := c.doAPIRequest(ctx, "/real_time", params)
 	if err != nil {
 		return nil, string(body), result, err
 	}
@@ -207,7 +208,7 @@ func (c *Client) FetchAirQualityHistory(start, end time.Time, cycleType string) 
 	params.Set("call_back", historyAirQualityCallbacks)
 	params.Set("cycle_type", cycleType)
 
-	body, result, _, err := c.doAPIRequest("/history", params)
+	body, result, _, err := c.doAPIRequest(context.Background(), "/history", params)
 	if err != nil {
 		return nil, string(body), result, err
 	}
@@ -227,12 +228,15 @@ func (c *Client) FetchAirQualityHistory(start, end time.Time, cycleType string) 
 	return readings, string(body), result, nil
 }
 
-func (c *Client) doRequest(path string, params url.Values) ([]byte, *FetchResult, error) {
+func (c *Client) doRequest(ctx context.Context, path string, params url.Values) ([]byte, *FetchResult, error) {
 	result := &FetchResult{}
-	c.waitForTurn()
+	if err := c.waitForTurn(ctx); err != nil {
+		result.Error = err
+		return nil, result, err
+	}
 
 	endpoint := c.baseURL + path + "?" + params.Encode()
-	resp, err := c.client.Get(endpoint)
+	resp, err := httputil.Get(ctx, c.client, endpoint)
 	if err != nil {
 		result.Error = err
 		return nil, result, err
@@ -256,14 +260,14 @@ func (c *Client) doRequest(path string, params url.Values) ([]byte, *FetchResult
 	return body, result, nil
 }
 
-func (c *Client) doAPIRequest(path string, params url.Values) ([]byte, *FetchResult, *apiEnvelope, error) {
+func (c *Client) doAPIRequest(ctx context.Context, path string, params url.Values) ([]byte, *FetchResult, *apiEnvelope, error) {
 	attempts := c.rateLimitRetryCount
 	if attempts < 1 {
 		attempts = 1
 	}
 
 	for attempt := 0; attempt < attempts; attempt++ {
-		body, result, err := c.doRequest(path, params)
+		body, result, err := c.doRequest(ctx, path, params)
 		if err != nil {
 			return body, result, nil, err
 		}
@@ -277,7 +281,12 @@ func (c *Client) doAPIRequest(path string, params url.Values) ([]byte, *FetchRes
 			return body, result, envelope, nil
 		}
 		if isRateLimitedAPIError(envelope.Code, envelope.Msg) && attempt < attempts-1 {
-			time.Sleep(c.rateLimitBackoff(attempt))
+			select {
+			case <-ctx.Done():
+				result.Error = ctx.Err()
+				return body, result, envelope, result.Error
+			case <-time.After(c.rateLimitBackoff(attempt)):
+			}
 			continue
 		}
 
@@ -299,9 +308,9 @@ func decodeAPIEnvelope(body []byte) (*apiEnvelope, error) {
 	return &envelope, nil
 }
 
-func (c *Client) waitForTurn() {
+func (c *Client) waitForTurn(ctx context.Context) error {
 	if c.minRequestInterval <= 0 {
-		return
+		return ctx.Err()
 	}
 
 	c.requestMu.Lock()
@@ -309,11 +318,16 @@ func (c *Client) waitForTurn() {
 
 	if !c.lastRequestAt.IsZero() {
 		if wait := time.Until(c.lastRequestAt.Add(c.minRequestInterval)); wait > 0 {
-			time.Sleep(wait)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+			}
 		}
 	}
 
 	c.lastRequestAt = time.Now()
+	return ctx.Err()
 }
 
 func (c *Client) rateLimitBackoff(attempt int) time.Duration {

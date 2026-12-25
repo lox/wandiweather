@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -74,7 +75,7 @@ type FetchResult struct {
 	ParseError   string // Description of parse errors (if any)
 }
 
-func (p *PWS) FetchCurrent(stationID string) (*models.Observation, string, *FetchResult, error) {
+func (p *PWS) FetchCurrent(ctx context.Context, stationID string) (*models.Observation, string, *FetchResult, error) {
 	url := fmt.Sprintf("https://api.weather.com/v2/pws/observations/current?stationId=%s&format=json&units=m&apiKey=%s", stationID, p.apiKey)
 	start := time.Now()
 	result := &FetchResult{}
@@ -82,7 +83,7 @@ func (p *PWS) FetchCurrent(stationID string) (*models.Observation, string, *Fetc
 	var body []byte
 	var lastStatus int
 	operation := func() error {
-		resp, err := p.client.Get(url)
+		resp, err := httputil.Get(ctx, p.client, url)
 		if err != nil {
 			return fmt.Errorf("fetch current: %w", err)
 		}
@@ -118,7 +119,7 @@ func (p *PWS) FetchCurrent(stationID string) (*models.Observation, string, *Fetc
 
 	bo := backoff.NewExponentialBackOff()
 	bo.MaxElapsedTime = 2 * time.Minute
-	if err := backoff.Retry(operation, bo); err != nil {
+	if err := backoff.Retry(operation, backoff.WithContext(bo, ctx)); err != nil {
 		result.HTTPStatus = lastStatus
 		result.Error = err
 		return nil, "", result, err

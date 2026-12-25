@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -183,6 +184,10 @@ func (s *Store) GetRecentIngestErrorsForDisplay(limit int) ([]RecentIngestError,
 			return nil, err
 		}
 		r.StartedAt = startedAt.Format("Jan 2 15:04")
+		// Older transport errors include the full request URL, including API keys.
+		if strings.Contains(r.ErrorMessage, "://") {
+			r.ErrorMessage = "Request failed (URL withheld)"
+		}
 		if len(r.ErrorMessage) > 200 {
 			r.ErrorMessage = r.ErrorMessage[:200] + "..."
 		}
