@@ -70,6 +70,7 @@ def canopy_stats():
     return np.stack([mean, cover, top]).astype(np.float32)
 
 
+@functools.cache
 def core_layers():
     import sentinel
 
