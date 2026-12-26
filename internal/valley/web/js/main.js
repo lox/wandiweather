@@ -110,7 +110,7 @@ async function boot() {
   const clouded = (p, state) => state.cover > 0.7 && viewer.dem.at(p.x, -p.north) + p.height > state.base - 40;
   const tell = (state) => {
     const live = timeline.at == null;
-    const now = live && data?.current.temp != null && Date.now() - Date.parse(data.updated_at) < STALE ? data.current : null;
+    const now = live && Date.now() - weather.last < STALE ? data.current : null;
     const temp = now ? now.temp : state.temp;
     say($('temp'), temp == null ? '' : `${Math.round(temp)}°`);
     say($('cond'), now ? data.condition.label : state.known ? state.label : '');
@@ -119,11 +119,11 @@ async function boot() {
     const air = temp == null ? [] : [speed ? `${from} ${speed} km/h` : 'Calm', `${Math.round(now?.humidity ?? state.humidity)}% humidity`];
     const rain = now ? now.precip_today > 0 && `${now.precip_today} mm today` : state.rain > 0.05 && `${state.rain.toFixed(1)} mm/h`;
     say($('detail'), [...air, rain].filter(Boolean).join(' · '));
-    const ago = data && Math.max(0, Math.round((Date.now() - Date.parse(data.updated_at)) / MINUTE));
+    const ago = Math.max(0, Math.round((Date.now() - weather.last) / MINUTE));
     let source = state.observed ? 'Recorded at the station' : 'Forecast';
     if (now) source = `Live from the station, ${ago < 1 ? 'just now' : `${ago} min ago`}`;
     else if (!state.known) source = live ? 'No live weather just now, so this is a fair day' : 'No weather on record for this time';
-    else if (live) source = `Forecast. The station went quiet at ${clock.format(Date.parse(data.updated_at))}`;
+    else if (live) source = `Forecast. The station ${weather.last > 0 ? `went quiet at ${clock.format(weather.last)}` : 'has been quiet all day'}`;
     if (timeline.shift) source += `, under the Sun of ${season.about.split(',')[0]}`;
     say($('source').lastChild, source);
     $('source').classList.toggle('live', Boolean(now) && !timeline.shift);

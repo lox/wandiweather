@@ -51,17 +51,13 @@ function windVector(speed, from) {
 }
 
 export class Weather {
-  constructor(data, now = Date.now()) {
+  constructor(data) {
     const readings = data.readings.map((r) => ({ ...r, ms: Date.parse(r.time) }));
     const hours = data.hours.map((h) => ({ ...h, ms: Date.parse(h.time) }));
     const past = data.past.map((h) => ({ ...h, ms: Date.parse(h.time) }));
     const track = (rows, value, reach) => new Track(rows.map((r) => [r.ms, value(r)]), reach);
     this.last = readings.length ? readings[readings.length - 1].ms : -Infinity;
     this.end = hours.length ? hours[hours.length - 1].ms : this.last;
-    // A reading the site still calls current holds until now. Its current temperature
-    // is no guide to that: once this station goes quiet, it comes from the others.
-    const fresh = now - this.last < STALE;
-    this.held = fresh ? Math.max(now, this.last) : this.last;
     this.haze = data.air_quality?.pm25 ?? 5; // µg/m³; country air when nobody is measuring
     this.inversion = data.inversion?.active ? data.inversion.strength : 0;
 
@@ -82,7 +78,7 @@ export class Weather {
       return Math.max(r.rain_rate ?? 0, before == null || r.rain_total == null || r.rain_total < before ? 0 : 2 * (r.rain_total - before));
     }, 40 * MINUTE);
     // From the last reading on, rain or no rain is the site's call, if it had that reading.
-    if (fresh && Date.parse(data.updated_at) >= this.last) seen.rain.points.push([this.last + 1, data.rain_rate]);
+    if (Date.now() - this.last < STALE && Date.parse(data.updated_at) >= this.last) seen.rain.points.push([this.last + 1, data.rain_rate]);
     // A trace spread over three hours is a passing shower somewhere, not drizzle all day.
     due.rain = track(hours, (h) => {
       const rate = (h.precip_max ?? 0) / (h.precip_window_hours || 1);
@@ -108,13 +104,15 @@ export class Weather {
     }), 2 * HOUR);
   }
 
-  // Readings up to now, then easing into the forecast until the last one is stale.
-  // Where there is no forecast, that one serves until then.
+  // Readings hold until now, then ease into the forecast by the time the last one
+  // is stale. Where there is no forecast, that one serves until then.
   value(key, ms, otherwise) {
-    const was = ms - this.last < STALE ? this.seen[key].at(Math.min(ms, this.last + 1)) : null;
+    const now = Date.now();
+    const end = this.last + STALE;
+    const was = ms < end ? this.seen[key].at(Math.min(ms, this.last + 1)) : null;
     const will = this.due[key].at(ms);
     if (was == null || will == null) return was ?? will ?? otherwise;
-    return lerp(was, will, smoothstep(this.held, this.last + STALE, ms));
+    return lerp(was, will, smoothstep(now < end ? Math.max(now, this.last) : this.last, end, ms));
   }
 
   // Cloud over the valley. The station's light sensor says how much of the last
