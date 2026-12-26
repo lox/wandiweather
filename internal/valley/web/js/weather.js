@@ -145,7 +145,8 @@ export class Weather {
   // The weather at an instant, with the Sun at a height in degrees.
   at(ms, sunAltitude) {
     const temp = this.value('temp', ms);
-    const spread = Math.max(0, (temp ?? 15) - this.value('dewpoint', ms, (temp ?? 15) - 6));
+    const dewpoint = this.value('dewpoint', ms);
+    const spread = Math.max(0, (temp ?? 15) - (dewpoint ?? (temp ?? 15) - 6));
     const wind = [this.value('wind0', ms, 0.7), this.value('wind1', ms, 0.7)];
     const speed = Math.hypot(...wind);
     const gust = Math.max(speed, this.value('wind_gust', ms, speed * 5.4) / 3.6);
@@ -167,7 +168,8 @@ export class Weather {
     // Fog wants still, saturated air under a low Sun.
     const calm = 1 - smoothstep(1.2, 3, speed);
     const low = 1 - smoothstep(7, 20, sunAltitude);
-    const observed = ms <= this.last + 30 * MINUTE;
+    const read = ms < this.last + STALE && this.seen.rain.at(Math.min(ms, this.last + 1)) != null; // every reading gives a rate
+    const observed = read && ms <= this.last + 30 * MINUTE;
     const fog = falling ? 0 : (observed ? 1 : 0.5) * smoothstep(1.3, 0.3, spread) * calm * low * (1 - 0.5 * smoothstep(0.8, 1, cover));
     // After rain, scraps of cloud hang on the wet hills.
     const scud = 0.2 * smoothstep(0.35, 0.8, wet) * smoothstep(3, 1, spread) * (1 - smoothstep(1, 4, rain));
@@ -176,8 +178,8 @@ export class Weather {
     const swell = ((1 - Math.min(humidity / 100, 0.96)) / 0.6) ** -0.45;
 
     return {
-      temp, humidity, rain, cover, gloom, wet, wind, speed, gust, observed,
-      known: this.value('rain', ms) != null, // every reading and forecast hour gives a rate, if only 0
+      rain, cover, gloom, wet, wind, speed, gust, observed,
+      held: read && this.due.rain.at(ms) == null, // on the last reading, for want of a forecast
       base: GROUND + lerp(settled, falling ? Math.min(rising, 900) : rising, day),
       thick: 420 + 420 * heap + 900 * clamp(gloom) * (1 - heap),
       heap,
@@ -187,7 +189,11 @@ export class Weather {
       fogDepth: fog >= scud ? 45 + 10 * Math.min(this.inversion, 7) : 170,
       fogTop: fog >= scud ? 620 : 900,
       haze: clamp(0.92 * this.haze * swell, 2, 160),
-      label: fog > 0.3 ? 'Valley Fog' : describe(rain, cover),
+      // In words and numbers, only what the data give: the scene has to assume the rest.
+      temp,
+      humidity: temp == null || dewpoint == null ? null : humidity,
+      wind_speed: this.value('wind0', ms) == null ? null : 3.6 * speed,
+      label: fog > 0.3 ? 'Valley Fog' : falling || trust || this.cover.at(ms) != null ? describe(rain, cover) : null,
     };
   }
 }
