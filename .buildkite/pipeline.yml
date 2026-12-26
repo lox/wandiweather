@@ -50,3 +50,17 @@ steps:
     concurrency: 1
     concurrency_group: wandiweather-ovh
     timeout_in_minutes: 25
+
+  # Opens or updates the pin pull request in lox/ops. It deploys nothing by itself.
+  # A Buildkite rule allows this only from main. A superseded build has no image, so its run fails harmlessly.
+  - trigger: ops-pins
+    label: ":pushpin: Propose the published build"
+    depends_on: ovh-publish
+    if: build.branch == "main" && build.pull_request.id == null && build.merge_queue.base_branch == null && build.tag == null
+    async: true
+    build:
+      branch: main
+      message: "Propose WandiWeather build ${BUILDKITE_BUILD_NUMBER}"
+      env:
+        APP: wandiweather
+        BUILD: "${BUILDKITE_BUILD_NUMBER}"

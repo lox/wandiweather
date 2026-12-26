@@ -177,4 +177,5 @@ Buildkite publishes signed images from `main` to the private OVH registry. A suc
 
 - Pull requests run `go test -trimpath -vet=all ./...` and `staticcheck ./...` concurrently, and verify the `linux/amd64` Docker image build when image-relevant files change.
 - After checks pass, `ovh-publish` builds linux/amd64, skips superseded revisions, signs with AWS KMS and publishes over Tailscale using short-lived Buildkite identities. The node verifies the signature and replaces the single SQLite writer.
+- After publishing, the build starts `ops-pins`, which opens a pull request in `lox/ops` to pin that image. That is a trial of the next delivery path. The node does not wait for it.
 - The Dockerfile is a multi-stage Go build (`golang:1.25.5-bookworm` -> `debian:bookworm-slim`).
