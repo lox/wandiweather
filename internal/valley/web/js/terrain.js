@@ -1,0 +1,146 @@
+// The ground, from the grass at your feet to the ranges 120 km away: a
+// quadtree of grid patches displaced by the elevation model.
+import { THREE, dataTexture, draw, pass, target, unbounded, uniform, vec4 } from './gpu.js';
+import { clamp } from './maths.js';
+import { HEIGHT_GLSL } from './dem.js';
+import { EARTH_RADIUS } from './frame.js';
+
+const REACH = 124; // metres from the eye before the smallest patches, 32 m across, give way
+const DEPTH = 13; // 32 m << 13 covers the far elevation grid
+
+export class Terrain {
+  constructor(renderer, dem, half) {
+    this.renderer = renderer;
+    this.dem = dem;
+    const grid = (g) => vec4(g.x0, g.z0, g.cell, 0);
+    const tex = (name) => dataTexture(half[name], dem[name].width, dem[name].height, { format: THREE.RGFormat, type: THREE.HalfFloatType, filter: THREE.NearestFilter });
+    this.demUniforms = {
+      uDemCore: uniform(tex('core')), uDemMid: uniform(tex('mid')), uDemFar: uniform(tex('far')),
+      uCoreGrid: uniform(grid(dem.core)), uMidGrid: uniform(grid(dem.mid)), uFarGrid: uniform(grid(dem.far)),
+    };
+    this.bounds = new Map();
+    this.normals();
+  }
+
+  // Slopes baked at each grid's own resolution, with mipmaps for the distance.
+  normals() {
+    const material = pass({
+      uniforms: { ...this.demUniforms, uGrid: uniform(vec4()) },
+      fragment: `${HEIGHT_GLSL}
+uniform vec4 uGrid;
+out vec4 o;
+void main() {
+  vec2 xz = uGrid.xy + gl_FragCoord.xy * uGrid.z;
+  vec2 e = vec2(uGrid.z * 0.5, 0.0);
+  float dx = demHeight(xz + e.xy) - demHeight(xz - e.xy), dz = demHeight(xz + e.yx) - demHeight(xz - e.yx);
+  o = vec4(normalize(vec3(-dx, uGrid.z, -dz)).xz, 0.0, 1.0);
+}`,
+    });
+    this.normalUniforms = {};
+    for (const [name, key, w, h] of [['core', 'uNormalCore', 1024, 1792], ['mid', 'uNormalMid', 1536, 1536], ['far', 'uNormalFar', 1024, 1024]]) {
+      const rt = target(w, h, { format: THREE.RGFormat, mips: true });
+      rt.texture.anisotropy = 4;
+      const g = this.dem[name];
+      material.uniforms.uGrid.value.set(g.x0, g.z0, g.cell, 0);
+      draw(this.renderer, material, rt);
+      this.normalUniforms[key] = uniform(rt.texture);
+    }
+    material.dispose();
+  }
+
+  mesh(material, patch = 32) {
+    const geometry = unbounded(new THREE.InstancedBufferGeometry());
+    const n = patch + 1;
+    const position = new Float32Array(n * n * 3);
+    for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++, k += 3) position.set([i / patch, j / patch, 0], k);
+    const index = [];
+    for (let j = 0; j < patch; j++) {
+      for (let i = 0; i < patch; i++) {
+        const a = j * n + i;
+        // Alternate diagonals so ridges are not sheared one way.
+        if ((i + j) & 1) index.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
+        else index.push(a, a + n, a + n + 1, a, a + n + 1, a + 1);
+      }
+    }
+    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+    geometry.setIndex(index);
+    this.nodes = new THREE.InstancedBufferAttribute(new Float32Array(4 * 2048), 4);
+    this.nodes.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('node', this.nodes);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    this.object = mesh;
+    return mesh;
+  }
+
+  // Lowest and highest ground in a patch, with room for trees above.
+  heightRange(x, z, size, level) {
+    const key = ((level * 8192 + Math.round((x + 131072) / size)) * 8192) + Math.round((z + 131072) / size);
+    let r = this.bounds.get(key);
+    if (!r) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let j = 0; j <= 4; j++) {
+        for (let i = 0; i <= 4; i++) {
+          const h = this.dem.at(clamp(x + (size * i) / 4, -122000, 122000), clamp(z + (size * j) / 4, -121000, 123000));
+          lo = Math.min(lo, h);
+          hi = Math.max(hi, h);
+        }
+      }
+      const slack = Math.min(400, size * 0.25);
+      r = [lo - slack, hi + slack + 45];
+      if (this.bounds.size > 40000) this.bounds.clear();
+      this.bounds.set(key, r);
+    }
+    return r;
+  }
+
+  // Chooses patches for the eye. clearance is the eye's height above the ground.
+  select(eye, clearance, frustum) {
+    const out = this.nodes.array;
+    let count = 0;
+    const box = new THREE.Box3();
+    const c2 = clearance * clearance;
+    const visit = (x, z, size, level) => {
+      const dx = Math.max(x - eye.x, 0, eye.x - x - size);
+      const dz = Math.max(z - eye.z, 0, eye.z - z - size);
+      const near2 = dx * dx + dz * dz + c2;
+      const [lo, hi] = this.heightRange(x, z, size, level);
+      const drop = (Math.hypot(dx, dz) + size) ** 2 / (2 * EARTH_RADIUS);
+      box.min.set(x - eye.x, lo - eye.y - drop, z - eye.z);
+      box.max.set(x + size - eye.x, hi - eye.y, z + size - eye.z);
+      if (!frustum.intersectsBox(box)) return;
+      const finer = REACH * 2 ** (level - 1);
+      if (level > 0 && near2 < finer * finer) {
+        const half = size / 2;
+        // Nearest first, so the depth test rejects hidden ground early.
+        const right = eye.x > x + half ? 1 : 0;
+        const down = eye.z > z + half ? 1 : 0;
+        for (const [i, j] of [[right, down], [1 - right, down], [right, 1 - down], [1 - right, 1 - down]]) visit(x + i * half, z + j * half, half, level - 1);
+      } else if (count < 2048) {
+        out.set([x, z, size, REACH * 2 ** level], 4 * count++);
+      }
+    };
+    visit(-131072, -131072, 262144, DEPTH);
+    this.nodes.clearUpdateRanges();
+    this.nodes.addUpdateRange(0, 4 * count);
+    this.nodes.needsUpdate = true;
+    this.object.geometry.instanceCount = count;
+    return count;
+  }
+}
+
+// Places a patch vertex, sliding it onto the coarser grid before the patch
+// hands over to the next level so there are no seams or pops. Finer patches can
+// reach 0.865 of the way out, and must find these vertices where they left them.
+export const PATCH_GLSL = /* glsl */ `
+in vec3 position;
+in vec4 node; // x, z, size, reach
+uniform float uClearance;
+float eyeDistance(vec2 xz) { return length(vec3(xz - uCamera.xz, uClearance)); }
+vec2 patchVertex(float patchCells) {
+  vec2 g = position.xy * patchCells;
+  g -= fract(g * 0.5) * 2.0 * smoothstep(0.87, 1.0, eyeDistance(node.xy + position.xy * node.z) / node.w);
+  return node.xy + g * node.z / patchCells;
+}
+`;

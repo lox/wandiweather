@@ -1,0 +1,239 @@
+// Boots the valley, ties the page to it and runs the frame loop.
+import { Viewer } from './viewer.js';
+import { Explorer } from './explore.js';
+import { STALE, Weather } from './weather.js';
+import { Timeline } from './timeline.js';
+import { Labels } from './labels.js';
+import { Quality } from './quality.js';
+import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
+
+const MINUTE = 60e3;
+const REFRESH = 5 * MINUTE; // the station reports every five minutes
+const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+const DEG = 180 / Math.PI;
+
+const $ = (id) => document.getElementById(id);
+const say = (node, text) => {
+  if (node.textContent !== text) node.textContent = text;
+};
+const press = (node, on) => node.setAttribute('aria-pressed', on);
+const compass = (degrees) => COMPASS[Math.round((((degrees % 360) + 360) % 360) / 22.5) % 16];
+const clock = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne', hour: 'numeric', minute: '2-digit' });
+
+const canvas = $('view');
+const cover = $('cover');
+const panels = [...document.querySelectorAll('.now, .top > *, .deck > *')];
+
+// A dialog that also closes on a click beside it.
+function opens(button, dialog) {
+  button.addEventListener('click', () => dialog.showModal());
+  dialog.addEventListener('click', (e) => e.target === dialog && dialog.close());
+}
+
+function choices(list, items, choose) {
+  list.append(...items.map((item) => {
+    const button = document.createElement('button');
+    button.append(item.name, Object.assign(document.createElement('small'), { textContent: item.about ?? '' }));
+    button.addEventListener('click', () => {
+      list.closest('dialog').close();
+      choose(item);
+    });
+    const row = document.createElement('li');
+    row.append(button);
+    return row;
+  }));
+}
+
+async function boot() {
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const viewer = new Viewer(canvas, new URL('../model', import.meta.url).href, touch);
+  window.valley = viewer; // for the console and for automated captures
+  canvas.addEventListener('webglcontextlost', () => fail('The drawing stopped. Reload the page to carry on.'));
+  // Browsers keep a page you leave, and all its graphics memory, for the back
+  // button. This one holds too much for that, so it lets go and starts afresh.
+  addEventListener('pagehide', () => viewer.renderer.forceContextLoss());
+  addEventListener('pageshow', (e) => e.persisted && location.reload());
+
+  // The address holds the view, so a reload or a shared link comes back to it.
+  const [x, north, height, bearing, tilt] = location.hash.slice(1).split(',').map(Number);
+  const linked = [x, north, height, bearing, tilt].every(Number.isFinite);
+  const start = linked ? { x, north, height, bearing, tilt } : START;
+  viewer.camera.position.set(start.x, 0, -start.north); // trees nearest here arrive first
+
+  let data = null; // the last good answer from /api/valley
+  let asked = 0;
+  let weather = new Weather({ readings: [], hours: [], past: [], current: {}, rain_rate: 0 });
+  let timeline = null;
+  let labels = null;
+  const place = () => data?.stations.forEach((s) => labels.put(s.id, {
+    name: s.temp == null ? '–' : `${Math.round(s.temp)}°`, detail: s.name.replace(/ \(.*\)/, ''),
+    ...viewer.toWorld(s.lat, s.lon), lift: 16, reach: 16000, station: true,
+  }));
+  const refresh = async () => {
+    asked = Date.now();
+    try {
+      const response = await fetch('/api/valley', { signal: AbortSignal.timeout(20e3) });
+      if (!response.ok) throw new Error(`/api/valley answered ${response.status}`);
+      data = await response.json();
+      weather = new Weather(data);
+      timeline?.setWeather(weather);
+      if (labels) place();
+    } catch (error) {
+      console.warn(error); // carry on with what there is; the page says how old it is
+    }
+  };
+  const first = refresh();
+  await viewer.load((share) => { $('progress').value = share; });
+
+  timeline = new Timeline({ input: $('when'), strip: $('strip'), clock: $('clock'), play: $('play'), live: $('live') }, viewer.sky.ephemeris);
+  labels = new Labels($('labels'), viewer);
+  const explorer = new Explorer(viewer, canvas);
+  const quality = new Quality(viewer);
+  viewer.stand(start.x, -start.north, start.height, start.bearing, start.tilt);
+  explorer.mode = start.height > 4 ? 'fly' : 'walk';
+
+  const reach = { peak: 14000, village: 12000, place: 2500 };
+  for (const p of viewer.places) labels.put(p.n, { name: p.n, detail: p.k === 'peak' ? `${p.z} m` : '', x: p.x, z: -p.y, lift: p.k === 'village' ? 40 : 14, reach: reach[p.k] });
+  for (const p of SUMMITS) labels.put(p.n, { name: p.n, detail: `${p.z} m`, x: p.x, z: -p.y, lift: 30, reach: 60000 });
+
+  // The scene at a moment, and the words for it.
+  const show = () => {
+    const ms = timeline.time;
+    const date = timeline.date(ms);
+    const state = weather.at(ms, viewer.sky.ephemeris.sun(date).altitude);
+    viewer.time = date;
+    viewer.pace = timeline.playing ? 40 : 1;
+    viewer.setWeather(state);
+    return state;
+  };
+  // Is there nothing to see from a point but the inside of a cloud?
+  const clouded = (p, state) => state.cover > 0.7 && viewer.dem.at(p.x, -p.north) + p.height > state.base - 40;
+  const tell = (state) => {
+    const live = timeline.at == null;
+    const now = live && Date.now() - weather.last < STALE ? data.current : null;
+    const temp = now ? now.temp : state.temp;
+    say($('temp'), temp == null ? '' : `${Math.round(temp)}°`);
+    say($('cond'), now ? data.condition.label : state.known ? state.label : '');
+    const speed = Math.round(now?.wind_speed ?? state.speed * 3.6);
+    const from = now?.wind_dir ?? compass(Math.atan2(-state.wind[0], state.wind[1]) * DEG);
+    const air = temp == null ? [] : [speed ? `${from} ${speed} km/h` : 'Calm', `${Math.round(now?.humidity ?? state.humidity)}% humidity`];
+    const rain = now ? now.precip_today > 0 && `${now.precip_today} mm today` : state.rain > 0.05 && `${state.rain.toFixed(1)} mm/h`;
+    say($('detail'), [...air, rain].filter(Boolean).join(' · '));
+    const ago = Math.max(0, Math.round((Date.now() - weather.last) / MINUTE));
+    let source = state.observed ? 'Recorded at the station' : 'Forecast';
+    if (now) source = `Live from the station, ${ago < 1 ? 'just now' : `${ago} min ago`}`;
+    else if (!state.known) source = live ? 'No live weather just now, so this is a fair day' : 'No weather on record for this time';
+    else if (live) source = `Forecast. The station ${weather.last > 0 ? `went quiet at ${clock.format(weather.last)}` : 'has been quiet all day'}`;
+    if (timeline.shift) source += `, under the Sun of ${season.about.split(',')[0]}`;
+    say($('source').lastChild, source);
+    $('source').classList.toggle('live', Boolean(now) && !timeline.shift);
+    labels.keepOff = panels.map((panel) => panel.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]);
+    const { position } = viewer.camera;
+    say($('facing'), `Facing ${compass(viewer.yaw * DEG)}`);
+    say($('height'), explorer.mode === 'walk' ? `${Math.round(position.y - viewer.clearance)} m above sea` : `${Math.round(viewer.clearance)} m up`);
+    $('dial').lastElementChild.setAttribute('transform', `rotate(${(-viewer.yaw * DEG).toFixed(1)} 17 17)`);
+  };
+
+  // Getting about.
+  const modes = () => ['walk', 'fly'].forEach((m) => press($(m), explorer.mode === m));
+  modes();
+  explorer.addEventListener('mode', modes);
+  $('walk').addEventListener('click', () => explorer.mode !== 'walk' && explorer.land());
+  $('fly').addEventListener('click', () => explorer.mode !== 'fly' && explorer.takeOff());
+  $('tour').addEventListener('click', () => {
+    if (explorer.stops) return explorer.leave();
+    const state = show();
+    explorer.tour(TOUR.filter((p) => !clouded(p, state)).map(view));
+    press($('tour'), true);
+  });
+  explorer.addEventListener('leave', () => press($('tour'), false));
+  explorer.addEventListener('stick', ({ detail }) => {
+    const stick = $('stick');
+    stick.hidden = !detail;
+    if (!detail) return;
+    stick.style.left = `${detail.x0}px`;
+    stick.style.top = `${detail.y0}px`;
+    stick.firstChild.style.transform = `translate(${32 * (detail.dx ?? 0)}px, ${32 * (detail.dy ?? 0)}px)`;
+  });
+
+  // Places, seasons, names, help and detail.
+  opens($('open-places'), $('places'));
+  choices($('place-list'), PLACES, (p) => {
+    explorer.leave();
+    explorer.glide(view(p));
+    canvas.focus();
+  });
+  let season = SEASONS[0];
+  opens($('open-seasons'), $('seasons'));
+  choices($('season-list'), SEASONS, (s) => {
+    season = s;
+    press($('open-seasons'), Boolean(s.day));
+    timeline.setSeason(s.day);
+    viewer.setSeason(timeline.date(timeline.time));
+  });
+  $('names').addEventListener('click', () => {
+    labels.shown = !labels.shown;
+    press($('names'), labels.shown);
+  });
+  $('keys-touch').hidden = !touch;
+  $('keys-mouse').hidden = touch;
+  opens($('open-help'), $('help'));
+  const tiers = [...$('detail-choice').children];
+  const detail = () => tiers.forEach((b) => press(b, b.dataset.tier === quality.choice));
+  tiers.forEach((b) => b.addEventListener('click', () => {
+    quality.choose(b.dataset.tier);
+    detail();
+  }));
+
+  await first;
+  timeline.setWeather(weather);
+  place();
+  viewer.setSeason(timeline.time);
+  setInterval(() => document.hidden || refresh(), REFRESH);
+  document.addEventListener('visibilitychange', () => document.hidden || (Date.now() - asked > REFRESH && refresh()));
+  if (new URLSearchParams(location.search).has('still')) return; // captures draw their own frames
+
+  // Draw behind the cover until the shaders are built and the nearest trees are in.
+  $('progress').value = 0.85;
+  if (!linked && clouded(START, show())) viewer.stand(LOW_START.x, -LOW_START.north, LOW_START.height, LOW_START.bearing, LOW_START.tilt);
+  show();
+  viewer.render(0);
+  await viewer.sky.ready;
+  await Promise.race([viewer.planted, new Promise((done) => setTimeout(done, 6000))]);
+  $('progress').value = 1;
+  quality.start();
+  detail();
+
+  let last = performance.now();
+  let told = 0;
+  const loop = (now) => {
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    timeline.tick(dt);
+    explorer.update(dt);
+    const state = show();
+    viewer.render(dt);
+    labels.update();
+    quality.watch(dt);
+    if (now - told < 100) return;
+    told = now;
+    tell(state);
+  };
+  requestAnimationFrame(loop);
+  setTimeout(() => cover.classList.add('done'), 400); // let the eye settle first
+
+  let kept = '';
+  setInterval(() => {
+    const { position } = viewer.camera;
+    const here = [position.x, -position.z, viewer.clearance, (((viewer.yaw * DEG) % 360) + 360) % 360, viewer.pitch * DEG].map((v, i) => Number(v.toFixed(i === 2 ? 1 : 0))).join(',');
+    if (here !== kept) history.replaceState(null, '', `#${here}`);
+    kept = here;
+  }, 1500);
+  addEventListener('hashchange', () => location.reload()); // a link to another view, opened here
+}
+
+const painting = $('painting');
+painting.addEventListener('load', () => painting.classList.add('loaded'));
+painting.src = `/weather-image?format=jpg&w=1024${innerHeight > innerWidth ? '&shape=portrait' : ''}`;
+await boot(); // index.html hears of any failure

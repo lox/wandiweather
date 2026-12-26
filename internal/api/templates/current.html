@@ -38,6 +38,7 @@
         {{if and .TodayStats .TodayStats.MinTempValid .TodayStats.MaxTempValid}}
         <span class="pill">So far <span {{if .TodayStats.MinTempTime}}title="at {{.TodayStats.MinTempTime}}"{{end}}>{{printf "%.0f" .TodayStats.MinTemp}}°</span>–<span {{if .TodayStats.MaxTempTime}}title="at {{.TodayStats.MaxTempTime}}"{{end}}>{{printf "%.0f" .TodayStats.MaxTemp}}°</span>{{if .TodayStats.HasWind}} · {{if gt .TodayStats.MaxGust .TodayStats.MaxWind}}{{printf "%.0f" .TodayStats.MaxGust}}{{else}}{{printf "%.0f" .TodayStats.MaxWind}}{{end}} km/h{{end}}{{if .TodayStats.HasRain}} · {{printf "%.1f" .TodayStats.RainTotal}} mm{{end}}</span>
         {{end}}
+        <a class="pill" href="/valley"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 19L9 7.5l4 7 2.5-4 6 8.5z"/></svg>See the valley in 3D ›</a>
     </div>
 </section>
 

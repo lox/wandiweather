@@ -5,6 +5,7 @@ import (
 	"html"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,9 @@ func TestRainBetweenGaugeTips(t *testing.T) {
 		}
 		label := field(w, "condition", "label")
 		t.Logf("%s: %v, is_raining=%v, %s", age, label, field(w, "current", "is_raining"), headline)
+		if falling := field(getJSON(t, s, "/api/valley"), "rain_rate"); (falling == 0.4) != wet || (falling == 0.0) == wet {
+			t.Errorf("the 3D valley draws %v mm/h, want wet=%t at 0.4 mm/h", falling, wet)
+		}
 		if (label == "Light Rain") != wet || field(w, "current", "is_raining") != wet || headline != want || field(w, "current", "precip_rate") != nil {
 			t.Errorf("want wet=%t, no instantaneous rate and %q", wet, want)
 		}
@@ -63,8 +67,8 @@ var knownDivergences = map[string]string{}
 // TestSurfacesAgree checks that every surface showing the same fact shows the
 // same value: today's high and low on the Today card (/api/current), the
 // widget's today and its 5-day Today row; the condition key, label and banner
-// key; and, once the Today card switches to tonight, tonight's low against
-// tomorrow's low in the outlook.
+// key; the weather of now in the 3D valley; and, once the Today card switches
+// to tonight, tonight's low against tomorrow's low in the outlook.
 func TestSurfacesAgree(t *testing.T) {
 	t.Parallel()
 	loc, err := time.LoadLocation("Australia/Melbourne")
@@ -148,7 +152,15 @@ func checkSurfacesAgree(t *testing.T, srv *Server, scenarioName string) {
 		fail("hero_label", "hero doesn't show the widget label %q", label)
 	}
 
-	for _, check := range []string{"today_high", "today_low", "tonight_low", "banner_key", "scheduler_key", "hero_label"} {
+	// The 3D valley is drawn under the widget's weather.
+	valley := getJSON(t, srv, "/api/valley")
+	for _, key := range []string{"condition", "current", "inversion"} {
+		if v, w := field(valley, key), field(widget, key); !reflect.DeepEqual(v, w) {
+			fail("valley_"+key, "valley %v, widget %v", v, w)
+		}
+	}
+
+	for _, check := range []string{"today_high", "today_low", "tonight_low", "banner_key", "scheduler_key", "hero_label", "valley_condition", "valley_current", "valley_inversion"} {
 		why, known := knownDivergences[scenarioName+"/"+check]
 		msg, failed := failures[check]
 		switch {

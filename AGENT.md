@@ -45,8 +45,11 @@ Use `checking-production` for alerts and stale data. After Buildkite publishes a
 - `internal/store/ingest.go` - Ingest audit trail (`ingest_runs` table)
 - `internal/store/raw_payloads.go` - Raw API response storage
 - `internal/models/` - Data structures
+- `internal/valley/` - 3D valley at `/valley`: embedded ES modules (`web/js`) and generated model data (`web/model`, never edit by hand)
+- `tools/valley/` - Python pipeline that builds that model data
 - `ios/` - SwiftUI app, WidgetKit widgets, Live Activities (XcodeGen `project.yml`)
 - `docs/FORECASTS.md` - Forecast sources, precedence, and corrections
+- `docs/VALLEY.md` - 3D valley sources, what is real, weather rules, rebuilding
 - `docs/plans/` - Active implementation plans
 - `docs/pws/` - Weather Underground API reference
 
@@ -70,6 +73,7 @@ Each concept is computed in one place; every surface (web page, `/api/*`, widget
 | Push-start identity and token rotation | `internal/store/push.go` matches the reservation's `started_at` to the instance ID in ActivityKit attributes. Preserve kind-only callbacks from older builds. |
 | Accuracy log of the displayed forecast | `Server.logDisplayedForecast` in `internal/api/current_data.go` |
 | Daily UV | `internal/forecast/uv.go`, `dayUV` in `internal/api/forecast_sources.go` |
+| Weather in the 3D valley | `internal/api/valley_data.go` passes on the widget's condition, current and hours. `internal/valley/web/js/weather.js` turns them into sky, cloud, fog and rain. |
 
 `/api/widget` is a public contract (installed iOS builds, Home Assistant): add fields, never rename, remove or retype them.
 

@@ -5,3 +5,4 @@ mise.local.toml
 .amp/portals/*
 xcuserdata/
 DerivedData/
+__pycache__/

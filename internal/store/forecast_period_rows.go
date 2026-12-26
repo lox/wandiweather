@@ -358,6 +358,36 @@ func (s *Store) GetLatestForecastPeriodsForLocation(source, locationID, period s
 	return scanForecastPeriods(rows)
 }
 
+// CloudCover returns a source's hourly cloud cover (%) at Wandiligong for hours
+// starting in [start, end), each from the latest run that covers it. The latest
+// run alone covers only the last few hours of the past.
+func (s *Store) CloudCover(source string, start, end time.Time) (map[time.Time]float64, error) {
+	rows, err := s.db.Query(`
+		SELECT p.period_start, c.value
+		FROM forecast_periods p JOIN forecast_components c
+		  ON c.forecast_period_id = p.id AND c.metric = ? AND c.value IS NOT NULL
+		WHERE p.source = ? AND p.period = 'hourly' AND p.location_id = ?
+		  AND p.fetched_at >= ? AND p.fetched_at < ?
+		  AND p.period_start >= ? AND p.period_start < ?
+		ORDER BY p.fetched_at
+	`, models.ForecastMetricCloudCover, source, models.LocationWandiligong,
+		start.Add(-24*time.Hour).UTC(), end.UTC(), start.UTC(), end.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cover := make(map[time.Time]float64)
+	for rows.Next() {
+		var hour time.Time
+		var pct float64
+		if err := rows.Scan(&hour, &pct); err != nil {
+			return nil, err
+		}
+		cover[hour.UTC()] = pct
+	}
+	return cover, rows.Err()
+}
+
 type forecastPeriodRows interface {
 	Next() bool
 	Scan(dest ...any) error
