@@ -80,13 +80,14 @@ export function* orchardRows(orchard, gap) {
 }
 
 // Looks up the line whose edge lies nearest a point, if any is within pad of it.
-// Lines are given as [points, half width, heights, surface].
-export function nearLine(lines, pad) {
+// Lines are given as [points, half width, heights, surface], and end round, or
+// square as a ribbon does.
+export function nearLine(lines, pad, square = false) {
   const cells = new Map();
   for (const [p, half, y, surface] of lines) {
     const reach = half + pad;
     for (let i = 2; i < p.length; i += 2) {
-      const s = [p[i - 2], p[i - 1], p[i], p[i + 1], half, y ? y[i / 2 - 1] : 0, y ? y[i / 2] : 0, surface];
+      const s = [p[i - 2], p[i - 1], p[i], p[i + 1], half, y ? y[i / 2 - 1] : 0, y ? y[i / 2] : 0, surface, square && i === 2, square && i === p.length - 2];
       for (let x = Math.floor((Math.min(s[0], s[2]) - reach) / 32); x <= Math.floor((Math.max(s[0], s[2]) + reach) / 32); x++) {
         for (let z = Math.floor((Math.min(s[1], s[3]) - reach) / 32); z <= Math.floor((Math.max(s[1], s[3]) + reach) / 32); z++) {
           const key = x * 4096 + z;
@@ -99,10 +100,12 @@ export function nearLine(lines, pad) {
   return (x, z) => {
     let best = null;
     let edge = pad;
-    for (const [x0, z0, x1, z1, half, y0, y1, surface] of cells.get(Math.floor(x / 32) * 4096 + Math.floor(z / 32)) || []) {
+    for (const [x0, z0, x1, z1, half, y0, y1, surface, first, last] of cells.get(Math.floor(x / 32) * 4096 + Math.floor(z / 32)) || []) {
       const dx = x1 - x0;
       const dz = z1 - z0;
-      const t = Math.min(1, Math.max(0, ((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1)));
+      const along = ((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1);
+      if ((first && along < 0) || (last && along > 1)) continue;
+      const t = Math.min(1, Math.max(0, along));
       const d = Math.hypot(x - x0 - dx * t, z - z0 - dz * t);
       if (d - half >= edge) continue;
       edge = d - half;
@@ -115,8 +118,8 @@ export function nearLine(lines, pad) {
 // The ground as creeks and roads leave it, cut as RIBBON_FRAGMENT cuts it: its height,
 // and how far the point is from the nearest water's edge.
 export function banks(features, dem) {
-  const creeks = nearLine(features.creeks.map((c) => [worldLine(c.p), c.w / 20, decodeLine(c.z, 1)]), 3.4);
-  const roads = nearLine(features.roads.map((r) => [worldLine(r.p), r.w / 20, decodeLine(r.z, 1), r.s]), 3.9);
+  const creeks = nearLine(features.creeks.map((c) => [worldLine(c.p), c.w / 20, decodeLine(c.z, 1)]), 3.4, true);
+  const roads = nearLine(features.roads.map((r) => [worldLine(r.p), r.w / 20, decodeLine(r.z, 1), r.s]), 3.9, true);
   return (x, z) => {
     let y = dem.at(x, z);
     const c = creeks(x, z);
