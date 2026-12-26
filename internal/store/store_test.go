@@ -30,6 +30,42 @@ func setupTestStore(t *testing.T) *Store {
 	return store
 }
 
+func TestActiveAlertsKeepLatestBOMBulletin(t *testing.T) {
+	s := setupTestStore(t)
+	now := time.Now().UTC()
+	for _, a := range []emergency.Alert{
+		{ID: "IDV21037/old", Category: "Met", Status: "Warning"}, // Issue time missing on first poll.
+		{ID: "IDV21037/new", Category: "Met", Status: "Warning", Name: "Severe Weather Warning for DAMAGING WINDS", Location: "North East", Created: now, Distance: 10, URL: "latest"},
+		{ID: "IDV21037/old", Category: "Met", Status: "Warning", Name: "Severe Weather Warning for DAMAGING WINDS and HEAVY RAINFALL", Location: "East Gippsland and North East", Created: now.Add(-time.Hour), Distance: 4},
+		{ID: "IDV21037/new", Category: "Met", Status: "Warning", Name: "Severe Weather Warning for DAMAGING WINDS"}, // Don't erase the known issue time.
+		{ID: "IDV20600/east", Category: "Met", Status: "Warning", Name: "Strong Wind Warning", Location: "East", Created: now},
+		{ID: "IDV20600/west", Category: "Met", Status: "Warning", Name: "Strong Wind Warning", Location: "West", Created: now.Add(-time.Hour)},
+		{ID: "IDV20600/previous", Category: "Met", Status: "Warning", Name: "Strong Wind Warning", Location: "East", Created: now.Add(-time.Hour)},
+		{ID: "fire/1", Name: "Watch and Act", Location: "Bright", Created: now},
+		{ID: "fire/2", Name: "Watch and Act", Location: "Bright", Created: now.Add(-time.Hour)},
+	} {
+		if err := s.UpsertAlert(a, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alerts, err := s.GetActiveAlerts(30 * time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, a := range alerts {
+		got[a.ID] = a.URL
+	}
+	if len(alerts) != 5 || got["IDV21037/new"] != "latest" {
+		t.Fatalf("active alerts: %v", got)
+	}
+	for _, id := range []string{"IDV20600/east", "IDV20600/west", "fire/1", "fire/2"} {
+		if _, ok := got[id]; !ok {
+			t.Fatalf("missing %s: %v", id, got)
+		}
+	}
+}
+
 func applyMigrationForTest(t *testing.T, store *Store, m migration, description string) {
 	t.Helper()
 

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"time"
 
 	"github.com/lox/wandiweather/internal/emergency"
@@ -18,15 +19,17 @@ func (s *Store) UpsertAlert(alert emergency.Alert, now time.Time) error {
 		ON CONFLICT(id) DO UPDATE SET
 			status = excluded.status,
 			name = excluded.name,
+			severity = excluded.severity,
 			headline = excluded.headline,
 			body = excluded.body,
 			last_seen_at = excluded.last_seen_at,
+			created_at = COALESCE(excluded.created_at, emergency_alerts.created_at),
 			updated_at = excluded.updated_at
 	`,
 		alert.ID, alert.Category, alert.SubCategory, alert.Name, alert.Status,
 		alert.Location, alert.Distance, alert.Severity, alert.Lat, alert.Lon,
 		alert.Headline, alert.Body, alert.URL,
-		now, now, alert.Created, alert.Updated,
+		now, now, sql.NullTime{Time: alert.Created, Valid: !alert.Created.IsZero()}, alert.Updated,
 	)
 	return err
 }
@@ -40,7 +43,6 @@ func (s *Store) GetActiveAlerts(maxAge time.Duration) ([]emergency.Alert, error)
 		       severity, lat, lon, headline, body, url, created_at, updated_at
 		FROM emergency_alerts
 		WHERE last_seen_at > ?
-		ORDER BY severity ASC, distance_km ASC
 	`, cutoff)
 	if err != nil {
 		return nil, err
@@ -67,5 +69,5 @@ func (s *Store) GetActiveAlerts(maxAge time.Duration) ([]emergency.Alert, error)
 		alerts = append(alerts, a)
 	}
 
-	return alerts, rows.Err()
+	return emergency.CurrentAlerts(alerts), rows.Err()
 }

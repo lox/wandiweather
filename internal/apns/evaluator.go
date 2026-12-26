@@ -309,15 +309,18 @@ func Watches(dev store.PushDevice, snap WeatherSnapshot, now time.Time) (map[str
 	return watches, recommended
 }
 
-// snapshotForDevice filters alerts to the device's configured emergency radius
-// and qualifying severity (Emergency=0, Watch&Act=1, Advice=2).
+func (a AlertSummary) qualifies(radiusKM float64) bool {
+	return a.DistanceKM <= radiusKM && (a.Severity <= emergency.SeverityAdvice || a.Severity == emergency.SeverityWarning)
+}
+
+// snapshotForDevice filters alerts to the device's configured emergency radius and qualifying severity.
 func snapshotForDevice(dev store.PushDevice, snap WeatherSnapshot) WeatherSnapshot {
 	if len(snap.Alerts) == 0 {
 		return snap
 	}
 	filtered := make([]AlertSummary, 0, len(snap.Alerts))
 	for _, a := range snap.Alerts {
-		if a.DistanceKM <= dev.EmergencyRadiusKM && a.Severity <= emergency.SeverityAdvice {
+		if a.qualifies(dev.EmergencyRadiusKM) {
 			filtered = append(filtered, a)
 		}
 	}
@@ -350,10 +353,8 @@ func matchesTrigger(dev store.PushDevice, kind string, snap WeatherSnapshot) boo
 		if snap.TotalFireBan {
 			return true
 		}
-		// snap.Alerts is already filtered by radius & severity <= SeverityAdvice
-		// via snapshotForDevice, and we re-verify defensively here.
 		for _, a := range snap.Alerts {
-			if a.DistanceKM <= dev.EmergencyRadiusKM && a.Severity <= emergency.SeverityAdvice {
+			if a.qualifies(dev.EmergencyRadiusKM) {
 				return true
 			}
 		}

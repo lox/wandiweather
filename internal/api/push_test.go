@@ -37,6 +37,39 @@ func TestWatchContentUsesDeviceRadiusAndSeverity(t *testing.T) {
 	}
 }
 
+func TestBOMWarningStaysVisibleAndTriggersWatch(t *testing.T) {
+	now := time.Now().UTC()
+	s := seedScenario(t, scenarios[0], now, now)
+	if err := s.store.UpsertPushDevice(store.PushDevice{DeviceID: "near", EmergencyEnabled: true, EmergencyRadiusKM: 15, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	// The first row represents an existing installation before its next poll.
+	wind := emergency.Alert{ID: "IDV21037/wind", Name: "Severe Weather Warning", Location: "North East", Distance: 10, Severity: emergency.SeverityWatchAct}
+	if err := s.store.UpsertAlert(wind, now); err != nil {
+		t.Fatal(err)
+	}
+	wind.Severity = emergency.SeverityWarning
+	if err := s.store.UpsertAlert(wind, now); err != nil {
+		t.Fatal(err)
+	}
+	watch := field(getJSON(t, s, "/api/push/status?content=1&device_id=near"), "watches", "emergency")
+	if field(watch, "trigger_holds") != true || field(watch, "content_state", "headline") != "Severe Weather Warning · North East" {
+		t.Fatalf("watch: %v", watch)
+	}
+	for _, a := range []emergency.Alert{
+		{ID: "advice", Name: "Advice", Severity: emergency.SeverityAdvice, Distance: 2},
+		{ID: "fire", Name: "Watch and Act", Severity: emergency.SeverityWatchAct, Distance: 14},
+	} {
+		if err := s.store.UpsertAlert(a, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alerts, _ := field(getJSON(t, s, "/api/widget"), "alerts").([]any)
+	if len(alerts) != 3 || field(alerts[0], "id") != "fire" || field(alerts[1], "severity") != float64(emergency.SeverityWarning) || field(alerts[1], "urgent") != true {
+		t.Fatalf("widget alerts: %v", alerts)
+	}
+}
+
 func TestPushRegisterActivityTokenAndDismissFlow(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:?_pragma=foreign_keys(1)")
 	if err != nil {

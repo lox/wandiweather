@@ -86,13 +86,14 @@ func TestWarningShadowKeepsIssuerAction(t *testing.T) {
 	c := NewClient(-36.794, 146.977, MaxWatchRadiusKM, "", nil)
 	live := c.filterAlerts(feed.Features)
 	d := c.shadow(feed.Features, live)
-	if len(live) != 1 || live[0].ID != "wind" || live[0].SeverityName() != "Watch and Act" || len(d) != 2 {
+	const windTitle = "Severe Weather Warning for DAMAGING WINDS"
+	if len(live) != 1 || live[0].ID != "wind" || live[0].SeverityName() != windTitle || !live[0].IsUrgent() || len(d) != 2 {
 		t.Fatalf("live=%+v shadow=%+v", live, d)
 	}
 	if fire := d[0]; fire.ID != "fire" || fire.Scope != "local" || fire.Hazard != "Bushfire" || fire.Name != "Emergency Warning" || fire.Action != "Leave Now" || fire.Response != "Evacuate" || fire.CAPSeverity != "Extreme" {
 		t.Fatalf("fire: %+v", fire)
 	}
-	if wind := d[1]; wind.Scope != "regional" || wind.Status != "Warning" || wind.Action != "" || wind.LiveLevel != "Watch and Act" || !strings.Contains(wind.Reason, "1500 m") || !strings.Contains(wind.Review, "truncated") {
+	if wind := d[1]; wind.Scope != "regional" || wind.Status != "Warning" || wind.Action != "" || wind.LiveLevel != windTitle || !strings.Contains(wind.Reason, "1500 m") || !strings.Contains(wind.Review, "truncated") {
 		t.Fatalf("wind: %+v", wind)
 	}
 	feed.Features[1].Properties = Properties{FeedType: "warning", SourceOrg: "AU/BOM", Status: "Warning", Name: "Flood Warning for the Yarra River Catchment", Location: "Ovens River"}
