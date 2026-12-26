@@ -23,7 +23,7 @@ Vicmap's 1 m LiDAR and aerial photos would be better, but their licences do not 
 
 `GET /api/valley` ([`valley_data.go`](../internal/api/valley_data.go)) is the only source. Its `condition`, `current` and `hours` are the widget's, so the words and numbers match the front page. It adds a day of `IWANDI25` readings, the cloud forecast for those hours and each station's position.
 
-[`weather.js`](../internal/valley/web/js/weather.js) turns that into a scene. Readings hold until now, then the forecast eases in over 90 minutes. Once the station has been quiet for an hour the forecast takes over, and the page says so. With no forecast either, the last reading serves until it is 90 minutes old. Then the page draws a fair day and says there is no live weather.
+[`weather.js`](../internal/valley/web/js/weather.js) turns that into a scene. Readings hold until now, then the forecast eases in over an hour. Once the station has been quiet that long, the forecast takes over and the page says so. With no forecast either, the page draws a fair day and says there is no live weather.
 
 - **Cloud by day** comes from the station's light sensor. `readings[].sun` is the sunlight as a share of the brightest at that time of day in the last three weeks, so ridges and nearby trees cancel out. The share is left out when a clear sky would give under 150 W/m².
 - **Cloud at night and ahead** comes from ECMWF.

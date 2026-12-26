@@ -81,8 +81,8 @@ export class Weather {
       const before = total.at(r.ms - 30 * MINUTE);
       return Math.max(r.rain_rate ?? 0, before == null || r.rain_total == null || r.rain_total < before ? 0 : 2 * (r.rain_total - before));
     }, 40 * MINUTE);
-    // From the last reading on, rain or no rain is the site's call.
-    if (fresh) seen.rain.points.push([this.last + 1, data.rain_rate]);
+    // From the last reading on, rain or no rain is the site's call, if it had that reading.
+    if (fresh && Date.parse(data.updated_at) >= this.last) seen.rain.points.push([this.last + 1, data.rain_rate]);
     // A trace spread over three hours is a passing shower somewhere, not drizzle all day.
     due.rain = track(hours, (h) => {
       const rate = (h.precip_max ?? 0) / (h.precip_window_hours || 1);
@@ -108,14 +108,13 @@ export class Weather {
     }), 2 * HOUR);
   }
 
-  // Readings up to now, then easing into the forecast. Where there is none, the
-  // last reading serves for as long as the easing takes, and no longer.
+  // Readings up to now, then easing into the forecast for as long as a reading
+  // stays current. Where there is no forecast, the last one serves until then.
   value(key, ms, otherwise) {
     const was = this.seen[key].at(Math.min(ms, this.last + 1));
     const will = this.due[key].at(ms);
-    if (ms <= this.last) return was ?? will ?? otherwise;
-    const w = smoothstep(0, 90 * MINUTE, ms - this.held);
-    return was == null || w === 1 ? will ?? otherwise : lerp(was, will ?? was, w);
+    if (will == null) return (ms - this.last <= STALE ? was : null) ?? otherwise;
+    return was == null ? will : lerp(was, will, smoothstep(0, STALE, ms - this.held));
   }
 
   // Cloud over the valley. The station's light sensor says how much of the last
@@ -126,11 +125,8 @@ export class Weather {
     let dim = 0;
     let shade = 0;
     let total = 0;
-    let gap = Infinity;
     for (const r of this.lights) {
-      const away = Math.abs(r.ms - ms);
-      gap = Math.min(gap, away);
-      const w = 1 - away / (35 * MINUTE);
+      const w = 1 - Math.abs(r.ms - ms) / (35 * MINUTE);
       if (w <= 0) continue;
       const sunny = smoothstep(0.42, 0.7, r.sun);
       out += w * sunny;
@@ -145,7 +141,7 @@ export class Weather {
     const cover = lerp(model, lerp(hidden, model, partly), trust);
     const dark = shade > 0.2 ? (1 - dim / shade / OVERCAST) / 0.72 : null;
     // Cloud the model has but the Sun shone through is thin and high.
-    return { cover: clamp(cover), dark, trust, veil: clamp((model - hidden) * trust + 0.12 * model), measured: gap < 40 * MINUTE };
+    return { cover: clamp(cover), dark, trust, veil: clamp((model - hidden) * trust + 0.12 * model) };
   }
 
   // The weather at an instant, with the Sun at a height in degrees.
@@ -156,7 +152,7 @@ export class Weather {
     const speed = Math.hypot(...wind);
     const gust = Math.max(speed, this.value('wind_gust', ms, speed * 5.4) / 3.6);
     const rain = this.value('rain', ms, 0);
-    const { cover: open, dark, trust, veil, measured } = this.sky(ms);
+    const { cover: open, dark, trust, veil } = this.sky(ms);
     const falling = rain > RAINING;
     const cover = Math.max(open, 0.92 * smoothstep(RAINING, 0.4, rain));
     const wet = Math.max(0.6 * smoothstep(RAINING, 0.4, rain), this.damp.at(ms) ?? 0);
@@ -182,7 +178,8 @@ export class Weather {
     const swell = ((1 - Math.min(humidity / 100, 0.96)) / 0.6) ** -0.45;
 
     return {
-      temp, humidity, rain, cover, gloom, wet, wind, speed, gust, observed, measured,
+      temp, humidity, rain, cover, gloom, wet, wind, speed, gust, observed,
+      known: this.value('rain', ms) != null, // every reading and forecast hour gives a rate, if only 0
       base: GROUND + lerp(settled, falling ? Math.min(rising, 900) : rising, day),
       thick: 420 + 420 * heap + 900 * clamp(gloom) * (1 - heap),
       heap,

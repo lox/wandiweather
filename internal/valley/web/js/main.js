@@ -24,13 +24,6 @@ const canvas = $('view');
 const cover = $('cover');
 const panels = [...document.querySelectorAll('.now, .top > *, .deck > *')];
 
-function supported() {
-  const gl = document.createElement('canvas').getContext('webgl2');
-  const enough = gl?.getExtension('EXT_color_buffer_float');
-  gl?.getExtension('WEBGL_lose_context')?.loseContext();
-  return Boolean(enough) && 'DecompressionStream' in window;
-}
-
 // A dialog that also closes on a click beside it.
 function opens(button, dialog) {
   button.addEventListener('click', () => dialog.showModal());
@@ -119,17 +112,17 @@ async function boot() {
     const live = timeline.at == null;
     const now = live && data?.current.temp != null && Date.now() - Date.parse(data.updated_at) < STALE ? data.current : null;
     const temp = now ? now.temp : state.temp;
-    const known = temp != null;
-    say($('temp'), known ? `${Math.round(temp)}°` : '');
-    say($('cond'), now ? data.condition.label : known ? state.label : '');
+    say($('temp'), temp == null ? '' : `${Math.round(temp)}°`);
+    say($('cond'), now ? data.condition.label : state.known ? state.label : '');
     const speed = Math.round(now?.wind_speed ?? state.speed * 3.6);
     const from = now?.wind_dir ?? compass(Math.atan2(-state.wind[0], state.wind[1]) * DEG);
+    const air = temp == null ? [] : [speed ? `${from} ${speed} km/h` : 'Calm', `${Math.round(now?.humidity ?? state.humidity)}% humidity`];
     const rain = now ? now.precip_today > 0 && `${now.precip_today} mm today` : state.rain > 0.05 && `${state.rain.toFixed(1)} mm/h`;
-    say($('detail'), known ? [speed ? `${from} ${speed} km/h` : 'Calm', `${Math.round(now?.humidity ?? state.humidity)}% humidity`, rain].filter(Boolean).join(' · ') : '');
+    say($('detail'), [...air, rain].filter(Boolean).join(' · '));
     const ago = data && Math.max(0, Math.round((Date.now() - Date.parse(data.updated_at)) / MINUTE));
     let source = state.observed ? 'Recorded at the station' : 'Forecast';
-    if (!known) source = 'No live weather just now, so this is a fair day';
-    else if (now) source = `Live from the station, ${ago < 1 ? 'just now' : `${ago} min ago`}`;
+    if (now) source = `Live from the station, ${ago < 1 ? 'just now' : `${ago} min ago`}`;
+    else if (!state.known) source = live ? 'No live weather just now, so this is a fair day' : 'No weather on record for this time';
     else if (live) source = `Forecast. The station went quiet at ${clock.format(Date.parse(data.updated_at))}`;
     if (timeline.shift) source += `, under the Sun of ${season.about.split(',')[0]}`;
     say($('source').lastChild, source);
@@ -240,8 +233,7 @@ async function boot() {
   addEventListener('hashchange', () => location.reload()); // a link to another view, opened here
 }
 
-if (!supported()) fail('This browser cannot draw the valley. Try a current Chrome, Safari, Edge or Firefox.');
-else {
+if (able) { // index.html decides, and defines fail
   const painting = $('painting');
   painting.addEventListener('load', () => painting.classList.add('loaded'));
   painting.src = `/weather-image?format=jpg&w=1024${innerHeight > innerWidth ? '&shape=portrait' : ''}`;

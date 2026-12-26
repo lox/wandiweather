@@ -245,16 +245,24 @@ dialog a { color: #a8d5ff; }
 
 <div id="cover">
   <img alt="" id="painting">
-  <div><h1>Wandiligong</h1><p id="progress-text" role="status">Growing the valley</p><progress id="progress" max="1" value="0"></progress></div>
+  <div><h1>Wandiligong</h1><p id="progress-text" role="status">Growing the valley</p><progress id="progress" max="1" value="0"></progress><a id="way-out" href="/" hidden>Back to WandiWeather</a></div>
 </div>
 <script>
-  // Here because main.js may itself be what fails to arrive.
+  // Here, in words old browsers know, because main.js may not arrive and they cannot read it.
   function fail(text) {
-    const id = (name) => document.getElementById(name);
-    id('progress').hidden = true;
-    id('progress-text').replaceChildren(text, document.createElement('br'), Object.assign(document.createElement('a'), { href: '/', textContent: 'Back to WandiWeather' }));
-    id('cover').classList.remove('done');
+    document.getElementById('progress-text').textContent = text;
+    document.getElementById('progress').hidden = true;
+    document.getElementById('way-out').hidden = false;
+    document.getElementById('cover').classList.remove('done');
   }
+  var able = (function () {
+    var gl = document.createElement('canvas').getContext('webgl2');
+    var floats = gl && gl.getExtension('EXT_color_buffer_float');
+    var release = gl && gl.getExtension('WEBGL_lose_context');
+    if (release) release.loseContext();
+    return floats && 'DecompressionStream' in window && 'timeout' in AbortSignal;
+  })();
+  if (!able) fail('This browser cannot draw the valley. Try a current Chrome, Safari, Edge or Firefox.');
 </script>
 <script type="module" src="{{.Assets}}/js/main.js" onerror="fail('The valley did not load. Reload the page to try again.')"></script>
 </body>
