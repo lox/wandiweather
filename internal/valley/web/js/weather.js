@@ -10,6 +10,7 @@ const HOUR = 60 * MINUTE;
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 const GROUND = 382; // metres above the sea at the station
 const RAINING = 0.05; // mm/h
+export const STALE = 60 * MINUTE; // when the site stops calling a reading current
 
 // Share of clear-sky light under full cloud, as in Viewer.cloudLight.
 export const OVERCAST = 0.26;
@@ -57,8 +58,10 @@ export class Weather {
     const track = (rows, value, reach) => new Track(rows.map((r) => [r.ms, value(r)]), reach);
     this.last = readings.length ? readings[readings.length - 1].ms : -Infinity;
     this.end = hours.length ? hours[hours.length - 1].ms : this.last;
-    // A reading the site still calls current holds until now.
-    this.held = data.current.temp == null ? this.last : Math.max(now, this.last);
+    // A reading the site still calls current holds until now. Its current temperature
+    // is no guide to that: once this station goes quiet, it comes from the others.
+    const fresh = now - this.last <= STALE;
+    this.held = fresh ? Math.max(now, this.last) : this.last;
     this.haze = data.air_quality?.pm25 ?? 5; // µg/m³; country air when nobody is measuring
     this.inversion = data.inversion?.active ? data.inversion.strength : 0;
 
@@ -79,7 +82,7 @@ export class Weather {
       return Math.max(r.rain_rate ?? 0, before == null || r.rain_total == null || r.rain_total < before ? 0 : 2 * (r.rain_total - before));
     }, 40 * MINUTE);
     // From the last reading on, rain or no rain is the site's call.
-    if (readings.length && data.current.temp != null) seen.rain.points.push([this.last + 1, data.rain_rate]);
+    if (fresh) seen.rain.points.push([this.last + 1, data.rain_rate]);
     // A trace spread over three hours is a passing shower somewhere, not drizzle all day.
     due.rain = track(hours, (h) => {
       const rate = (h.precip_max ?? 0) / (h.precip_window_hours || 1);
@@ -105,13 +108,14 @@ export class Weather {
     }), 2 * HOUR);
   }
 
-  // Readings up to now, then easing into the forecast.
+  // Readings up to now, then easing into the forecast. Where there is none, the
+  // last reading serves for as long as the easing takes, and no longer.
   value(key, ms, otherwise) {
     const was = this.seen[key].at(Math.min(ms, this.last + 1));
     const will = this.due[key].at(ms);
     if (ms <= this.last) return was ?? will ?? otherwise;
-    const w = will == null ? 0 : smoothstep(0, 90 * MINUTE, ms - this.held);
-    return was == null ? will ?? otherwise : lerp(was, will ?? was, w);
+    const w = smoothstep(0, 90 * MINUTE, ms - this.held);
+    return was == null || w === 1 ? will ?? otherwise : lerp(was, will ?? was, w);
   }
 
   // Cloud over the valley. The station's light sensor says how much of the last

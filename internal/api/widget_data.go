@@ -20,7 +20,7 @@ const (
 // apps, WidgetKit timelines, Live Activities, and Shortcuts.
 type WidgetResponse struct {
 	gauge      forecast.Gauge
-	primaryID  string
+	stations   *stationObservations
 	sample     hourlySample
 	Location   string                `json:"location"`
 	UpdatedAt  time.Time             `json:"updated_at"`
@@ -237,7 +237,7 @@ func (s *Server) getWidgetData(hourlyHours int, localTemps bool) (*WidgetRespons
 
 	resp := &WidgetResponse{
 		gauge:     nowCond.Gauge,
-		primaryID: observations.PrimaryID,
+		stations:  observations,
 		Location:  "Wandiligong",
 		UpdatedAt: updatedAt,
 		Condition: WidgetCondition{

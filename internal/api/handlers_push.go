@@ -371,8 +371,8 @@ func (s *Server) BuildPushSnapshot() (apns.WeatherSnapshot, error) {
 	now := s.nowTime()
 	// Older tips supply the stopped-time label only. Never infer current
 	// rain from a jump across a long gap in the three-hour history.
-	if snap.LastRainAt == nil && w.primaryID != "" {
-		if _, _, last, _, err := s.store.RainSince(w.primaryID, now.Add(-3*time.Hour), now); err == nil && !last.IsZero() && now.Sub(last) >= forecast.RecentRainWindow {
+	if snap.LastRainAt == nil && w.stations.PrimaryID != "" {
+		if _, _, last, _, err := s.store.RainSince(w.stations.PrimaryID, now.Add(-3*time.Hour), now); err == nil && !last.IsZero() && now.Sub(last) >= forecast.RecentRainWindow {
 			snap.LastRainAt = &last
 		}
 	}

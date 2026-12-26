@@ -431,6 +431,10 @@ export class Trees {
     renderer.setRenderTarget(this.pictures);
     renderer.setClearColor(0x000000, 0);
     renderer.clear(true, true, false);
+    renderer.autoClear = false;
+    // three makes the smaller sizes again after each draw, so hold it off until the last.
+    const { textures } = this.pictures;
+    for (const t of textures) t.generateMipmaps = false;
     const u = material.uniforms;
     const sheds = [4, 5, 8, 9];
     shapes.forEach((s, k) => {
@@ -461,6 +465,9 @@ export class Trees {
       }
       g.dispose();
     });
+    for (const t of textures) t.generateMipmaps = true;
+    mesh.visible = false;
+    renderer.render(scene, camera);
     material.dispose();
     this.pictures.viewport.set(0, 0, w, h);
     this.pictures.scissorTest = false;
@@ -469,8 +476,8 @@ export class Trees {
       uShape: uniform(Array.from({ length: 32 }, (_, i) => (shapes[i] ? vec4(shapes[i].height, shapes[i].radius, shapes[i].wide / 0.96, i) : vec4()))),
       uFormShapes: uniform(this.forms.map((f) => vec4(f.first, f.full, f.slim, f.below))),
     };
-    this.pictureUniforms.uPictureA.value = this.pictures.textures[0];
-    this.pictureUniforms.uPictureB.value = this.pictures.textures[1];
+    this.pictureUniforms.uPictureA.value = textures[0];
+    this.pictureUniforms.uPictureB.value = textures[1];
   }
 
   materials(shared) {
@@ -556,6 +563,7 @@ void main() { vec2 size; if (textureLod(uPictureA, pictureUv(vUv, vView.xy, vSha
     list.build = new THREE.InstancedBufferAttribute(build, 4).setUsage(THREE.DynamicDrawUsage);
     list.geometry.setAttribute('place', list.place);
     list.geometry.setAttribute('build', list.build);
+    delete list.geometry._maxInstanceCount; // or three draws no more than the first size it saw
   }
 
   addBlock({ x0, z0, data, starts, tall }) {

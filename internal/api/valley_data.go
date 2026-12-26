@@ -86,7 +86,7 @@ func (s *Server) handleAPIValley(w http.ResponseWriter, r *http.Request) {
 		Past:       []ValleyCloud{},
 		Hours:      widget.Hourly,
 	}
-	if err := s.addValleyHistory(&resp, widget.primaryID, now); err != nil {
+	if err := s.addValleyHistory(&resp, widget.stations, now); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -96,11 +96,7 @@ func (s *Server) handleAPIValley(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) addValleyHistory(resp *ValleyResponse, primaryID string, now time.Time) error {
-	observations, err := s.latestObservations(now)
-	if err != nil {
-		return err
-	}
+func (s *Server) addValleyHistory(resp *ValleyResponse, observations *stationObservations, now time.Time) error {
 	for _, st := range observations.Stations {
 		if st.ElevationTier == "reference" {
 			continue // stands beside the primary station
@@ -113,11 +109,11 @@ func (s *Server) addValleyHistory(resp *ValleyResponse, primaryID string, now ti
 	}
 
 	start := now.Add(-valleyHistory)
-	readings, err := s.store.GetObservations(primaryID, start, now.Add(time.Second))
+	readings, err := s.store.GetObservations(observations.PrimaryID, start, now.Add(time.Second))
 	if err != nil {
 		return err
 	}
-	brightest, err := s.store.BrightestSun(primaryID, now.Add(-brightestSunWindow), now.Add(time.Second))
+	brightest, err := s.store.BrightestSun(observations.PrimaryID, now.Add(-brightestSunWindow), now.Add(time.Second))
 	if err != nil {
 		return err
 	}

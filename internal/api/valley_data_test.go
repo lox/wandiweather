@@ -37,8 +37,9 @@ func TestValleyHistory(t *testing.T) {
 		{"IWANDI25", at(12, 14, 45), models.ObsTypeInstant, 28, 700},
 		{"IWANDI25", at(12, 6, 30), models.ObsTypeInstant, 9, 140},
 		// None of these say how bright a clear 2:45 pm is here and now.
-		{"IWANDI25", at(12, 15, 0), models.ObsTypeInstant, 28, 1000},   // the next quarter hour
-		{"IBRIGH180", at(12, 14, 50), models.ObsTypeInstant, 28, 1100}, // another place
+		{"IWANDI25", at(12, 15, 0), models.ObsTypeInstant, 28, 1000},          // the next quarter hour
+		{"IBRIGH180", at(12, 14, 50), models.ObsTypeInstant, 28, 1100},        // another place
+		{"IWANDI25", at(12, 14, 50), models.ObsTypeHourlyAggregate, 28, 1150}, // the peak of a whole hour
 		{"IWANDI25", now.AddDate(0, 0, -22), models.ObsTypeInstant, 28, 1200},
 
 		{"IWANDI25", now.Add(-24*time.Hour - time.Minute), models.ObsTypeInstant, 1, 500}, // before the day shown

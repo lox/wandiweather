@@ -680,6 +680,7 @@ func (s *Store) BrightestSun(stationID string, start, end time.Time) ([96]float6
 		SELECT CAST(strftime('%s', substr(observed_at, 1, 19)) AS INTEGER) % 86400 / 900 AS slot, MAX(solar_radiation)
 		FROM observations
 		WHERE station_id = ? AND observed_at >= ? AND observed_at < ? AND solar_radiation IS NOT NULL
+		  AND obs_type = 'instant' -- backfilled rows hold the peak of a whole hour
 		GROUP BY slot
 	`, stationID, start.UTC(), end.UTC())
 	if err != nil {

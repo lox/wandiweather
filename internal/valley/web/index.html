@@ -247,6 +247,15 @@ dialog a { color: #a8d5ff; }
   <img alt="" id="painting">
   <div><h1>Wandiligong</h1><p id="progress-text" role="status">Growing the valley</p><progress id="progress" max="1" value="0"></progress></div>
 </div>
-<script type="module" src="{{.Assets}}/js/main.js"></script>
+<script>
+  // Here because main.js may itself be what fails to arrive.
+  function fail(text) {
+    const id = (name) => document.getElementById(name);
+    id('progress').hidden = true;
+    id('progress-text').replaceChildren(text, document.createElement('br'), Object.assign(document.createElement('a'), { href: '/', textContent: 'Back to WandiWeather' }));
+    id('cover').classList.remove('done');
+  }
+</script>
+<script type="module" src="{{.Assets}}/js/main.js" onerror="fail('The valley did not load. Reload the page to try again.')"></script>
 </body>
 </html>
