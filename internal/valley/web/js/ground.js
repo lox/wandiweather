@@ -4,7 +4,7 @@ import { THREE, HEADER, dataTexture, draw, loadArray, loadTexture, pass, settled
 import { clamp, lerp, smoothstep } from './maths.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
-import { BED_GLSL } from './ribbons.js';
+import { BED_GLSL, LINES_GLSL } from './ribbons.js';
 import { SHADOW_GLSL } from './shadows.js';
 import { PATCH_GLSL } from './terrain.js';
 
@@ -12,8 +12,8 @@ const EXTENTS = [128, 512, 2048, 8192]; // metres across each level of the paint
 const PATCH_SIZE = 24; // texels read back under the eye
 
 const RIBBON_VERTEX = /* glsl */ `${HEADER}
-in vec3 position; // x, z, height above the natural ground
-in vec4 ribbon; // distance from the centre line, half width, distance along, surface + 8 * markings
+in vec3 position; // x, z, height
+in vec4 ribbon; // distance from the centre line, half width, distance along, surface + 8 * marks
 uniform vec3 uWindow; // x0, z0, 1 / extent
 out vec3 vPos; out vec4 vRibbon;
 void main() {
@@ -21,22 +21,21 @@ void main() {
   gl_Position = vec4((position.xy - uWindow.xy) * uWindow.z * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-const RIBBON_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${BED_GLSL}
+const RIBBON_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${HEIGHT_GLSL}${BED_GLSL}${LINES_GLSL}
 in vec3 vPos; in vec4 vRibbon;
 uniform float uTexel; // metres
 layout(location = 0) out vec4 oKind; // asphalt, gravel, dirt, and all of them plus creek bed
 layout(location = 1) out vec4 oShape; // height change, paint, water depth, all by weight
-float band(float x, float a, float b) { return smoothstep(a - uTexel, a + uTexel, x) - smoothstep(b - uTexel, b + uTexel, x); }
 void main() {
   int code = int(vRibbon.w + 0.5), surface = code & 7, marks = code >> 3;
   float d = abs(vRibbon.x), half_ = vRibbon.y, along = vRibbon.z;
   float rag = (valueNoise(vPos.xy * 1.7) + 0.5 * valueNoise(vPos.xy * 5.0) - 0.75), soft = uTexel * 0.7;
-  vec4 kind = vec4(0.0); float cover = 0.0, paint = 0.0, water = 0.0, w, high = vPos.z;
+  vec4 kind = vec4(0.0); float cover = 0.0, paint = 0.0, water = 0.0, w, high = vPos.z - demHeight(vPos.xy);
   if (surface == 5) {
     float edge = half_ + rag * min(0.6, half_ * 0.4);
     w = 1.0 - smoothstep(half_ * 0.7, half_ + creekBank(half_), d);
     // Stones show a little way above the water, then the bank is grassed.
-    float above = -vPos.z * (1.0 - w) - creekLevel(half_);
+    float above = -high * (1.0 - w) - creekLevel(half_);
     cover = (1.0 - smoothstep(edge - soft - 0.15, edge + soft + 0.35, d)) * (1.0 - smoothstep(0.0, 0.25, above - 0.2 * rag));
     if (half_ > 1.4) {
       float bed = creekBed(d, half_, vPos.xy);
@@ -47,7 +46,9 @@ void main() {
     w = 1.0 - smoothstep(0.0, 1.0, d);
     cover = 1.0 - smoothstep(0.4, 0.75, d + rag * 0.2); kind.b = cover; water = step(d, 0.02) * 0.8;
   } else if (surface == 7) {
-    cover = kind.b = 0.75 * (1.0 - smoothstep(half_ - 0.1, half_ + 0.4, d + rag * 0.3)); w = 0.0;
+    // Marked 1 where the bridge hangs over it, and 2 back from a bridge's end.
+    if (marks != 2) cover = kind.b = 0.75 * (1.0 - smoothstep(half_ - 0.1, half_ + 0.4, d + rag * 0.3));
+    high = min(high, 0.0); w = marks == 1 ? 0.0 : undercut(d, half_) * (marks == 2 ? approach(along) : 1.0);
   } else {
     vec2 edge = roadEdge(surface);
     if (surface == 3) { cover = 1.0 - smoothstep(half_ - soft, half_ + soft, d); kind.r = cover * 0.75; kind.g = cover * 0.25; }
@@ -56,13 +57,7 @@ void main() {
       float shoulder = (1.0 - smoothstep(half_ + 0.45, half_ + 1.25 + soft, d + rag * 0.7)) * 0.92;
       kind.r = seal; kind.g = (1.0 - seal) * shoulder * step(2.4, half_);
       cover = kind.r + kind.g;
-      if (marks > 0) {
-        float dash = marks == 1 ? band(mod(along, 12.0), 0.0, 3.0) : band(mod(along, 12.0), 0.0, 8.0);
-        // Lines narrower than a texel fade instead of widening.
-        float thin = min(1.0, 0.12 / uTexel);
-        paint = (1.0 - smoothstep(0.05, 0.05 + uTexel, d)) * dash * thin;
-        if (marks == 2) paint = max(paint, band(d, half_ - 0.42, half_ - 0.30) * thin);
-      }
+      if (marks == 1 || marks == 2) paint = roadLines(marks, d, half_, along, uTexel);
     } else {
       // Two wheel tracks with grass struggling up between them.
       float rut = exp(-pow((d - 0.78) / 0.42, 2.0));
@@ -72,6 +67,10 @@ void main() {
       if (surface == 1) kind.g = cover; else kind.b = cover;
     }
     w = 1.0 - smoothstep(half_ + edge.x, half_ + edge.x + edge.y, d);
+    if (marks >= 4) { // past its end, under a deck
+      float left = 1.0 - smoothstep(1.0, 1.4, along);
+      w *= landing(along, marks == 5); kind *= left; cover *= left;
+    }
   }
   // Alpha says how much of what lies beneath to replace.
   oKind = vec4(kind.rgb, cover);
@@ -79,7 +78,7 @@ void main() {
 }`;
 
 class GroundPaint {
-  constructor(renderer, size = 2048) {
+  constructor(renderer, demUniforms, size = 2048) {
     this.renderer = renderer;
     this.size = size;
     this.rt = target(size, size, { count: 2 });
@@ -91,7 +90,7 @@ class GroundPaint {
     this.camera = new THREE.Camera();
     this.camera.updateProjectionMatrix = () => {};
     this.material = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3, vertexShader: RIBBON_VERTEX, fragmentShader: RIBBON_FRAGMENT, uniforms: { uWindow: this.window, uTexel: this.texel },
+      glslVersion: THREE.GLSL3, vertexShader: RIBBON_VERTEX, fragmentShader: RIBBON_FRAGMENT, uniforms: { ...demUniforms, uWindow: this.window, uTexel: this.texel },
       depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     });
@@ -103,18 +102,15 @@ class GroundPaint {
     };
   }
 
-  add(blocks) {
-    for (const { x, z, data, index } of blocks) {
-      const g = unbounded(new THREE.BufferGeometry());
-      const b = new THREE.InterleavedBuffer(data, 7);
-      g.setAttribute('position', new THREE.InterleavedBufferAttribute(b, 3, 0));
-      g.setAttribute('ribbon', new THREE.InterleavedBufferAttribute(b, 4, 3));
-      g.setIndex(new THREE.BufferAttribute(index, 1));
-      const mesh = new THREE.Mesh(settled(g), this.material);
-      mesh.frustumCulled = false;
-      mesh.userData = { x, z };
-      this.scene.add(mesh);
-    }
+  add({ data, index }) {
+    const g = unbounded(new THREE.BufferGeometry());
+    const b = new THREE.InterleavedBuffer(data, 7);
+    g.setAttribute('position', new THREE.InterleavedBufferAttribute(b, 3, 0));
+    g.setAttribute('ribbon', new THREE.InterleavedBufferAttribute(b, 4, 3));
+    g.setIndex(new THREE.BufferAttribute(index, 1));
+    const mesh = new THREE.Mesh(settled(g), this.material);
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
     for (const w of this.windows) w.x = NaN;
   }
 
@@ -161,7 +157,6 @@ class GroundPaint {
       this.window.value.set(x - half, z - half, 1 / w.extent);
       this.texel.value = w.extent / tile;
       this.shared.uPaintWindow.value[k].set(x - half, z - half, 1 / w.extent, 0);
-      for (const mesh of this.scene.children) mesh.visible = Math.abs(mesh.userData.x - x) < half + 560 && Math.abs(mesh.userData.z - z) < half + 560;
       rt.viewport.set((k & 1) * tile, (k >> 1) * tile, tile, tile);
       rt.scissor.copy(rt.viewport);
       rt.scissorTest = true;
@@ -190,7 +185,7 @@ vec2 paintUv(vec2 xz, out float texel) {
 }
 `;
 
-const COVER_GLSL = /* glsl */ `
+export const COVER_GLSL = /* glsl */ `
 uniform sampler2D uGroundMap; // class, canopy top, canopy cover, sky view
 struct Cover { float weight[15]; float top; float canopy; float sky; };
 Cover coverAt(vec2 xz) {
@@ -210,6 +205,15 @@ Cover coverAt(vec2 xz) {
   c.top = sum.x * 0.5; c.canopy = sum.y / 255.0; c.sky = sum.z / 255.0;
   return c;
 }
+// The same, with the edges between one kind and the next broken up as growth breaks them.
+Cover coverNear(vec2 xz, float footprint) {
+  vec2 warp = (vec2(valueNoise(xz * 0.13), valueNoise(xz * 0.13 + 31.7)) - 0.5) * 9.0 + (vec2(valueNoise(xz * 0.8 + 7.1), valueNoise(xz * 0.8 + 57.3)) - 0.5) * 2.0;
+  return coverAt(xz + warp * smoothstep(12.0, 3.0, footprint));
+}
+float forestShare(Cover c) { return c.weight[7] + c.weight[8] + c.weight[9] + 0.8 * c.weight[10] + 0.6 * c.weight[11]; }
+// What trees leave the ground of the sky's light, and the sunlight that comes down through their leaves.
+float skyUnder(Cover c) { return c.sky * (1.0 - 0.62 * c.canopy * smoothstep(0.35, 0.8, forestShare(c) + c.canopy)); }
+vec3 leafLight(Cover c, float sun) { return uSunLight * (0.05 / PI * uSunDir.y * sun * c.canopy) * vec3(0.95, 1.1, 0.5); }
 `;
 
 // Large-scale colour and slope, blended across the three nested grids.
@@ -337,14 +341,15 @@ void main() {
   mapAt(xz, sat, n, inCore);
   vec2 slope = -n.xz / n.y;
   vec3 colour = sat, nGround = n;
-  float open = 1.0, gloss = 0.0, canopy = 0.0, forest = 0.0;
+  float open = 1.0, gloss = 0.0, canopy = 0.0, forest = 0.0, direct = ridgeSun(xz, 0.0) * cloudSun(vWorld);
+  vec3 dapple = vec3(0.0);
 
   if (inCore > 0.0) {
-    vec2 warp = (vec2(valueNoise(xz * 0.13), valueNoise(xz * 0.13 + 31.7)) - 0.5) * 9.0 + (vec2(valueNoise(xz * 0.8 + 7.1), valueNoise(xz * 0.8 + 57.3)) - 0.5) * 2.0;
-    Cover c = coverAt(xz + warp * smoothstep(12.0, 3.0, footprint));
+    Cover c = coverNear(xz, footprint);
     canopy = c.canopy;
-    forest = c.weight[7] + c.weight[8] + c.weight[9] + 0.8 * c.weight[10] + 0.6 * c.weight[11];
-    open = c.sky;
+    forest = forestShare(c);
+    open = skyUnder(c);
+    dapple = leafLight(c, direct);
     vec2 shift = vec2(0.0);
     vec3 made = sat; float kept = 1.0, water = 0.0;
     float patchy = fbm(xz * 0.35), broad = valueNoise(xz * 0.045 + 9.0);
@@ -418,14 +423,11 @@ void main() {
       gloss = max(gloss, puddle);
       shift *= 1.0 - puddle;
       if (water > 0.0) { made *= mix(1.0, 0.5, smoothstep(0.0, 0.12, water)); gloss = max(gloss, 0.6); }
-      open *= 1.0 - 0.62 * canopy * smoothstep(0.35, 0.8, forest + canopy);
     }
     nGround = normalize(vec3(nGround.x + shift.x * 0.75 * nGround.y, nGround.y, nGround.z + shift.y * 0.75 * nGround.y));
     colour = mix(sat, made, inCore);
   }
 
-  float ridge = ridgeSun(xz, 0.0), cloud = cloudSun(vWorld);
-  float direct = ridge * cloud;
   vec3 L = vec3(0.0);
   float shell = smoothstep(0.1, 0.9, vShell.y * smoothstep(0.35, 0.6, canopy + 0.25 * noise));
   if (shell < 1.0) {
@@ -434,9 +436,7 @@ void main() {
       float near = nearSun(vWorld, n, eye, noise);
       s *= near < 1.0 || eye < uNearReach ? near : canopySun(xz, 0.3, slope, noise);
     }
-    L = lightSurface(colour, nGround, toEye, s, open, gloss);
-    // Sunlight that came down through the leaves.
-    L += colour * uSunLight * (0.05 / PI * uSunDir.y * direct * canopy) * vec3(0.95, 1.1, 0.5);
+    L = lightSurface(colour, nGround, toEye, s, open, gloss) + colour * dapple;
   }
   if (shell > 0.0) {
     // Forest beyond the last drawn tree: crowns shaded from the same survey.
@@ -460,7 +460,7 @@ export class Ground {
     this.terrain = terrain;
     this.manifest = manifest;
     this.base = base;
-    this.paint = new GroundPaint(renderer);
+    this.paint = new GroundPaint(renderer, terrain.demUniforms);
     const { width, height } = manifest.cover;
     this.season = target(width, height, { type: THREE.UnsignedByteType, mips: true });
     this.season.texture.anisotropy = 4;

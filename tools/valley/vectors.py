@@ -115,6 +115,16 @@ def roads(elements):
     return out
 
 
+def streams(elements, names):
+    """Named creeks as mapped, each way drawn downstream."""
+    out = {name: [] for name in names}
+    for e in elements:
+        name = e["tags"].get("name", "").upper()
+        if e["type"] == "way" and e["tags"].get("waterway") in ("river", "stream") and name in out:
+            out[name].append(way_points(e))
+    return out
+
+
 def water(elements):
     out = []
     for e in elements:

@@ -128,12 +128,12 @@ export class Viewer {
     tell(0.75);
     this.footprints = structures.footprints;
     this.decks = structures.decks;
-    this.built = new Built(structures, { ...shared, uCanopy: this.ground.shared.uCanopy });
-    this.scene.add(this.built.group, waterMesh(structures.water, { ...shared, ...this.terrain.demUniforms, uSkyView: this.sky.uniforms.uSkyView, uCanopy: this.ground.shared.uCanopy, uGroundA: this.ground.shared.uGroundA, uGroundMean: this.ground.shared.uGroundMean }));
+    const { uCanopy, uGroundA, uGroundMean, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
+    this.built = new Built(structures, { ...shared, uCanopy, uGroundA, uGroundMean, uGroundMap });
+    this.scene.add(this.built.group, waterMesh(structures.water, { ...shared, ...this.terrain.demUniforms, uSkyView: this.sky.uniforms.uSkyView, uCanopy, uGroundA, uGroundMean }));
     this.near.scene.add(this.built.casters);
-    this.stones = new Stones(structures.tiles, { ...shared, uCanopy: this.ground.shared.uCanopy });
+    this.stones = new Stones(structures.tiles, { ...shared, uCanopy });
     this.scene.add(this.stones.group);
-    const { uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
     this.meadow = new Meadow({ ...shared, ...this.terrain.demUniforms, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow, uLeafInk: this.trees.shared.uLeafInk, uLeafMean: this.trees.shared.uLeafMean, uBarkA: this.trees.shared.uBarkA });
     this.scene.add(this.meadow.group);
     this.planted = this.ask('forest', { from: [eye.x, eye.z] }, (block) => {

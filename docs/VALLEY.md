@@ -12,8 +12,8 @@ The model covers 10 km by 18 km at full detail, from Bright to the head of Morse
 | Trees | Meta and WRI canopy height at 1 m, worked out from satellite photos of February 2019, or December 2016 in the eastern quarter | 657,388 crowns stand where the photos show them. 1.8 million more fill the same closed forest. Pines are grown forward, and harvested and replanted blocks follow the satellite pass of 22 December 2026. |
 | Ground colour | Sentinel-2, six two-month composites and the latest clear pass | 10 m pixels. Roofs and tree shadows are painted over with the open ground around them, and evergreen trees keep their summer colour. Grass, stones and leaf shapes are drawn in. |
 | Buildings | Overture outlines, about half with heights | Position and shape are mapped. Walls, roofs, windows and verandas are typical, not real. |
-| Creeks | Vicmap | Position is mapped. Width, bars and stones are typical. |
-| Roads, bridges, dams | OpenStreetMap | Position is mapped. The two swing bridges follow photos. |
+| Creeks | OpenStreetMap for Morses, its west branch, Growlers and Snowy; Vicmap for the rest | Position and direction are mapped, then moved a few metres where a road would run through the water. Width, speed, bars and stones are typical. |
+| Roads, bridges, dams | OpenStreetMap | Position is mapped. A way that crosses a flowing creek with no bridge mapped gets a plain one. The two swing bridges follow photos. |
 | Fences, grass, undergrowth, fallen wood | None | Fences follow Vicmap property lines. The rest is a guess from photos, placed by land cover. |
 | Sun, Moon, stars | Computed | Sun and Moon within 0.1° of PyEphem while they are up. |
 

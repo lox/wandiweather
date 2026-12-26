@@ -2,7 +2,8 @@
 // posts, wires and cables as instances near enough to see.
 import { THREE, HEADER, settled, unbounded, uniform } from './gpu.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
-import { SURFACE_GLSL, TREETOP_GLSL } from './ground.js';
+import { COVER_GLSL, SURFACE_GLSL, TREETOP_GLSL } from './ground.js';
+import { LINES_GLSL } from './ribbons.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 
 const SOLID_VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${TREETOP_GLSL}
@@ -14,9 +15,10 @@ void main() {
   gl_Position = uViewProj * vec4(fromCamera(position), 1.0);
 }`;
 
-const SOLID_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${SURFACE_GLSL}${SHADOW_GLSL}
+const SOLID_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${SURFACE_GLSL}${SHADOW_GLSL}${LINES_GLSL}${COVER_GLSL}
 in vec3 vWorld, vNormal; in vec4 vUv; in vec4 vTint; flat in vec4 vInfo; in float vOpen;
-uniform vec3 uCamera; uniform float uFrame, uWet, uNightLights;
+uniform vec3 uCamera, uGroundMean[8]; uniform float uFrame, uWet, uNightLights;
+uniform sampler2DArray uGroundA;
 out vec4 o;
 float seen(float period, float px) { return smoothstep(0.55 * period, 0.18 * period, px); } // is a repeat big enough to draw?
 float inside(vec2 p, vec2 half_, float soft) { vec2 d = abs(p) - half_; return smoothstep(soft, -soft, max(d.x, d.y)); }
@@ -29,7 +31,7 @@ void main() {
   float det = ux.x * uy.y - ux.y * uy.x, px = max(length(ux), length(uy));
   vec3 across = (dx * uy.y - dy * ux.y) * sign(det), down = (dy * ux.x - dx * uy.x) * sign(det);
   across /= max(length(across), 1e-9); down /= max(length(down), 1e-9);
-  float gloss = 0.0, ao = vTint.a; vec2 bump = vec2(0.0);
+  float gloss = 0.0, ao = vTint.a * vOpen, sun = ridgeSun(vWorld.xz, 3.0) * cloudSun(vWorld); vec2 bump = vec2(0.0); vec3 dapple = vec3(0.0);
   float stain = valueNoise(uv * vec2(1.7, 0.35) + seed * 91.0);
   if (material == 0 || material == 3) { // corrugated iron, ribs running down the sheet
     float period = material == 0 ? 0.076 : 0.19, rib = seen(period, px);
@@ -66,8 +68,13 @@ void main() {
     albedo *= (0.72 + 0.5 * h) * (1.0 - 0.75 * smoothstep(0.07, 0.02, min(f, 1.0 - f)) * seen(0.1, px)) * (0.75 + 0.35 * smoothstep(0.0, 0.5, uv.y));
   } else if (material == 6) albedo *= 0.82 + 0.26 * valueNoise(uv * vec2(2.2, 9.0) + seed * 17.0);
   else if (material == 7) gloss = 0.4;
+  else if (material == 9) { // the road's own seal, carried over a bridge with its lines, and shaded as the road is
+    Cover c = coverNear(vWorld.xz, px); ao = skyUnder(c); dapple = leafLight(c, sun);
+    vec3 a = pow(textureGrad(uGroundA, vec3(vWorld.xz / 2.6, 5.0), dx.xz / 2.6, dy.xz / 2.6).rgb, vec3(2.2)) / uGroundMean[5];
+    albedo *= mix(vec3(dot(a, vec3(0.3, 0.55, 0.15))), a, 0.55) * mix(0.875, 1.125, valueNoise(vWorld.xz * 0.045 + 9.0));
+    if (vInfo.z > 0.5) albedo = mix(albedo, vec3(0.62, 0.61, 0.57), 0.85 * roadLines(int(vInfo.z + 0.5), abs(uv.x - vUv.w), vUv.z, uv.y, px));
+  }
 
-  float sun = ridgeSun(vWorld.xz, 3.0) * cloudSun(vWorld);
   if (sun > 0.001) sun *= nearSun(vWorld, n, eye, noise);
   if (opening > 0 && uv.y < vUv.w && uv.y > 0.0) {
     float L = vUv.z, H = vUv.w, soft = max(px * 0.6, 0.004);
@@ -86,7 +93,7 @@ void main() {
       float there = opening == 4 || door || (h > 0.16 && L > 1.7) ? 1.0 : 0.0;
       vec2 p = vec2(x, y - mid);
       float frame = inside(p, half_ + 0.075, soft) * there, pane = inside(p, half_, soft) * there;
-      albedo = mix(albedo, vec3(0.62, 0.60, 0.55), frame); bump *= 1.0 - frame; ao = mix(ao, 1.0, frame);
+      albedo = mix(albedo, vec3(0.62, 0.60, 0.55), frame); bump *= 1.0 - frame; ao = mix(ao, vOpen, frame);
       if (door) {
         vec3 paint = h < 0.4 ? vec3(0.05, 0.10, 0.075) : h < 0.7 ? vec3(0.20, 0.05, 0.035) : vec3(0.32, 0.27, 0.2);
         albedo = mix(albedo, paint * (1.0 - 0.3 * inside(p - vec2(0.0, 0.42), vec2(0.28, 0.4), 0.02)), pane);
@@ -113,7 +120,7 @@ void main() {
   if (dot(n, toEye) < -0.2) n = -n;
   albedo *= 1.0 - 0.35 * uWet * (material == 0 || material == 3 ? 0.3 : 1.0);
   gloss = max(gloss, uWet * 0.45 * max(n.y, 0.0));
-  o = vec4(lightSurface(albedo, n, toEye, sun, ao * vOpen, gloss), 1.0);
+  o = vec4(lightSurface(albedo, n, toEye, sun, ao, gloss) + albedo * dapple, 1.0);
 }`;
 
 const THIN_COMMON = /* glsl */ `

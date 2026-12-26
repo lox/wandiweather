@@ -68,7 +68,7 @@ const tasks = {
     return { places: features.places };
   },
 
-  ribbons: () => buildRibbons(features, dem),
+  ribbons: () => buildRibbons(features),
 
   structures: () => buildStructures(features, dem),
 

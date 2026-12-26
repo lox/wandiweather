@@ -1,5 +1,5 @@
 // A growing mesh of flat faces, each with a material and a colour. Reflectances are linear.
-export const MATERIAL = { iron: 0, boards: 1, brick: 2, sheet: 3, timber: 4, concrete: 5, trim: 6, steel: 7, palings: 8 };
+export const MATERIAL = { iron: 0, boards: 1, brick: 2, sheet: 3, timber: 4, concrete: 5, trim: 6, steel: 7, palings: 8, seal: 9 };
 
 export const skin = (material, colour, more) => ({ material, colour, opening: 0, seed: 128, lit: 0, span: [1, 1], ...more });
 export const TIMBER = skin(MATERIAL.timber, [0.19, 0.155, 0.12]);
