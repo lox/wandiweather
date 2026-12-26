@@ -35,7 +35,12 @@ struct WandiTimelineProvider: AppIntentTimelineProvider {
         let snapshot = await WandiAPIClient.shared.fetchSnapshot(hourlyHours: 12)
         let entry = WandiTimelineEntry(date: now, snapshot: snapshot, mode: WidgetSharedStore.displayMode)
         let nextRefresh = Calendar.current.date(byAdding: .minute, value: 20, to: now) ?? now.addingTimeInterval(1200)
-        return Timeline(entries: [entry], policy: .after(nextRefresh))
+        var entries = [entry]
+        // WidgetKit may defer a refresh. Expire the measurement without a network request.
+        if context.family == .accessoryCircular, let until = snapshot.response.uvValidUntil, until >= now {
+            entries.append(WandiTimelineEntry(date: until.addingTimeInterval(1), snapshot: snapshot, mode: entry.mode))
+        }
+        return Timeline(entries: entries, policy: .after(nextRefresh))
     }
 }
 
@@ -123,7 +128,10 @@ struct WandiUVWidgetEntryView: View {
     let entry: WandiTimelineEntry
 
     var body: some View {
-        LockScreenUVCircularView(response: entry.snapshot.response)
+        let uv = entry.snapshot.source == .sample
+            ? UVSummary(liveUV: nil, isNight: false, isStale: false)
+            : entry.snapshot.response.uvSummary(at: entry.date)
+        LockScreenUVCircularView(uv: uv)
             .containerBackground(for: .widget) { Color.clear }
     }
 }

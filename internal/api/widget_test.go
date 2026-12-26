@@ -1279,6 +1279,43 @@ func TestTodayTemps_StationOutageKeepsForecastLow(t *testing.T) {
 	}
 }
 
+func TestUVNow(t *testing.T) {
+	for _, tt := range []struct {
+		label string
+		uv    sql.NullFloat64
+		age   time.Duration
+	}{
+		{"UV now 0 · Low", nullF(0), time.Hour},
+		{"UV now unavailable", sql.NullFloat64{}, 0},
+		{"UV now stale", nullF(5), time.Hour + time.Second},
+	} {
+		t.Run(tt.label, func(t *testing.T) {
+			st, loc := newMelbourneStore(t)
+			now := time.Date(2026, 12, 26, 8, 11, 0, 0, loc)
+			if err := st.UpsertStation(models.Station{StationID: "IWANDI25", Active: true, IsPrimary: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.InsertObservation(models.Observation{StationID: "IWANDI25", ObservedAt: now.Add(-tt.age).UTC(), UV: tt.uv, Temp: nullF(18)}); err != nil {
+				t.Fatal(err)
+			}
+			s := NewServer(st, "8080", loc, nil, t.TempDir())
+			s.SetNowFunc(func() time.Time { return now })
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/partials/current", nil))
+			if !strings.Contains(w.Body.String(), tt.label) {
+				t.Errorf("missing %q", tt.label)
+			}
+			payload := getJSON(t, s, "/api/widget")
+			if (field(payload, "current", "uv_valid_until") != nil) != tt.uv.Valid {
+				t.Error("only measured UV should have an expiry")
+			}
+			if (field(payload, "current", "uv") != nil) != (tt.uv.Valid && tt.age <= time.Hour) {
+				t.Error("only fresh UV should have a value")
+			}
+		})
+	}
+}
+
 // Regression (BOM outage, Dec 2026): with no fresh BOM daily row, today's UV
 // forecast and the outlook's UV come from Open-Meteo GFS; a fresh BOM row
 // with UV still wins.
@@ -1351,7 +1388,13 @@ func TestWidgetUV_BOMOutageUsesOpenMeteoGFS(t *testing.T) {
 			if len(got.Daily) == 0 || got.Daily[0].UVMax == nil || *got.Daily[0].UVMax != tt.wantMax {
 				t.Fatalf("daily[0] UV = %+v, want %.1f", got.Daily, tt.wantMax)
 			}
+			if tt.bomUV != 0 && got.Today.UVPeakTime != nil {
+				t.Error("daily BOM maximum must not borrow the GFS peak time")
+			}
 			if tt.bomUV == 0 {
+				if got.Today.UVPeakTime == nil || !got.Today.UVPeakTime.Equal(midnight.Add(14*time.Hour)) {
+					t.Errorf("peak time = %v, want 2 pm", got.Today.UVPeakTime)
+				}
 				// Crosses 3 between 10 AM (1.4) and 11 AM (4.9) at 10:27, and
 				// between 5 PM (4.9) and 6 PM (1) at 5:29; both round to :30.
 				wantStart := midnight.Add(10*time.Hour + 30*time.Minute)

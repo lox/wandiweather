@@ -15,6 +15,7 @@ const SunProtectionUV = 3.0
 type DailyUV struct {
 	Max      float64
 	Category string
+	PeakTime *time.Time // First hourly maximum, absent for daily-only or all-zero forecasts.
 	// Start and End bound the hours with UV at or above SunProtectionUV;
 	// nil when the day never reaches it.
 	Start, End *time.Time
@@ -92,7 +93,9 @@ func DailyUVFromHours(periods []models.ForecastPeriod, loc *time.Location) map[s
 		uv := DailyUV{}
 		first, last := -1, -1
 		for i, p := range pts {
-			uv.Max = math.Max(uv.Max, p.uv)
+			if p.uv > uv.Max {
+				uv.Max, uv.PeakTime = p.uv, &pts[i].at
+			}
 			if p.uv >= SunProtectionUV {
 				if first < 0 {
 					first = i

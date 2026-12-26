@@ -411,10 +411,11 @@ final class WandiWeatherTests: XCTestCase {
     }
 
     func testDecodesUVFieldsAndFormatsLockScreenDayAndNight() throws {
+        let observed = Date().ISO8601Format()
         let dayJSON = """
         {
           "location": "Wandiligong",
-          "updated_at": "2026-12-05T10:30:00+11:00",
+          "updated_at": "\(observed)",
           "condition": {
             "key": "clear_warm_day_clear", "base": "clear_warm", "time_of_day": "day",
             "smoke": "clear", "label": "Clear & Warm", "is_night": false, "sf_symbol": "sun.max.fill"
@@ -461,11 +462,29 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertTrue(day.dashboardPills.contains(where: { $0.id == "uv" && $0.tone == .uvVeryHigh }))
         XCTAssertFalse(day.statusPills.contains(where: { $0.id == "uv" }))
         XCTAssertEqual(day.hourly.first?.uv, 10)
+        XCTAssertEqual(day.dashboardPills.suffix(2).map(\.text), ["UV now 8 · Very High", "UV forecast peak 12 · Extreme"])
+        XCTAssertEqual(day.uvSummary(at: day.updatedAt.addingTimeInterval(3601)).displayValue, "—")
+
+        let morning = dayJSON.replacingOccurrences(of: "\"forecast_uv_max\": 12", with: "\"forecast_uv_max\": 7, \"uv_peak_time\": \"2026-12-05T03:00:00Z\"")
+        for (fields, value, badge, reading) in [
+            (#""uv": 0,"#, "0", "UV now", "0 · Low"),
+            ("", "—", "No UV data", "unavailable"),
+            (#""uv_valid_until": "2000-01-01T00:00:00Z","#, "—", "UV stale", "stale"),
+            (#""uv": 4, "uv_valid_until": "2000-01-01T00:00:00Z","#, "—", "UV stale", "stale")
+        ] {
+            let json = morning.replacingOccurrences(of: #""uv": 7.6,"#, with: fields)
+            let response = try decoder.decode(WidgetResponse.self, from: Data(json.utf8))
+            XCTAssertEqual(response.uvSummary.displayValue, value)
+            XCTAssertEqual(response.uvSummary.badgeLabel, badge)
+            XCTAssertEqual(response.dashboardPills.suffix(2).map(\.text), [
+                "UV now \(reading)", "UV forecast peak 7 · High around \(WandiClock.hourLabel(try XCTUnwrap(response.today?.uvPeakTime)).lowercased())"
+            ])
+        }
 
         let nightJSON = """
         {
           "location": "Wandiligong",
-          "updated_at": "2026-12-05T22:30:00+11:00",
+          "updated_at": "\(observed)",
           "condition": {
             "key": "clear_cool_night_clear", "base": "clear_cool", "time_of_day": "night",
             "smoke": "clear", "label": "Clear", "is_night": true, "sf_symbol": "moon.stars.fill"

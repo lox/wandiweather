@@ -99,6 +99,7 @@ public struct WidgetCurrent: Codable, Sendable, Equatable {
     public let windGust: Double?
     public let windDir: String?
     public let uv: Double?
+    public let uvValidUntil: Date?
     public let precipRate: Double?
     public let precipToday: Double?
     public let isRaining: Bool
@@ -111,6 +112,7 @@ public struct WidgetCurrent: Codable, Sendable, Equatable {
         case windSpeed = "wind_speed"
         case windGust = "wind_gust"
         case windDir = "wind_dir"
+        case uvValidUntil = "uv_valid_until"
         case precipRate = "precip_rate"
         case precipToday = "precip_today"
         case isRaining = "is_raining"
@@ -129,6 +131,7 @@ public struct WidgetToday: Codable, Sendable, Equatable {
     public let observedMaxUV: Double?
     public let observedMaxUVTime: String?
     public let forecastUVMax: Double?
+    public let uvPeakTime: Date?
     public let uvCategory: String?
     public let uvStartTime: Date?
     public let uvEndTime: Date?
@@ -150,6 +153,7 @@ public struct WidgetToday: Codable, Sendable, Equatable {
         case observedMaxUV = "observed_max_uv"
         case observedMaxUVTime = "observed_max_uv_time"
         case forecastUVMax = "forecast_uv_max"
+        case uvPeakTime = "uv_peak_time"
         case uvCategory = "uv_category"
         case uvStartTime = "uv_start_time"
         case uvEndTime = "uv_end_time"
@@ -439,14 +443,15 @@ public struct UVSummary: Sendable, Equatable {
 
     public let liveUV: Double?
     public let isNight: Bool
+    public let isStale: Bool
 
-    public var effectiveIndex: Double? {
-        if isNight { return 0 }
-        return liveUV.map { max(0, $0) }
+    public var badgeLabel: String {
+        if isStale { return "UV stale" }
+        return liveUV == nil ? "No UV data" : "UV now"
     }
 
     public var roundedIndex: Int? {
-        effectiveIndex.map { max(0, Int($0.rounded())) }
+        liveUV.map { Int($0.rounded()) }
     }
 
     public var displayValue: String {
@@ -454,11 +459,11 @@ public struct UVSummary: Sendable, Equatable {
     }
 
     public var gaugeValue: Double {
-        min(Self.scaleMax, max(0, effectiveIndex ?? 0))
+        min(Self.scaleMax, liveUV ?? 0)
     }
 
     public var category: UVCategory? {
-        effectiveIndex.map(UVCategory.forIndex)
+        liveUV.map(UVCategory.forIndex)
     }
 
     /// Compact inline label (e.g. "UV: 8") shown during daytime when UV is available.
@@ -619,29 +624,37 @@ public extension WidgetResponse {
         rainWindows.first { ($0.chance ?? 0) >= 25 || $0.amountDisplay != nil }
     }
 
-    var uvSummary: UVSummary {
-        let liveUV = current.uv.map { max(0, $0) }
-        let isNight = condition.isNight && (liveUV ?? 0) < 0.5
-        return UVSummary(liveUV: liveUV, isNight: isNight)
+    var uvSummary: UVSummary { uvSummary(at: .now) }
+
+    // Older cached responses have only the primary station's observation time.
+    var uvValidUntil: Date? {
+        current.uvValidUntil ?? current.uv.map { _ in updatedAt.addingTimeInterval(3600) }
     }
 
-    var dashboardUVPill: StatusPill? {
-        let uv = uvSummary
-        guard !uv.isNight, let rounded = uv.roundedIndex, let cat = uv.category else { return nil }
-        return StatusPill(
-            id: "uv",
-            icon: "sun.max.fill",
-            text: "UV \(rounded) · \(cat.label)",
-            tone: cat.pillTone
-        )
+    func uvSummary(at date: Date) -> UVSummary {
+        let stale = uvValidUntil.map { date > $0 || current.uv == nil } ?? false
+        let liveUV = stale ? nil : current.uv.map { max(0, $0) }
+        let isNight = condition.isNight && (liveUV ?? 0) < 0.5
+        return UVSummary(liveUV: liveUV, isNight: isNight, isStale: stale)
     }
 
     /// The Valley screen shows urgent warnings in their own card, so its hero
     /// pills leave them out; widgets keep them through `statusPills`.
     var dashboardPills: [StatusPill] {
         var pills = statusPills.filter { !$0.id.hasPrefix("alert-") }
-        if let uvPill = dashboardUVPill, !pills.contains(where: { $0.id == "uv" }) {
-            pills.append(uvPill)
+        let uv = uvSummary
+        guard !uv.isNight else { return pills }
+        let reading: String
+        if let index = uv.roundedIndex, let category = uv.category {
+            reading = "\(index) · \(category.label)"
+        } else {
+            reading = uv.isStale ? "stale" : "unavailable"
+        }
+        pills.append(StatusPill(id: "uv", icon: "sun.max.fill", text: "UV now \(reading)", tone: uv.category?.pillTone ?? .info))
+        if let peak = today?.forecastUVMax {
+            let category = UVCategory.forIndex(peak)
+            let time = today?.uvPeakTime.map { " around \(WandiClock.hourLabel($0).lowercased())" } ?? ""
+            pills.append(StatusPill(id: "uv-peak", icon: "sun.max", text: "UV forecast peak \(Int(peak.rounded())) · \(category.label)\(time)", tone: category.pillTone))
         }
         return pills
     }
@@ -765,6 +778,7 @@ public extension WidgetResponse {
                 windGust: 14.8,
                 windDir: "NW",
                 uv: 5.2,
+                uvValidUntil: nil,
                 precipRate: nil,
                 precipToday: 0.8,
                 isRaining: false
@@ -779,6 +793,7 @@ public extension WidgetResponse {
                 observedMaxUV: 5.4,
                 observedMaxUVTime: "10:10 AM",
                 forecastUVMax: 11,
+                uvPeakTime: nil,
                 uvCategory: "extreme",
                 uvStartTime: uvStart,
                 uvEndTime: uvEnd,

@@ -182,7 +182,7 @@ struct WidgetsPreviewTab: View {
                         .environment(\.colorScheme, .dark)
                         .foregroundStyle(.white)
 
-                    LockScreenUVCircularView(response: w)
+                    LockScreenUVCircularView(uv: w.uvSummary)
                         .frame(width: 58, height: 58)
                         .background(.ultraThinMaterial, in: Circle())
                         .environment(\.colorScheme, .dark)

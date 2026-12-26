@@ -82,6 +82,12 @@ An existing watch can stay open below the start threshold while recent rain rema
 
 Pushes, previews and pins use [the same server-built content](../internal/apns/payload.go). The app requests `/api/push/status?content=1&device_id=…` before replacing a pin. If the request fails, the existing card stays put. A push-started card carries its reservation timestamp so a late callback cannot dismiss its replacement.
 
+### UV now and forecast peak
+
+The web and iPhone show the primary station’s measured UV separately from today’s forecast peak. In `/api/widget`, `current.uv` includes a measured zero. `current.uv_valid_until` marks the end of the reading’s one-hour lifetime. A stale reading keeps its expiry but loses its value. A missing reading has neither field. The circular UV widget shows only the measurement, or a dash and the reason it’s unavailable.
+
+`today.forecast_uv_max` is the predicted peak. `today.uv_peak_time` is the first hour that reaches the highest positive GFS value in Melbourne time. A daily-only BOM forecast has no peak time. The sun-protection window is separate.
+
 ### Five-day outlook
 
 The website and iOS app show the high and low independently. A missing temperature displays as “—”. The rain line keeps small chances and 0% distinct from missing data. It shows the amount alone when only the amount is known, and “Rain unavailable” when neither value is available. Expand a day for the narrative and UV forecast.

@@ -12,6 +12,8 @@ import (
 // CurrentData contains all the data needed to render the current conditions view.
 type CurrentData struct {
 	Primary        *models.Observation
+	UVValidUntil   *time.Time `json:"-"`
+	UVNowCategory  string     `json:"-"`
 	ValleyTemp     float64
 	TempChangeRate *float64
 	FeelsLike      *float64
@@ -96,6 +98,7 @@ type TodayForecast struct {
 	UVMax              *float64
 	UVCategory         string
 	UVStartTime        *time.Time
+	UVPeakTime         *time.Time `json:",omitempty"`
 	UVEndTime          *time.Time
 	Explanation        forecast.TempExplanation
 }

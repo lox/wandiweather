@@ -107,6 +107,11 @@ func (s *Server) buildCurrentData(now time.Time, observations *stationObservatio
 
 		if st.StationID == primaryStationID {
 			data.LastUpdated = obs.ObservedAt.In(s.loc)
+			if obs.UV.Valid {
+				until := data.LastUpdated.Add(staleObservationThreshold)
+				data.UVValidUntil = &until
+				data.UVNowCategory = forecast.UVCategory(obs.UV.Float64)
+			}
 		}
 
 		if observationIsStale(obs, now) {
@@ -289,6 +294,7 @@ func (s *Server) todayForecast(outlook *forecast.Outlook, now time.Time) *TodayF
 	if uv, ok := dayUV(day.BOM, s.uvOutlook(now), outlook.TodayDate, s.loc); ok {
 		tf.UVMax = &uv.Max
 		tf.UVCategory = uv.Category
+		tf.UVPeakTime = uv.PeakTime
 		tf.UVStartTime = uv.Start
 		tf.UVEndTime = uv.End
 	}

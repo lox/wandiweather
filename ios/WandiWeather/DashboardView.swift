@@ -90,7 +90,9 @@ struct ValleyDashboardView: View {
                                 offlineCachedBanner(updatedAt: w.updatedAt, theme: theme)
                             }
 
-                            floatingHero(w: w)
+                            TimelineView(.everyMinute) { _ in
+                                floatingHero(w: w)
+                            }
 
                             if !urgentAlerts.isEmpty {
                                 urgentAlertsSection(urgentAlerts)
