@@ -16,6 +16,7 @@ os.environ.update(AWS_NO_SIGN_REQUEST="YES", GDAL_DISABLE_READDIR_ON_OPEN="EMPTY
 import rasterio  # noqa: E402
 from rasterio.transform import from_origin  # noqa: E402
 from rasterio.warp import Resampling, reproject  # noqa: E402
+from scipy.ndimage import gaussian_filter  # noqa: E402
 
 STAC = "https://earth-search.aws.element84.com/v1/search"
 BANDS = ["blue", "green", "red", "rededge1", "rededge2", "nir", "swir16", "swir22"]
@@ -47,6 +48,17 @@ def natural(rgb, green, share, trust):
     y = np.tensordot(LUMA, seen, 1)
     hue *= (y / np.tensordot(LUMA, hue, 1))[None]
     return seen + (hue - seen) * trust[None]
+
+
+def fill(bands, gaps, weight):
+    """Replaces the cells in gaps with what lies around them, near cells first, by weight."""
+    w = np.where(gaps, 0, weight)
+    around = [gaussian_filter(w, s) for s in (2, 7)]
+    out = bands.copy()
+    for band in out:
+        near, far = (gaussian_filter(band * w, s) for s in (2, 7))
+        band[gaps] = ((near + 0.05 * far) / (around[0] + 0.05 * around[1]))[gaps]
+    return out
 
 
 def search(tile, start, end, max_cloud):

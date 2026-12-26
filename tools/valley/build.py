@@ -85,20 +85,36 @@ def classes():
     return landcover.classify(CORE, bins, latest, dem_core(), stats[0], stats[1], vectors.osm(CORE))
 
 
+def roofs():
+    import landcover
+    import vectors
+
+    _, bins, latest, _ = core_layers()
+    return landcover.roofs(CORE, [(bins[0] + bins[5]) / 2, latest], vectors.osm(CORE))
+
+
 def step_colour():
     import landcover as lc
     import sentinel
     from scipy.ndimage import gaussian_filter
 
     stats, bins, latest, latest_id = core_layers()
-    kinds, _ = classes()
+    kinds, aux = classes()
+    # The viewer draws its own buildings and shadows. What the satellite saw of the real
+    # ones would lie beside them on the ground, blurred and a little out of place.
+    roof = roofs()
+
+    def bare(bands):
+        return sentinel.fill(bands, roof | lc.shaded(bands, kinds, stats[1], roof), 1.03 - stats[1])
+
+    bins, latest = [bare(b) for b in bins], bare(latest)
     summer = (bins[0] + bins[5]) / 2
-    # Evergreen slopes keep their high-sun colour all year: low winter sun leaves
-    # terrain artefacts there, and the canopy itself barely changes.
+    # Evergreens keep their high-sun colour all year: low winter sun fills the canopy and
+    # steep slopes with shadow, and the leaves themselves barely change.
     gn, ge = np.gradient(dem_core(), 10)
     steep = np.clip((np.hypot(gn, ge) - 0.12) / 0.12, 0, 1)
-    evergreen = np.isin(kinds, (lc.PINE, lc.DRY_FOREST, lc.DAMP_FOREST)).astype(np.float32)
-    hold = np.clip(gaussian_filter(np.maximum(evergreen, 0), 0.8) * 1.3, 0, 1)
+    evergreen = np.isin(kinds, (lc.PINE, lc.DRY_FOREST, lc.DAMP_FOREST)) | ((kinds == lc.RIPARIAN) & (aux["deciduous"] < 0.1))
+    hold = np.clip(gaussian_filter(evergreen.astype(np.float32), 0.8) * 1.3, 0, 1)
     hold = np.maximum(hold, steep * 0.75)
     gums = np.isin(kinds, (lc.DRY_FOREST, lc.DAMP_FOREST, lc.RIPARIAN))
     green = np.where(gums, sentinel.GUM_GREEN[:, None, None], np.where(kinds == lc.PINE, sentinel.PINE_GREEN[:, None, None], sentinel.GRASS_GREEN[:, None, None]))
@@ -132,14 +148,15 @@ def step_far_colour():
 
 
 def step_cover():
+    import landcover as lc
+
     stats, *_ = core_layers()
     kinds, _ = classes()
+    kinds[(kinds == lc.SOIL) & roofs()] = lc.GRASS  # a roof, bright and bare, passes for soil
     # Half-metre canopy tops and sixteenths of cover: finer steps only store survey noise.
     top = np.clip(np.round(stats[2] * 2), 0, 255)
     cover = np.round(stats[1] * 15)
     pack.bytes_delta("cover.bin.gz", [kinds, top, cover])
-    import landcover as lc
-
     return {"cover": {**CORE.meta(), "file": "cover.bin.gz", "classes": lc.NAMES}}
 
 
