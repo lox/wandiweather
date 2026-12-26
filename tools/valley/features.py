@@ -1,6 +1,8 @@
 """Roads, creeks, water, buildings and boundaries, fitted to the terrain."""
+from collections import Counter
+
 import numpy as np
-from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, spline_filter
 from shapely.geometry import LineString, Point, box, shape
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -16,12 +18,14 @@ KIND_OF = {"primary_link": "primary", "secondary_link": "secondary", "tertiary_l
 
 
 class Surface:
-    def __init__(self, grid, dem):
-        self.grid, self.dem = grid, dem
+    """Heights between cells, by the same cubic spline the viewer draws."""
 
-    def at(self, pts, dem=None):
+    def __init__(self, grid, dem):
+        self.grid, self.spline = grid, spline_filter(dem)
+
+    def at(self, pts):
         r, q = self.grid.rowcol(pts[:, 0], pts[:, 1])
-        return map_coordinates(self.dem if dem is None else dem, [r, q], order=1, mode="nearest")
+        return map_coordinates(self.spline, [r, q], mode="nearest", prefilter=False)
 
 
 def resample(pts, step):
@@ -70,9 +74,34 @@ def monotone(z):
     return np.concatenate([np.full(n, value) for value, n in blocks])
 
 
+def smooth_along(z):
+    """Evens out a line's heights without pulling its ends towards the middle."""
+    return gaussian_filter1d(np.pad(z, 8, mode="reflect", reflect_type="odd"), 2)[8:-8]
+
+
+def node(p):
+    return round(float(p[0])), round(float(p[1]))
+
+
+def meetings(lines):
+    """How many of the lines pass through each point."""
+    return Counter(n for pts in lines for n in {node(p) for p in pts})
+
+
+def away(pts, meets):
+    """How far a line may leave the natural ground: not at all at an end that no other line meets, fully three points on."""
+    i = np.arange(len(pts))
+    share = np.full(len(pts), 3)
+    if meets[node(pts[0])] < 2:
+        share = np.minimum(share, i)
+    if meets[node(pts[-1])] < 2:
+        share = np.minimum(share, i[::-1])
+    return share / 3
+
+
 def build(grid, dem, classes, latest):
     surf = Surface(grid, dem)
-    smooth = gaussian_filter(dem, 1.2)
+    smooth = Surface(grid, gaussian_filter(dem, 1.2))
     elements = v.osm(grid)
     area = box(*grid.bounds()).buffer(-15)
     names, name_index = [], {}
@@ -89,17 +118,21 @@ def build(grid, dem, classes, latest):
     creeks, creek_lines = [], []
     big = {"OVENS RIVER": (16, 1.9), "MORSES CREEK": (7, 1.5)}
     mid = {"MORSES CREEK WEST BRANCH", "GROWLERS CREEK", "GERMAN CREEK", "BAKERS GULLY CREEK", "GROWLERS CREEK EAST BRANCH", "GROWLERS CREEK WEST BRANCH", "SNOWY CREEK"}
-    for props, geom in v.vicmap("hy_watercourse", grid):
+    watercourses = v.vicmap("hy_watercourse", grid)
+    meets = meetings(np.asarray(g.coords) for _, g in watercourses)
+    for props, geom in watercourses:
         name = (props.get("name") or "").upper()
         width, cut = big.get(name, (3.2, 1.0) if name in mid else (1.5, 0.7) if name else (0.8, 0.45))
         for pts in clip(np.asarray(geom.coords)[:, :2], area):
             pts = resample(pts, 8)
             if pts is None or len(pts) < 2:
                 continue
-            z = gaussian_filter1d(surf.at(pts), 2, mode="nearest")
-            if z[0] < z[-1]:
-                pts, z = pts[::-1], z[::-1]
-            z = monotone(z) - cut
+            ground = surf.at(pts)
+            if ground[0] < ground[-1]:
+                pts, ground = pts[::-1], ground[::-1]
+            # The closest line that only falls, in a bed no less than half its depth into the ground.
+            depth = cut * away(pts, meets)
+            z = np.minimum.accumulate(np.minimum(monotone(smooth_along(ground)) - depth, ground - depth / 2))
             creeks.append(dict(w=round(width * 10), n=name_id(name.title()), p=pack.ints(pts), z=pack.ints(z[:, None])))
             if width >= 3:
                 creek_lines.append((LineString(pts), width))
@@ -109,6 +142,7 @@ def build(grid, dem, classes, latest):
     gated = next(Point(p["x"], p["y"]) for p in spots if p["n"] == "Chinese Swing Bridge")
     roads, bridges, surfaces = [], [], v.SURFACES
     road_list = v.roads(elements)
+    meets = meetings(r["pts"] for r in road_list)
     unbridged = 0
     for r in road_list:
         kind = KIND_OF.get(r["kind"], r["kind"])
@@ -116,7 +150,7 @@ def build(grid, dem, classes, latest):
             pts = resample(pts, 9)
             if pts is None:
                 continue
-            z = surf.at(pts, smooth)
+            z = smooth.at(pts)
             if r["bridge"]:
                 z = np.linspace(z[0], z[-1], len(z)) + 0.35
                 # How it is held up: 0 from below, 1 slung from plain towers, 2 slung from the Chinese gates, whose way has no name.
@@ -137,7 +171,9 @@ def build(grid, dem, classes, latest):
                         ends = [line.interpolate(max(0, s - width / 2 - 2.5)), line.interpolate(min(line.length, s + width / 2 + 2.5))]
                         q = np.array([[p.x, p.y] for p in ends])
                         if np.hypot(*(q[1] - q[0])) > 2:
-                            bridges.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=-1, p=pack.ints(q), z=pack.ints((surf.at(q, smooth) + 0.25)[:, None]), h=0))
+                            bridges.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=-1, p=pack.ints(q), z=pack.ints((smooth.at(q) + 0.25)[:, None]), h=0))
+            ground = surf.at(pts)
+            z = ground + (z - ground) * away(pts, meets)
             roads.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=name_id(r["name"]), p=pack.ints(pts), z=pack.ints(z[:, None])))
 
     ponds = []

@@ -397,7 +397,8 @@ void main() {
         if (kind.a > 0.01) {
           Mix r = Mix(vec3(0.0), vec2(0.0), 0.0);
           vec3 seal = mix(vec3(0.105, 0.100, 0.094), vec3(0.135, 0.127, 0.117), broad), gravel = vec3(0.27, 0.215, 0.155), dirt = mix(vec3(0.25, 0.165, 0.10), sat * 1.6, 0.35), stones = vec3(0.175, 0.135, 0.088);
-          float bed = max(0.0, kind.a - kind.r - kind.g - kind.b);
+          float bed = max(0.0, kind.a - kind.r - kind.g - kind.b), fallen = bed * smoothstep(0.62, 0.45, nGround.y);
+          bed -= fallen; kind.a -= fallen; // no stones lie on the side of a road's fill
           if (footprint < 1.0) {
             lay(r, 5, kind.r, 2.6, xz, seal); lay(r, 4, kind.g, 1.6, xz, gravel); lay(r, 3, kind.b, 2.1, xz, dirt); lay(r, 6, bed, 1.5, xz, stones);
           } else { r.colour = seal * kind.r + gravel * kind.g + dirt * kind.b + stones * bed; r.weight = kind.a; }
