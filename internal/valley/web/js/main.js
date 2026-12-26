@@ -111,11 +111,12 @@ async function boot() {
   const tell = (state) => {
     const live = timeline.at == null;
     const now = live && Date.now() - weather.last < STALE ? data.current : null;
-    const { temp, humidity, wind_speed: speed, wind_dir: from = compass(Math.atan2(-state.wind[0], state.wind[1]) * DEG) } = now ?? state;
+    const { temp, humidity, wind_speed: speed } = now ?? state;
+    const from = now ? now.wind_dir : compass(Math.atan2(-state.wind[0], state.wind[1]) * DEG);
     const label = now ? data.condition.label : state.label;
     say($('temp'), temp == null ? '' : `${Math.round(temp)}°`);
     say($('cond'), label ?? '');
-    const air = [speed != null && (Math.round(speed) ? `${from} ${Math.round(speed)} km/h` : 'Calm'), humidity != null && `${Math.round(humidity)}% humidity`];
+    const air = [speed != null && (Math.round(speed) ? `${from ?? 'Wind'} ${Math.round(speed)} km/h` : 'Calm'), humidity != null && `${Math.round(humidity)}% humidity`];
     const rain = now ? now.precip_today > 0 && `${now.precip_today} mm today` : state.rain > 0.05 && `${state.rain.toFixed(1)} mm/h`;
     say($('detail'), [...air, rain].filter(Boolean).join(' · '));
     const ago = Math.max(0, Math.round((Date.now() - weather.last) / MINUTE));

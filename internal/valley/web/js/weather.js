@@ -168,17 +168,18 @@ export class Weather {
     // Fog wants still, saturated air under a low Sun.
     const calm = 1 - smoothstep(1.2, 3, speed);
     const low = 1 - smoothstep(7, 20, sunAltitude);
-    const read = ms < this.last + STALE && this.seen.rain.at(Math.min(ms, this.last + 1)) != null; // every reading gives a rate
-    const observed = read && ms <= this.last + 30 * MINUTE;
-    const fog = falling ? 0 : (observed ? 1 : 0.5) * smoothstep(1.3, 0.3, spread) * calm * low * (1 - 0.5 * smoothstep(0.8, 1, cover));
+    const past = ms <= this.last + 30 * MINUTE;
+    const fog = falling ? 0 : (past ? 1 : 0.5) * smoothstep(1.3, 0.3, spread) * calm * low * (1 - 0.5 * smoothstep(0.8, 1, cover));
     // After rain, scraps of cloud hang on the wet hills.
     const scud = 0.2 * smoothstep(0.35, 0.8, wet) * smoothstep(3, 1, spread) * (1 - smoothstep(1, 4, rain));
     const humidity = 100 * Math.exp((17.62 * ((temp ?? 15) - spread)) / (243.12 + (temp ?? 15) - spread) - (17.62 * (temp ?? 15)) / (243.12 + (temp ?? 15)));
     // Smoke and dust swell as the air gets damp.
     const swell = ((1 - Math.min(humidity / 100, 0.96)) / 0.6) ** -0.45;
+    const read = ms < this.last + STALE && this.seen.rain.at(Math.min(ms, this.last + 1)) != null; // every reading gives a rate
 
     return {
-      rain, cover, gloom, wet, wind, speed, gust, observed,
+      rain, cover, gloom, wet, wind, speed, gust,
+      observed: read && past,
       held: read && this.due.rain.at(ms) == null, // on the last reading, for want of a forecast
       base: GROUND + lerp(settled, falling ? Math.min(rising, 900) : rising, day),
       thick: 420 + 420 * heap + 900 * clamp(gloom) * (1 - heap),
