@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/lox/wandiweather/internal/forecast"
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) bool {
@@ -26,7 +28,15 @@ func (s *Server) handleAPICurrent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, data)
+	if !writeJSON(w, http.StatusOK, data) || r.Method != http.MethodGet || data.station == "" || data.TodayForecast == nil {
+		return
+	}
+	exp := data.TodayForecast.Explanation
+	if exp.MaxSource != "" {
+		if err := s.store.RecordHighShadow(data.station, data.issued, exp.MaxSource, exp.MaxRaw, exp.MaxFinal, forecast.BOMDayStartHour); err != nil {
+			log.Printf("api: high shadow: %v", err)
+		}
+	}
 }
 
 func (s *Server) handleAPIHistory(w http.ResponseWriter, r *http.Request) {
