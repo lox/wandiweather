@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"time"
 
 	"github.com/lox/wandiweather/internal/emergency"
@@ -22,12 +23,13 @@ func (s *Store) UpsertAlert(alert emergency.Alert, now time.Time) error {
 			headline = excluded.headline,
 			body = excluded.body,
 			last_seen_at = excluded.last_seen_at,
+			created_at = COALESCE(excluded.created_at, emergency_alerts.created_at),
 			updated_at = excluded.updated_at
 	`,
 		alert.ID, alert.Category, alert.SubCategory, alert.Name, alert.Status,
 		alert.Location, alert.Distance, alert.Severity, alert.Lat, alert.Lon,
 		alert.Headline, alert.Body, alert.URL,
-		now, now, alert.Created, alert.Updated,
+		now, now, sql.NullTime{Time: alert.Created, Valid: !alert.Created.IsZero()}, alert.Updated,
 	)
 	return err
 }

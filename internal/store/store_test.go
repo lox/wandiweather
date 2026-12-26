@@ -34,8 +34,10 @@ func TestActiveAlertsKeepLatestBOMBulletin(t *testing.T) {
 	s := setupTestStore(t)
 	now := time.Now().UTC()
 	for _, a := range []emergency.Alert{
+		{ID: "IDV21037/old", Category: "Met", Status: "Warning"}, // Issue time missing on first poll.
 		{ID: "IDV21037/new", Category: "Met", Status: "Warning", Name: "Severe Weather Warning for DAMAGING WINDS", Location: "North East", Created: now, Distance: 10, URL: "latest"},
 		{ID: "IDV21037/old", Category: "Met", Status: "Warning", Name: "Severe Weather Warning for DAMAGING WINDS and HEAVY RAINFALL", Location: "East Gippsland and North East", Created: now.Add(-time.Hour), Distance: 4},
+		{ID: "IDV21037/new", Category: "Met", Status: "Warning", Name: "Severe Weather Warning for DAMAGING WINDS"}, // Don't erase the known issue time.
 		{ID: "IDV20600/east", Category: "Met", Status: "Warning", Name: "Strong Wind Warning", Location: "East", Created: now},
 		{ID: "IDV20600/west", Category: "Met", Status: "Warning", Name: "Strong Wind Warning", Location: "West", Created: now.Add(-time.Hour)},
 		{ID: "IDV20600/previous", Category: "Met", Status: "Warning", Name: "Strong Wind Warning", Location: "East", Created: now.Add(-time.Hour)},
