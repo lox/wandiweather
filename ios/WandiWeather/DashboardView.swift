@@ -90,8 +90,8 @@ struct ValleyDashboardView: View {
                                 offlineCachedBanner(updatedAt: w.updatedAt, theme: theme)
                             }
 
-                            TimelineView(.everyMinute) { _ in
-                                floatingHero(w: w)
+                            TimelineView(.everyMinute) { context in
+                                floatingHero(w: w, at: context.date)
                             }
 
                             if !urgentAlerts.isEmpty {
@@ -236,9 +236,9 @@ struct ValleyDashboardView: View {
 
     // MARK: - Full-Bleed Floating Hero
 
-    private func floatingHero(w: WidgetResponse) -> some View {
+    private func floatingHero(w: WidgetResponse, at date: Date) -> some View {
         let fade = Double(max(0.15, 1 - collapseProgress * 0.9))
-        let pills = w.dashboardPills
+        let pills = w.dashboardPills(at: date)
         let hasElevatedFirePill = pills.contains { $0.id == "fire" }
 
         return VStack(spacing: 5) {

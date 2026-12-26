@@ -132,7 +132,7 @@ final class WandiWeatherTests: XCTestCase {
         // Urgent VicEmergency alerts take top pill priority.
         XCTAssertEqual(decoded.statusPills.first?.tone, .emergency)
         // The Valley screen shows the warning in its own card, not again in the hero pills.
-        XCTAssertFalse(decoded.dashboardPills.contains { $0.id.hasPrefix("alert-") })
+        XCTAssertFalse(decoded.dashboardPills(at: decoded.updatedAt).contains { $0.id.hasPrefix("alert-") })
         XCTAssertEqual(decoded.inversion?.elevationTiers.map(\.id), ["valley_floor", "upper"])
         XCTAssertEqual(decoded.inversion?.elevationTiers.first?.elevationLabel, "386m")
         XCTAssertEqual(decoded.inversion?.elevationTiers.last?.title, "Smoko")
@@ -459,13 +459,18 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertEqual(uv.compactLabel, "UV: 8")
         XCTAssertEqual(day.highLowWithUVText, "L:11°  H:29°  UV: 8")
         XCTAssertEqual(day.inlineLockScreenText, "25° Wandi · UV: 8")
-        XCTAssertTrue(day.dashboardPills.contains(where: { $0.id == "uv" && $0.tone == .uvVeryHigh }))
+        XCTAssertTrue(day.dashboardPills(at: day.updatedAt).contains(where: { $0.id == "uv" && $0.tone == .uvVeryHigh }))
         XCTAssertFalse(day.statusPills.contains(where: { $0.id == "uv" }))
         XCTAssertEqual(day.hourly.first?.uv, 10)
-        XCTAssertEqual(day.dashboardPills.suffix(2).map(\.text), ["UV now 8 · Very High", "UV forecast peak 12 · Extreme"])
+        let cachedJSON = dayJSON.replacingOccurrences(of: observed, with: "2026-12-04T21:11:00Z")
+        let cached = try decoder.decode(WidgetResponse.self, from: Data(cachedJSON.utf8))
+        XCTAssertEqual(cached.dashboardPills(at: cached.updatedAt).suffix(2).map(\.text), ["UV now 8 · Very High", "UV forecast peak 12 · Extreme"])
+        let midnight = try Date("2026-12-05T13:00:00Z", strategy: .iso8601)
+        XCTAssertTrue(cached.dashboardPills(at: midnight.addingTimeInterval(-1)).contains { $0.text == "UV forecast peak 12 · Extreme" })
+        XCTAssertFalse(cached.dashboardPills(at: midnight).contains { $0.id == "uv-peak" })
         XCTAssertEqual(day.uvSummary(at: day.updatedAt.addingTimeInterval(3601)).displayValue, "—")
 
-        let morning = dayJSON.replacingOccurrences(of: "\"forecast_uv_max\": 12", with: "\"forecast_uv_max\": 7, \"uv_peak_time\": \"2026-12-05T03:00:00Z\"")
+        let morning = cachedJSON.replacingOccurrences(of: #""forecast_uv_max": 12"#, with: #""forecast_uv_max": 7, "uv_peak_time": "2026-12-05T03:00:00Z""#)
         for (fields, value, badge, reading) in [
             (#""uv": 0,"#, "0", "UV now", "0 · Low"),
             ("", "—", "No UV data", "unavailable"),
@@ -474,9 +479,10 @@ final class WandiWeatherTests: XCTestCase {
         ] {
             let json = morning.replacingOccurrences(of: #""uv": 7.6,"#, with: fields)
             let response = try decoder.decode(WidgetResponse.self, from: Data(json.utf8))
-            XCTAssertEqual(response.uvSummary.displayValue, value)
-            XCTAssertEqual(response.uvSummary.badgeLabel, badge)
-            XCTAssertEqual(response.dashboardPills.suffix(2).map(\.text), [
+            XCTAssertEqual(response.uvSummary(at: response.updatedAt).displayValue, value)
+            XCTAssertEqual(response.uvSummary(at: response.updatedAt).badgeLabel, badge)
+            XCTAssertFalse(response.dashboardPills(at: midnight).contains { $0.id == "uv-peak" })
+            XCTAssertEqual(response.dashboardPills(at: response.updatedAt).suffix(2).map(\.text), [
                 "UV now \(reading)", "UV forecast peak 7 · High around \(WandiClock.hourLabel(try XCTUnwrap(response.today?.uvPeakTime)).lowercased())"
             ])
         }
@@ -520,7 +526,7 @@ final class WandiWeatherTests: XCTestCase {
         XCTAssertNil(nightUV.compactLabel)
         XCTAssertEqual(night.highLowWithUVText, "L:11°  H:29°")
         XCTAssertEqual(night.inlineLockScreenText, "14° Wandi · Clear")
-        XCTAssertFalse(night.dashboardPills.contains(where: { $0.id == "uv" }))
+        XCTAssertFalse(night.dashboardPills(at: night.updatedAt).contains(where: { $0.id == "uv" }))
     }
 
     func testAtmosphericSurfacePolarityAndInstrumentHelpers() {

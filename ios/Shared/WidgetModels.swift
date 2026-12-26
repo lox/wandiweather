@@ -640,9 +640,9 @@ public extension WidgetResponse {
 
     /// The Valley screen shows urgent warnings in their own card, so its hero
     /// pills leave them out; widgets keep them through `statusPills`.
-    var dashboardPills: [StatusPill] {
+    func dashboardPills(at date: Date) -> [StatusPill] {
         var pills = statusPills.filter { !$0.id.hasPrefix("alert-") }
-        let uv = uvSummary
+        let uv = uvSummary(at: date)
         guard !uv.isNight else { return pills }
         let reading: String
         if let index = uv.roundedIndex, let category = uv.category {
@@ -651,7 +651,8 @@ public extension WidgetResponse {
             reading = uv.isStale ? "stale" : "unavailable"
         }
         pills.append(StatusPill(id: "uv", icon: "sun.max.fill", text: "UV now \(reading)", tone: uv.category?.pillTone ?? .info))
-        if let peak = today?.forecastUVMax {
+        let localDay = date.formatted(Date.ISO8601FormatStyle(timeZone: WandiClock.melbourneTimeZone).year().month().day())
+        if let peak = today?.forecastUVMax, daily.contains(where: { $0.isToday && $0.date == localDay }) {
             let category = UVCategory.forIndex(peak)
             let time = today?.uvPeakTime.map { " around \(WandiClock.hourLabel($0).lowercased())" } ?? ""
             pills.append(StatusPill(id: "uv-peak", icon: "sun.max", text: "UV forecast peak \(Int(peak.rounded())) · \(category.label)\(time)", tone: category.pillTone))

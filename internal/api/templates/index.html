@@ -970,15 +970,21 @@
         window.addEventListener('scroll', onScroll, { passive: true });
 
         // A failed HTMX refresh leaves the previous reading on screen.
+        let uvTimer;
         function expireUV() {
+            clearTimeout(uvTimer);
             const pill = document.querySelector('[data-uv-until]');
-            if (!pill || Date.now() <= Number(pill.dataset.uvUntil)) return;
+            if (!pill) return;
+            const remaining = Number(pill.dataset.uvUntil) - Date.now();
+            if (remaining >= 0) {
+                uvTimer = setTimeout(expireUV, remaining + 1);
+                return;
+            }
             pill.removeAttribute('data-uv-until');
             pill.className = 'pill';
             pill.textContent = 'UV now stale';
             document.getElementById('uv-reading')?.replaceChildren('Reading stale');
         }
-        window.setInterval(expireUV, 60000);
         document.addEventListener('visibilitychange', expireUV);
 
         var aqBands = [[0, '#22c55e'], [12, '#eab308'], [25, '#f97316'], [50, '#ef4444'], [100, '#ef4444']];
@@ -1197,6 +1203,7 @@
                 }
             }
             if (e.detail.target && e.detail.target.id === 'current') {
+                expireUV();
                 applyInstruments();
                 onScroll();
                 selectTelemetryTab(window.wwState.tab);
