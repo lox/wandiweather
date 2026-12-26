@@ -88,15 +88,15 @@ def meetings(lines):
     return Counter(n for pts in lines for n in {node(p) for p in pts})
 
 
-def away(pts, meets):
-    """How far a line may leave the natural ground: not at all at an end that no other line meets, fully three points on."""
-    i = np.arange(len(pts))
-    share = np.full(len(pts), 3)
+def settle(z, ground, pts, meets):
+    """Brings a line's heights to the natural ground at an end that no other line meets, over three points or the whole of a short line."""
+    i = np.arange(len(pts)) / min(3, len(pts) - 1)
+    share = np.ones(len(pts))
     if meets[node(pts[0])] < 2:
         share = np.minimum(share, i)
     if meets[node(pts[-1])] < 2:
         share = np.minimum(share, i[::-1])
-    return share / 3
+    return ground + (z - ground) * share
 
 
 def build(grid, dem, classes, latest):
@@ -131,8 +131,8 @@ def build(grid, dem, classes, latest):
             if ground[0] < ground[-1]:
                 pts, ground = pts[::-1], ground[::-1]
             # The closest line that only falls, in a bed no less than half its depth into the ground.
-            depth = cut * away(pts, meets)
-            z = np.minimum.accumulate(np.minimum(monotone(smooth_along(ground)) - depth, ground - depth / 2))
+            z = np.minimum.accumulate(np.minimum(monotone(smooth_along(ground)) - cut, ground - cut / 2))
+            z = settle(z, ground, pts, meets)
             creeks.append(dict(w=round(width * 10), n=name_id(name.title()), p=pack.ints(pts), z=pack.ints(z[:, None])))
             if width >= 3:
                 creek_lines.append((LineString(pts), width))
@@ -172,8 +172,7 @@ def build(grid, dem, classes, latest):
                         q = np.array([[p.x, p.y] for p in ends])
                         if np.hypot(*(q[1] - q[0])) > 2:
                             bridges.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=-1, p=pack.ints(q), z=pack.ints((smooth.at(q) + 0.25)[:, None]), h=0))
-            ground = surf.at(pts)
-            z = ground + (z - ground) * away(pts, meets)
+            z = settle(z, surf.at(pts), pts, meets)
             roads.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=name_id(r["name"]), p=pack.ints(pts), z=pack.ints(z[:, None])))
 
     ponds = []
