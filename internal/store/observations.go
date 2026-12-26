@@ -665,6 +665,38 @@ func (s *Store) GetTodayRegime(stationID string, today time.Time) (string, error
 	return "", nil
 }
 
+// SunSlot is the quarter hour of the UTC day that t falls in.
+func SunSlot(t time.Time) int {
+	t = t.UTC()
+	return t.Hour()*4 + t.Minute()/15
+}
+
+// BrightestSun returns the strongest solar radiation (W/m²) a station recorded
+// in each SunSlot over [start, end). A few weeks of it stands for a clear sky
+// at that station, with its ridges, nearby trees and sensor error included.
+func (s *Store) BrightestSun(stationID string, start, end time.Time) ([96]float64, error) {
+	var brightest [96]float64
+	rows, err := s.db.Query(`
+		SELECT CAST(strftime('%s', substr(observed_at, 1, 19)) AS INTEGER) % 86400 / 900 AS slot, MAX(solar_radiation)
+		FROM observations
+		WHERE station_id = ? AND observed_at >= ? AND observed_at < ? AND solar_radiation IS NOT NULL
+		GROUP BY slot
+	`, stationID, start.UTC(), end.UTC())
+	if err != nil {
+		return brightest, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var slot int
+		var sun float64
+		if err := rows.Scan(&slot, &sun); err != nil {
+			return brightest, err
+		}
+		brightest[slot] = sun
+	}
+	return brightest, rows.Err()
+}
+
 // RainHistory contains rainfall totals for different time periods.
 type RainHistory struct {
 	Week  float64

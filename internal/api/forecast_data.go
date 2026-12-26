@@ -337,6 +337,11 @@ func buildHourlyForecastPoint(period models.ForecastPeriod, loc *time.Location) 
 			if component.TextValue.Valid {
 				point.WindDir = component.TextValue.String
 			}
+		case models.ForecastMetricCloudCover:
+			if component.Value.Valid {
+				v := int(math.Round(component.Value.Float64))
+				point.CloudCover = &v
+			}
 		}
 	}
 

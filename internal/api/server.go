@@ -129,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/forecast", s.handleAPIForecast)
 	mux.HandleFunc("/api/hourly", s.handleAPIHourly)
 	mux.HandleFunc("/api/widget", s.handleAPIWidget)
+	mux.HandleFunc("/api/valley", s.handleAPIValley)
 	mux.HandleFunc("/api/push/register", s.handleAPIPushRegister)
 	mux.HandleFunc("/api/push/activity-token", s.handleAPIPushActivityToken)
 	mux.HandleFunc("/api/push/dismiss", s.handleAPIPushDismiss)

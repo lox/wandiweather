@@ -180,6 +180,7 @@ type HourlyForecastPoint struct {
 	WindSpeed         *float64   `json:"wind_speed,omitempty"`
 	WindGust          *float64   `json:"wind_gust,omitempty"`
 	WindDir           string     `json:"wind_dir,omitempty"`
+	CloudCover        *int       `json:"cloud_cover,omitempty"`
 }
 
 // ForecastDay represents a single day's forecast.

@@ -127,6 +127,7 @@ On the private debug listener, compare `wandiweather_poll_started_timestamp_seco
 | `/health/ecowitt` | Home Assistant feeds by station ID. Check each JSON `status` for `ok`, not just HTTP 200. |
 | `/api/current`, `/api/forecast`, `/api/hourly`, `/api/history`, `/api/stations`, `/api/air-quality` | JSON APIs |
 | `/api/widget` | Compact payload for the iOS app and widgets |
+| `/api/valley` | The widget's weather plus a day of `IWANDI25` readings, for the 3D valley |
 | `/api/push/*` | Device and Live Activity token registration for APNs |
 | `/weather-image`, `/og-image` | Generated banner and Open Graph images |
 
