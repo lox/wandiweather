@@ -88,15 +88,15 @@ def meetings(lines):
     return Counter(n for pts in lines for n in {node(p) for p in pts})
 
 
-def settle(z, ground, pts, meets):
-    """Brings a line's heights to the natural ground at an end that no other line meets, over three points or the whole of a short line."""
+def away(pts, meets):
+    """How far a line may leave the natural ground: not at all at an end that no other line meets, fully three points on."""
     i = np.arange(len(pts)) / min(3, len(pts) - 1)
     share = np.ones(len(pts))
     if meets[node(pts[0])] < 2:
         share = np.minimum(share, i)
     if meets[node(pts[-1])] < 2:
         share = np.minimum(share, i[::-1])
-    return ground + (z - ground) * share
+    return share
 
 
 def build(grid, dem, classes, latest):
@@ -130,12 +130,13 @@ def build(grid, dem, classes, latest):
             ground = surf.at(pts)
             if ground[0] < ground[-1]:
                 pts, ground = pts[::-1], ground[::-1]
-            # The closest line that only falls, in a bed no less than half its depth into the ground.
-            z = np.minimum.accumulate(np.minimum(monotone(smooth_along(ground)) - cut, ground - cut / 2))
-            z = settle(z, ground, pts, meets)
-            creeks.append(dict(w=round(width * 10), n=name_id(name.title()), p=pack.ints(pts), z=pack.ints(z[:, None])))
-            if width >= 3:
+            even, depth = smooth_along(ground), cut * away(pts, meets)
+            if width < 3:  # drawn dry, so its bed may rise and dip with the ground
+                z = np.minimum(even, ground) - depth
+            else:  # water only falls: the closest line that does, no less than half its depth into the ground
+                z = np.minimum.accumulate(np.minimum(monotone(even) - depth, ground - depth / 2))
                 creek_lines.append((LineString(pts), width))
+            creeks.append(dict(w=round(width * 10), n=name_id(name.title()), p=pack.ints(pts), z=pack.ints(z[:, None])))
 
     creek_tree = STRtree([g for g, _ in creek_lines])
     spots = [dict(n=n, k=k, x=x, y=y) for n, k, x, y in v.places(elements)]
@@ -172,7 +173,8 @@ def build(grid, dem, classes, latest):
                         q = np.array([[p.x, p.y] for p in ends])
                         if np.hypot(*(q[1] - q[0])) > 2:
                             bridges.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=-1, p=pack.ints(q), z=pack.ints((smooth.at(q) + 0.25)[:, None]), h=0))
-            z = settle(z, surf.at(pts), pts, meets)
+            ground = surf.at(pts)
+            z = ground + (z - ground) * away(pts, meets)
             roads.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=name_id(r["name"]), p=pack.ints(pts), z=pack.ints(z[:, None])))
 
     ponds = []
