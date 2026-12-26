@@ -264,6 +264,11 @@ dialog a { color: #a8d5ff; }
   })();
   if (!able) fail('This browser cannot draw the valley. Try a current Chrome, Safari, Edge or Firefox.');
 </script>
-<script type="module" src="{{.Assets}}/js/main.js" onerror="fail('The valley did not load. Reload the page to try again.')"></script>
+<script type="module">
+  if (able) import('{{.Assets}}/js/main.js').catch((error) => {
+    console.error(error);
+    fail('The valley did not load. Reload the page to try again.');
+  });
+</script>
 </body>
 </html>

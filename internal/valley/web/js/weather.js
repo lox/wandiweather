@@ -60,7 +60,7 @@ export class Weather {
     this.end = hours.length ? hours[hours.length - 1].ms : this.last;
     // A reading the site still calls current holds until now. Its current temperature
     // is no guide to that: once this station goes quiet, it comes from the others.
-    const fresh = now - this.last <= STALE;
+    const fresh = now - this.last < STALE;
     this.held = fresh ? Math.max(now, this.last) : this.last;
     this.haze = data.air_quality?.pm25 ?? 5; // µg/m³; country air when nobody is measuring
     this.inversion = data.inversion?.active ? data.inversion.strength : 0;
@@ -108,13 +108,13 @@ export class Weather {
     }), 2 * HOUR);
   }
 
-  // Readings up to now, then easing into the forecast for as long as a reading
-  // stays current. Where there is no forecast, the last one serves until then.
+  // Readings up to now, then easing into the forecast until the last one is stale.
+  // Where there is no forecast, that one serves until then.
   value(key, ms, otherwise) {
-    const was = this.seen[key].at(Math.min(ms, this.last + 1));
+    const was = ms - this.last < STALE ? this.seen[key].at(Math.min(ms, this.last + 1)) : null;
     const will = this.due[key].at(ms);
-    if (will == null) return (ms - this.last <= STALE ? was : null) ?? otherwise;
-    return was == null ? will : lerp(was, will, smoothstep(0, STALE, ms - this.held));
+    if (was == null || will == null) return was ?? will ?? otherwise;
+    return lerp(was, will, smoothstep(this.held, this.last + STALE, ms));
   }
 
   // Cloud over the valley. The station's light sensor says how much of the last

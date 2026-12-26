@@ -26,11 +26,11 @@ func TestPageLoads(t *testing.T) {
 	if page.Code != http.StatusOK || page.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatalf("GET /valley = %d, Cache-Control %q; want 200, no-cache", page.Code, page.Header().Get("Cache-Control"))
 	}
-	entry := regexp.MustCompile(`src="(/valley/[0-9a-f]+)/(js/main\.js)"`).FindStringSubmatch(page.Body.String())
+	entry := regexp.MustCompile(`import\('(\\/valley\\/[0-9a-f]+)/(js/main\.js)'\)`).FindStringSubmatch(page.Body.String())
 	if entry == nil {
 		t.Fatal("the page names no script under a version")
 	}
-	base := entry[1]
+	base := strings.ReplaceAll(entry[1], `\/`, "/")
 
 	module := regexp.MustCompile(`(?:from |new URL\()'(\.{1,2}/[^']+\.js)'`)
 	file := regexp.MustCompile(`"([^"]+\.(?:webp|gz))"`)

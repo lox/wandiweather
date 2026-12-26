@@ -233,12 +233,7 @@ async function boot() {
   addEventListener('hashchange', () => location.reload()); // a link to another view, opened here
 }
 
-if (able) { // index.html decides, and defines fail
-  const painting = $('painting');
-  painting.addEventListener('load', () => painting.classList.add('loaded'));
-  painting.src = `/weather-image?format=jpg&w=1024${innerHeight > innerWidth ? '&shape=portrait' : ''}`;
-  boot().catch((error) => {
-    console.error(error);
-    fail('The valley did not load. Reload the page to try again.');
-  });
-}
+const painting = $('painting');
+painting.addEventListener('load', () => painting.classList.add('loaded'));
+painting.src = `/weather-image?format=jpg&w=1024${innerHeight > innerWidth ? '&shape=portrait' : ''}`;
+await boot(); // index.html hears of any failure
