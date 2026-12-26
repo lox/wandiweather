@@ -18,6 +18,7 @@ Hyperlocal weather for Wandiligong and Bright, Victoria. The web dashboard and i
 - **Air quality** from an Ecowitt sensor (optional)
 - **Forecast accuracy tracking** on `/accuracy`, which compares WU and BOM at D+1
 - **Watercolor banner images** for the current conditions, generated with OpenAI `gpt-image-2.6-flare` and cached on disk
+- **The valley in 3D** on `/valley`: [walk or fly through a mapped model](docs/VALLEY.md) of Wandiligong under its live weather
 - **Postcard-style HTMX dashboard** with Glass Arch favicons
 - **Native iOS app** with Home Screen and Lock Screen widgets (including UV), and Live Activities over APNs (see [iOS App](#ios-app))
 - **ML-ready data collection**: an audit trail of every fetch (`ingest_runs`) and compressed raw payloads (`raw_payloads`)
@@ -121,6 +122,7 @@ On the private debug listener, compare `wandiweather_poll_started_timestamp_seco
 |-------|-------------|
 | `/` | Dashboard (HTMX partials under `/partials/*`) |
 | `/accuracy` | Forecast accuracy |
+| `/valley` | The valley in 3D, drawn in the browser. Needs WebGL2. |
 | `/data` | Data collection and ingest health |
 | `/privacy`, `/support` | Privacy policy and support pages for the iOS app |
 | `/health` | Station and forecast freshness. Prometheus `/metrics` is on `--debug-addr` only. |
@@ -162,9 +164,11 @@ internal/
   ingest/             # PWS, WU, BOM, Open-Meteo ingestion + scheduling
   models/             # Data structures
   store/              # SQLite storage + migrations
+  valley/             # 3D valley: viewer and model data
 ios/                  # SwiftUI app, widgets, Live Activities
 data/                 # SQLite database and image cache
-docs/                 # Forecast notes, active plans, WU API reference
+docs/                 # Forecast and 3D valley notes, active plans, WU API reference
+tools/valley/         # Builds the 3D valley's model data (Python)
 ```
 
 ## Deployment

@@ -1,0 +1,410 @@
+// Getting about: walking on the ground, flying above it, and gliding to a place.
+// Keyboard, mouse, trackpad and touch all end up as one wish to move and turn.
+import { clamp, lerp, smoothstep } from './maths.js';
+
+const EYE = 1.7; // metres from the ground to the eye
+const BODY = 0.35;
+const WALK = 3.4; // metres a second: brisk, because the valley is long
+const RUN = 11;
+const CEILING = 6000;
+const LAND = { x0: -5000, x1: 5000, z0: -10100, z1: 7500 }; // surveyed ground
+const AIR = 24000; // how far out flying goes
+
+const KEYS = {
+  KeyW: 'ahead', ArrowUp: 'ahead', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', KeyD: 'right',
+  ArrowLeft: 'turnLeft', ArrowRight: 'turnRight', Space: 'up', KeyE: 'up', KeyC: 'down', KeyQ: 'down', ShiftLeft: 'fast', ShiftRight: 'fast',
+};
+
+const near = (from, to) => ((((to - from) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
+
+export class Explorer extends EventTarget {
+  constructor(viewer, surface) {
+    super();
+    this.viewer = viewer;
+    this.surface = surface;
+    this.mode = 'fly';
+    this.held = new Set();
+    this.turn = [0, 0]; // look still to be made, radians
+    this.velocity = [0, 0, 0];
+    this.pointers = new Map();
+    this.stick = null;
+    this.stride = 0;
+    this.calm = matchMedia('(prefers-reduced-motion: reduce)');
+    addEventListener('keydown', (e) => this.key(e, true));
+    addEventListener('keyup', (e) => this.key(e, false));
+    addEventListener('blur', () => this.held.clear());
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) surface.addEventListener(type, (e) => this[type](e));
+    surface.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+  }
+
+  key(e, down) {
+    const name = KEYS[e.code];
+    if (!name || e.ctrlKey || e.metaKey || e.altKey) return;
+    // A dialog has all its keys, and the time strip its arrows.
+    if (down && e.target.closest?.(e.code.startsWith('Arrow') ? 'dialog[open], input' : 'dialog[open]')) return;
+    if (down && name === 'up' && e.code === 'Space' && e.target.closest?.('button, a')) return;
+    if (!down) {
+      this.held.delete(name);
+      return;
+    }
+    e.preventDefault();
+    this.held.add(name);
+    if (name !== 'fast') this.leave();
+    if (name === 'up' && this.mode === 'walk') this.setMode('fly');
+  }
+
+  pointerdown(e) {
+    if (e.button > 0) return;
+    this.surface.setPointerCapture(e.pointerId);
+    const p = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: e.timeStamp };
+    // On a touch screen the left thumb steers.
+    if (e.pointerType === 'touch' && !this.stick && e.clientX < innerWidth * 0.42 && e.clientY > innerHeight * 0.42) {
+      p.stick = true;
+      this.stick = { x: 0, y: 0 };
+      this.leave();
+      this.dispatchEvent(new CustomEvent('stick', { detail: p }));
+    }
+    this.pointers.set(e.pointerId, p);
+    this.spread = null;
+    this.surface.focus({ preventScroll: true });
+  }
+
+  pointermove(e) {
+    const p = this.pointers.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (p.stick) {
+      const x = (p.x - p.x0) / 56;
+      const y = (p.y - p.y0) / 56;
+      const k = 1 / Math.max(1, Math.hypot(x, y));
+      this.stick = { x: x * k, y: y * k };
+      this.dispatchEvent(new CustomEvent('stick', { detail: { ...p, dx: x * k, dy: y * k } }));
+      return;
+    }
+    const looking = [...this.pointers.values()].filter((q) => !q.stick);
+    if (looking.length === 2) {
+      const [a, b] = looking;
+      const spread = Math.hypot(a.x - b.x, a.y - b.y);
+      if (this.spread) this.push((spread - this.spread) * 1.6);
+      this.spread = spread;
+      return;
+    }
+    if (Math.hypot(p.x - p.x0, p.y - p.y0) > 3) this.leave();
+    // Drag the scene, so what was under the pointer stays under it.
+    const perPixel = ((this.viewer.camera.fov * Math.PI) / 180 / this.surface.clientHeight) * (e.pointerType === 'touch' ? 1.5 : 1.15);
+    this.turn[0] -= dx * perPixel;
+    this.turn[1] += dy * perPixel;
+  }
+
+  pointerup(e) {
+    const p = this.pointers.get(e.pointerId);
+    this.pointers.delete(e.pointerId);
+    this.spread = null;
+    if (p?.stick) {
+      this.stick = null;
+      this.dispatchEvent(new CustomEvent('stick', { detail: null }));
+    }
+    // Two quick taps in one spot. iOS sends no dblclick for touch.
+    if (!p || e.type === 'pointercancel' || e.timeStamp - p.at > 300 || Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 8) return;
+    const { tap } = this;
+    this.tap = p;
+    if (!tap || p.at - tap.at > 450 || Math.hypot(p.x0 - tap.x0, p.y0 - tap.y0) > 24) return;
+    this.tap = null;
+    this.visit(e.clientX, e.clientY);
+  }
+
+  pointercancel(e) {
+    this.pointerup(e);
+  }
+
+  wheel(e) {
+    e.preventDefault();
+    this.leave();
+    this.push(-e.deltaY * (e.deltaMode ? 24 : 1));
+  }
+
+  // Moves along the line of sight, further the higher up.
+  push(amount) {
+    const reach = this.mode === 'walk' ? 0.02 : clamp(this.viewer.clearance, 12, 1500) * 0.006;
+    const d = this.ahead();
+    this.velocity = this.velocity.map((v, k) => (k === 1 && this.mode === 'walk' ? v : v + d[k] * amount * reach));
+  }
+
+  ahead() {
+    const { yaw, pitch } = this.viewer;
+    return [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+  }
+
+  setMode(mode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.dispatchEvent(new CustomEvent('mode'));
+  }
+
+  // The visitor takes over from a glide or a tour.
+  leave() {
+    if (!this.route && !this.stops) return;
+    this.route = null;
+    this.stops = null;
+    this.dispatchEvent(new CustomEvent('leave'));
+  }
+
+  // Comes down from flight to stand on the ground below.
+  land() {
+    const { x, z } = this.viewer.camera.position;
+    this.leave();
+    this.glide({ x, z, bearing: this.viewer.yaw, tilt: this.slope(x, z, this.viewer.yaw) });
+  }
+
+  // Tilt that looks along the ground ahead rather than into it.
+  slope(x, z, bearing) {
+    const { dem } = this.viewer;
+    const rise = dem.at(x + 15 * Math.sin(bearing), z - 15 * Math.cos(bearing)) - dem.at(x, z);
+    return clamp(Math.atan(rise / 15), -0.35, 0.35);
+  }
+
+  takeOff() {
+    const { position } = this.viewer.camera;
+    this.leave();
+    this.glide({ x: position.x, z: position.z, height: 45, bearing: this.viewer.yaw, tilt: -0.14 });
+  }
+
+  // Double-click or double-tap: go to the ground under the pointer.
+  visit(px, py) {
+    const at = this.under(px, py);
+    if (!at) return;
+    const { position } = this.viewer.camera;
+    const [x, , z] = at;
+    const far = Math.hypot(x - position.x, z - position.z);
+    if (this.mode === 'walk') {
+      const bearing = far > 4 ? this.toward(x, z) : this.viewer.yaw;
+      this.glide({ x, z, bearing, tilt: this.slope(x, z, bearing) });
+      return;
+    }
+    // Stop short, looking at the spot.
+    const back = Math.min(far * 0.4, 400);
+    const k = far > 1 ? back / far : 0;
+    const height = Math.max(EYE + 2, Math.min(back * 0.45, this.viewer.clearance));
+    const end = { x: x + (position.x - x) * k, z: z + (position.z - z) * k };
+    const drop = this.viewer.dem.at(end.x, end.z) + height - at[1];
+    this.glide({ ...end, height, bearing: this.toward(x, z), tilt: -Math.atan2(drop, Math.max(1, back)), mode: 'fly' });
+  }
+
+  toward(x, z) {
+    const { position } = this.viewer.camera;
+    return Math.atan2(x - position.x, -(z - position.z));
+  }
+
+  // Ground under a point on the screen, or null for sky.
+  under(px, py) {
+    const { camera, dem } = this.viewer;
+    const rect = this.surface.getBoundingClientRect();
+    const u = ((px - rect.left) / rect.width) * 2 - 1;
+    const v = 1 - ((py - rect.top) / rect.height) * 2;
+    const tall = Math.tan((camera.fov * Math.PI) / 360);
+    const e = camera.matrixWorld.elements;
+    const d = [0, 1, 2].map((k) => e[k] * u * tall * camera.aspect + e[4 + k] * v * tall - e[8 + k]);
+    const l = Math.hypot(...d);
+    const { x, y, z } = camera.position;
+    const at = (t) => [x + (d[0] / l) * t, y + (d[1] / l) * t, z + (d[2] / l) * t];
+    let last = 0;
+    for (let t = 1; t < 16000; t += Math.max(1, t * 0.02)) {
+      const p = at(t);
+      if (p[1] < dem.at(p[0], p[2])) {
+        let lo = last;
+        let hi = t;
+        for (let k = 0; k < 12; k++) {
+          const mid = (lo + hi) / 2;
+          const q = at(mid);
+          if (q[1] < dem.at(q[0], q[2])) hi = mid;
+          else lo = mid;
+        }
+        return at(hi);
+      }
+      last = t;
+    }
+    return null;
+  }
+
+  // Travels to a point above the ground, rising over whatever lies between.
+  // bearing and tilt are where to look on arrival, in radians.
+  glide({ x, z, height = EYE, bearing, tilt = 0, seconds, mode }) {
+    const { camera, dem, trees, yaw, pitch } = this.viewer;
+    const from = camera.position.clone();
+    const flying = (mode ?? (height > 4 ? 'fly' : 'walk')) === 'fly';
+    const end = Math.max(this.floor(x, z, Infinity) + height, flying ? trees.top(x, z, 9) + 5 : -Infinity);
+    const far = Math.hypot(x - from.x, z - from.z);
+    const time = seconds ?? clamp(1.1 + 0.55 * Math.sqrt(far) * 0.22 + Math.abs(end - from.y) * 0.004, 1.2, 9);
+    // Raise the middle of the path until it clears the ground by a margin.
+    let arc = 0;
+    if (far > 60) {
+      for (let k = 1; k < 24; k++) {
+        const s = k / 24;
+        const line = lerp(from.y, end, smoothstep(0, 1, s));
+        const clear = 8 + Math.min(60, far * 0.06) * Math.sin(Math.PI * s);
+        arc = Math.max(arc, (dem.at(lerp(from.x, x, s), lerp(from.z, z, s)) + clear - line) / Math.sin(Math.PI * s) ** 0.8);
+      }
+    }
+    if (flying || far > 60 || this.viewer.clearance > 4) this.setMode('fly');
+    this.velocity = [0, 0, 0];
+    this.turn = [0, 0];
+    this.route = {
+      from, to: [x, end, z], arc, time, passed: 0, yaw, pitch, bearing: bearing ?? yaw, tilt, mode: flying ? 'fly' : 'walk',
+      along: far > 150 ? this.toward(x, z) : null,
+    };
+    if (this.calm.matches) this.route.passed = time;
+  }
+
+  // Visits places one after another until the visitor takes over.
+  tour(stops) {
+    this.stops = { list: stops, next: 0, wait: 0 };
+    this.route = null;
+  }
+
+  // Height to stand at: the ground with its roads and creeks, or a bridge deck
+  // that is not above the feet.
+  floor(x, z, feet) {
+    const { dem, ground, decks } = this.viewer;
+    let y = dem.at(x, z) + ground.paint.lift(x, z);
+    for (let i = 0; i < decks.length; i += 7) {
+      const ax = decks[i];
+      const az = decks[i + 2];
+      const dx = decks[i + 3] - ax;
+      const dz = decks[i + 5] - az;
+      const l2 = dx * dx + dz * dz;
+      const t = ((x - ax) * dx + (z - az) * dz) / l2;
+      if (t < -0.15 || t > 1.15) continue;
+      const off = Math.abs((x - ax) * dz - (z - az) * dx) / Math.sqrt(l2);
+      const deck = lerp(decks[i + 1], decks[i + 4], clamp(t));
+      if (off < decks[i + 6] + 0.2 && deck > y && deck < feet + 0.9) y = deck;
+    }
+    return y;
+  }
+
+  // Keeps a body out of walls and, on foot, out of tree trunks.
+  bump(p) {
+    const { footprints, trees } = this.viewer;
+    for (let i = 0; i < footprints.length; i += 6) {
+      const ox = p.x - footprints[i];
+      const oz = p.z - footprints[i + 1];
+      const a = footprints[i + 2] + BODY;
+      const b = footprints[i + 3] + BODY;
+      if (Math.abs(ox) > a + b || Math.abs(oz) > a + b || p.y - 1 > footprints[i + 5]) continue;
+      const c = Math.cos(footprints[i + 4]);
+      const s = Math.sin(footprints[i + 4]);
+      const u = ox * c - oz * s;
+      const v = -ox * s - oz * c;
+      if (Math.abs(u) >= a || Math.abs(v) >= b) continue;
+      // Out through the nearest wall.
+      const du = a - Math.abs(u);
+      const dv = b - Math.abs(v);
+      const [mu, mv] = du < dv ? [Math.sign(u || 1) * du, 0] : [0, Math.sign(v || 1) * dv];
+      p.x += mu * c - mv * s;
+      p.z += -mu * s - mv * c;
+    }
+    if (this.mode !== 'walk') return;
+    trees.around(p.x, p.z, 1.6, (t) => {
+      if (t.height < 3) return;
+      const r = BODY + 0.0095 * t.height;
+      const d = Math.hypot(p.x - t.x, p.z - t.z);
+      if (d >= r) return;
+      const k = d > 1e-3 ? (r - d) / d : 0;
+      p.x += d > 1e-3 ? (p.x - t.x) * k : r;
+      p.z += (p.z - t.z) * k;
+    });
+  }
+
+  update(dt) {
+    const { viewer } = this;
+    const { position } = viewer.camera;
+    if (this.stops && !this.route) {
+      this.stops.wait -= dt;
+      if (this.stops.wait <= 0) {
+        const { list, next } = this.stops;
+        const stop = list[next % list.length];
+        this.stops.next++;
+        this.stops.wait = stop.stay ?? 5;
+        this.glide(stop);
+      } else viewer.yaw += 0.012 * dt * smoothstep(0, 1.5, this.stops.wait);
+    }
+    if (this.route) {
+      this.follow(dt);
+      return;
+    }
+
+    const k = ease(20, dt);
+    const { held } = this;
+    this.turn[0] += ((held.has('turnRight') ? 1 : 0) - (held.has('turnLeft') ? 1 : 0)) * 1.3 * dt;
+    viewer.yaw += this.turn[0] * k;
+    viewer.pitch = clamp(viewer.pitch + this.turn[1] * k, -1.5, 1.5);
+    this.turn[0] *= 1 - k;
+    this.turn[1] *= 1 - k;
+
+    const walking = this.mode === 'walk';
+    const ahead = clamp((held.has('ahead') ? 1 : 0) - (held.has('back') ? 1 : 0) - (this.stick?.y ?? 0), -1, 1);
+    const aside = clamp((held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0) + (this.stick?.x ?? 0), -1, 1);
+    const rise = (held.has('up') ? 1 : 0) - (held.has('down') ? 1 : 0);
+    const fast = held.has('fast');
+    const height = Math.max(1, viewer.clearance);
+    const pace = walking ? (fast ? RUN : WALK) : clamp(9 + 0.55 * height, 9, 420) * (fast ? 3 : 1);
+    const [fx, fy, fz] = this.ahead();
+    const level = Math.hypot(fx, fz) || 1;
+    const wish = walking
+      ? [(fx / level) * ahead + (-fz / level) * aside, 0, (fz / level) * ahead + (fx / level) * aside]
+      : [fx * ahead + (-fz / level) * aside, fy * ahead + rise * 0.8, fz * ahead + (fx / level) * aside];
+    const size = Math.max(1, Math.hypot(...wish));
+    const quick = ease(walking ? 9 : 2.6, dt);
+    this.velocity = this.velocity.map((v, i) => lerp(v, (wish[i] / size) * pace, quick));
+
+    const p = { x: position.x + this.velocity[0] * dt, y: position.y + this.velocity[1] * dt, z: position.z + this.velocity[2] * dt };
+    if (viewer.clearance < 40) this.bump(p);
+    if (walking) {
+      p.x = clamp(p.x, LAND.x0, LAND.x1);
+      p.z = clamp(p.z, LAND.z0, LAND.z1);
+      const floor = this.floor(p.x, p.z, position.y - EYE);
+      // Legs take up small steps; a drop is a fall.
+      this.fall = position.y - EYE > floor + 0.6 ? Math.min(40, (this.fall || 0) + 9.8 * dt) : 0;
+      const speed = Math.hypot(this.velocity[0], this.velocity[2]);
+      this.stride += speed * dt;
+      const bob = this.calm.matches ? 0 : 0.022 * Math.sin(this.stride * 4.2) * smoothstep(0.5, 3, speed);
+      p.y = this.fall ? Math.max(floor + EYE, position.y - this.fall * dt) : lerp(position.y, floor + EYE + bob, ease(14, dt));
+    } else {
+      p.x = clamp(p.x, -AIR, AIR);
+      p.z = clamp(p.z, -AIR, AIR);
+      const floor = this.floor(p.x, p.z, p.y - EYE);
+      if (p.y < floor + EYE) {
+        p.y = floor + EYE;
+        this.velocity[1] = Math.max(0, this.velocity[1]);
+        // Coming down to the ground is landing.
+        if (held.has('down')) this.setMode('walk');
+      }
+      p.y = Math.min(p.y, CEILING);
+    }
+    position.set(p.x, p.y, p.z);
+  }
+
+  follow(dt) {
+    const { viewer, route: r } = this;
+    r.passed = Math.min(r.time, r.passed + dt);
+    const t = r.passed / r.time;
+    const s = t * t * t * (t * (6 * t - 15) + 10);
+    viewer.camera.position.set(lerp(r.from.x, r.to[0], s), lerp(r.from.y, r.to[1], smoothstep(0, 1, s)) + r.arc * Math.sin(Math.PI * s) ** 0.8, lerp(r.from.z, r.to[2], s));
+    // On a long leg, look where it is going before turning to the view.
+    let { yaw, pitch } = r;
+    if (r.along != null) {
+      const w = smoothstep(0, 0.3, t);
+      yaw += near(r.yaw, r.along) * w;
+      pitch = lerp(pitch, -0.16, w);
+    }
+    const w = r.along == null ? s : smoothstep(0.55, 1, t);
+    viewer.yaw = yaw + near(yaw, r.bearing) * w;
+    viewer.pitch = lerp(pitch, r.tilt, w);
+    if (t < 1) return;
+    this.route = null;
+    this.setMode(r.mode);
+  }
+}

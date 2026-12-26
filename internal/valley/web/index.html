@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The valley, live · WandiWeather</title>
+<meta name="description" content="Walk and fly through the Wandiligong valley in 3D, under the weather it is having right now.">
+<meta name="theme-color" content="#0c1218">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="The Wandiligong valley, live">
+<meta property="og:description" content="Walk and fly through the valley in 3D, under the weather it is having right now.">
+<meta property="og:image" content="https://wandiweather.com/og-image">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root {
+  color-scheme: dark;
+  --glass: rgb(10 16 22 / 0.46);
+  --line: rgb(255 255 255 / 0.2);
+  --soft: rgb(255 255 255 / 0.74);
+  --edge: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --live: #6ee7a0;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; background: #0c1218; overscroll-behavior: none; }
+body {
+  color: #fff;
+  font: 400 15px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none; user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; cursor: grab; }
+#view:active { cursor: grabbing; }
+
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: inset 0 0 0 0.75px var(--line);
+}
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-width: 40px; height: 40px; padding: 0 15px; border-radius: 999px;
+  font-size: 0.84rem; font-weight: 600; color: #fff; text-decoration: none; white-space: nowrap;
+  transition: background-color 0.15s;
+}
+.button svg { width: 18px; height: 18px; flex: none; }
+.button.round { padding: 0; width: 40px; }
+@media (hover: hover) { .button:hover { background-color: rgb(255 255 255 / 0.18); } }
+.button[aria-pressed="true"] { background: rgb(255 255 255 / 0.92); color: #0c1218; }
+
+.chrome { position: fixed; z-index: 3; pointer-events: none; }
+.chrome > * { pointer-events: auto; }
+.top { inset: max(12px, env(safe-area-inset-top)) var(--edge) auto; display: flex; justify-content: space-between; gap: 8px; }
+.top nav { display: flex; gap: 8px; }
+
+.now { top: calc(max(12px, env(safe-area-inset-top)) + 56px); left: calc(var(--edge) + 4px); text-shadow: 0 1px 10px rgb(0 0 0 / 0.45), 0 0 2px rgb(0 0 0 / 0.3); }
+.now * { pointer-events: none; }
+.now::before { content: ''; position: absolute; z-index: -1; inset: -80px -150px -90px -30px; background: radial-gradient(100% 52% at 0 50%, rgb(8 14 20 / 0.5), rgb(8 14 20 / 0.36) 35%, rgb(8 14 20 / 0.12) 70%, transparent); }
+.temp { font-size: 4.6rem; font-weight: 200; line-height: 1; letter-spacing: -0.045em; margin-left: -0.04em; }
+.cond { font-size: 1.12rem; font-weight: 600; margin-top: 2px; }
+.detail { font-size: 0.9rem; font-weight: 500; color: rgb(255 255 255 / 0.92); }
+.source { display: flex; align-items: center; gap: 7px; font-size: 0.8rem; margin-top: 6px; color: rgb(255 255 255 / 0.9); max-width: 340px; }
+.source i { width: 7px; height: 7px; border-radius: 50%; background: rgb(255 255 255 / 0.6); flex: none; }
+.source.live i { background: var(--live); box-shadow: 0 0 0 3px rgb(110 231 160 / 0.28); }
+
+.deck { inset: auto var(--edge) max(14px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr minmax(0, 660px) 1fr; align-items: end; gap: 14px; }
+.modes { justify-self: start; display: inline-flex; padding: 4px; border-radius: 999px; }
+.modes button { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 15px; border-radius: 999px; font-size: 0.86rem; font-weight: 600; color: var(--soft); }
+.modes svg { width: 17px; height: 17px; }
+.modes button[aria-pressed="true"] { background: rgb(255 255 255 / 0.92); color: #0c1218; }
+.where { justify-self: end; display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; line-height: 1.25; }
+.where small { display: block; font-size: 0.72rem; font-weight: 500; color: var(--soft); }
+.dial { width: 34px; height: 34px; }
+
+.time { border-radius: 20px; padding: 9px 12px 10px; }
+.time .row { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+.time .button { height: 32px; min-width: 32px; }
+.time .button.round { width: 32px; }
+.time output { flex: 1; min-width: 0; font-size: 0.92rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.time output span { font-weight: 500; color: var(--soft); margin-left: 6px; }
+.strip { position: relative; height: 38px; margin-top: 7px; }
+.strip canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 9px; }
+.strip input { position: absolute; inset: -4px 0; width: 100%; height: 46px; -webkit-appearance: none; appearance: none; background: none; cursor: ew-resize; touch-action: none; }
+.strip input::-webkit-slider-runnable-track { height: 46px; background: none; }
+.strip input::-moz-range-track { height: 46px; background: none; }
+.strip input::-webkit-slider-thumb { -webkit-appearance: none; width: 5px; height: 46px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), 0 2px 8px rgb(0 0 0 / 0.5); }
+.strip input::-moz-range-thumb { width: 5px; height: 46px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), 0 2px 8px rgb(0 0 0 / 0.5); }
+.strip input:focus-visible { outline-offset: 0; border-radius: 9px; }
+
+#labels { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
+.label { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; opacity: 0; transition: opacity 0.35s; will-change: transform; font-size: 0.76rem; font-weight: 600; white-space: nowrap; text-shadow: 0 1px 4px rgb(0 0 0 / 0.75), 0 0 1px rgb(0 0 0 / 0.6); }
+.label.seen { opacity: 1; }
+.label b { font-weight: 600; }
+.label small { font-size: 0.7rem; font-weight: 500; opacity: 0.85; }
+.label::after { content: ''; width: 1px; height: 20px; margin-top: 2px; background: linear-gradient(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.1)); }
+.label.station { font-size: 0.86rem; }
+.label.station span { padding: 3px 9px; border-radius: 999px; background: rgb(10 16 22 / 0.55); box-shadow: inset 0 0 0 0.75px var(--line); text-shadow: none; }
+
+.stick { position: fixed; z-index: 2; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; background: rgb(255 255 255 / 0.1); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.35); pointer-events: none; }
+.stick i { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px; border-radius: 50%; background: rgb(255 255 255 / 0.5); }
+
+dialog { position: fixed; margin: auto; border: 0; color: #fff; border-radius: 22px; padding: 20px; width: min(440px, calc(100vw - 28px)); max-height: min(660px, calc(100dvh - 40px)); overflow: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.3) transparent; background: rgb(14 21 28 / 0.86); -webkit-user-select: text; user-select: text; }
+dialog::backdrop { background: rgb(4 8 12 / 0.35); }
+dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+dialog h2 { font-size: 1.12rem; font-weight: 650; letter-spacing: -0.01em; }
+dialog h3 { font-size: 0.86rem; font-weight: 650; margin: 16px 0 5px; }
+dialog p, dialog li { font-size: 0.88rem; color: rgb(255 255 255 / 0.82); }
+dialog p + p { margin-top: 8px; }
+dialog a { color: #a8d5ff; }
+.places { list-style: none; display: grid; gap: 2px; margin: 8px -8px 0; }
+.places button { display: block; width: 100%; text-align: left; padding: 9px 10px; border-radius: 12px; font-size: 0.95rem; font-weight: 600; }
+.places small { display: block; font-size: 0.8rem; font-weight: 400; color: var(--soft); }
+@media (hover: hover) { .places button:hover { background: rgb(255 255 255 / 0.1); } }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: baseline; }
+.keys dt { font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
+.keys dd { font-size: 0.88rem; color: rgb(255 255 255 / 0.82); }
+.choice { display: flex; flex-wrap: wrap; gap: 6px; }
+.choice .button { height: 34px; background: rgb(255 255 255 / 0.1); }
+.choice .button[aria-pressed="true"] { background: rgb(255 255 255 / 0.92); }
+.credits li { margin: 0 0 4px 16px; font-size: 0.82rem; }
+
+#cover { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; background: radial-gradient(120% 90% at 50% 100%, #35505a, #14202a 62%, #0c1218); transition: opacity 1.4s ease-out, visibility 1.4s; }
+#cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.6s; }
+#cover img.loaded { opacity: 0.85; }
+#cover.done { opacity: 0; visibility: hidden; pointer-events: none; }
+#cover div { position: relative; text-align: center; padding: 24px; text-shadow: 0 1px 14px rgb(0 0 0 / 0.6); max-width: 440px; }
+#cover h1 { font-size: 2.1rem; font-weight: 600; letter-spacing: -0.02em; }
+#cover p { margin-top: 4px; color: rgb(255 255 255 / 0.92); }
+#cover progress { display: block; width: 210px; height: 4px; margin: 20px auto 0; border: 0; border-radius: 2px; overflow: hidden; -webkit-appearance: none; appearance: none; background: rgb(255 255 255 / 0.25); }
+#cover progress::-webkit-progress-bar { background: rgb(255 255 255 / 0.25); }
+#cover progress::-webkit-progress-value { background: #fff; transition: width 0.3s; }
+#cover progress::-moz-progress-bar { background: #fff; }
+#cover a { color: #fff; }
+
+@media (max-width: 860px) {
+  .deck { grid-template-columns: 1fr auto; gap: 10px; }
+  .deck .time { grid-column: 1 / -1; order: 3; }
+  .top .button span { display: none; }
+  .top nav .button { padding: 0; width: 40px; }
+}
+@media (max-width: 480px) { .temp { font-size: 3.7rem; } .detail { font-size: 0.84rem; } }
+@media (max-height: 520px) {
+  .temp { font-size: 2.9rem; } .detail, .source { font-size: 0.76rem; }
+  .deck { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .deck .time { grid-column: auto; order: 0; }
+  .strip { height: 24px; } .strip input { height: 32px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="The Wandiligong valley in 3D. Use W, A, S and D to move, the left and right arrow keys to turn, and E and C to go up and down."></canvas>
+<div id="labels" aria-hidden="true"></div>
+<div class="stick" id="stick" hidden><i></i></div>
+
+<div class="chrome top">
+  <a class="button glass" href="/" aria-label="WandiWeather home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span>WandiWeather</span></a>
+  <nav aria-label="View">
+    <button class="button glass" id="tour" aria-pressed="false" aria-label="Tour"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18c4 0 4-7 8-7s4 4 8-5"/><circle cx="4" cy="18" r="1.6"/><path d="M16.500 5.500L20 6l.4 3.600"/></svg><span>Tour</span></button>
+    <button class="button glass" id="open-places" aria-label="Places"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21s7-6.200 7-11.500A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.400"/></svg><span>Places</span></button>
+    <button class="button glass" id="open-seasons" aria-pressed="false" aria-label="Season"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C4 10 9 4 20 4c0 11-6 16-15 15z"/><path d="M5 19l8-8"/></svg><span>Season</span></button>
+    <button class="button glass" id="names" aria-pressed="true" aria-label="Names"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11V4h7l10 10-7 7z"/><circle cx="7.500" cy="8.500" r="1.200" fill="currentColor"/></svg><span>Names</span></button>
+    <button class="button round glass" id="open-help" aria-label="How to get about, and where the data comes from"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9a3 3 0 1 1 4.200 2.800c-.8.4-1.200 1-1.200 1.900v.6"/><path d="M12 18v.01"/></svg></button>
+  </nav>
+</div>
+
+<div class="chrome now">
+  <p class="temp" id="temp"></p>
+  <p class="cond" id="cond"></p>
+  <p class="detail" id="detail"></p>
+  <p class="source" id="source" role="status"><i></i><span></span></p>
+</div>
+
+<div class="chrome deck">
+  <div class="modes glass" role="group" aria-label="How to move">
+    <button id="walk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4.200" r="1.700" fill="currentColor" stroke="none"/><path d="M12.500 8.500L11 14l3 3 1 4.500M11 14l-1.500 3.500L7 21M12.500 8.500L9 10l-1.500 3M12.500 8.500l2.500 3 3 .8"/></svg>Walk</button>
+    <button id="fly" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8c4-3 7 0 9 4 2-4 5-7 9-4"/><path d="M9.500 17l2.500-5 2.500 5"/></svg>Fly</button>
+  </div>
+  <div class="time glass">
+    <div class="row">
+      <button class="button round" id="play" aria-pressed="false" aria-label="Play the day"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.500v13l11-6.500z"/></svg></button>
+      <output id="clock"></output>
+      <button class="button" id="live" hidden>Back to now</button>
+    </div>
+    <div class="strip"><canvas id="strip"></canvas><input type="range" id="when" aria-label="Time" step="300000"></div>
+  </div>
+  <div class="where glass"><svg class="dial" id="dial" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="16" fill="rgb(255 255 255 / 0.1)"/><g><path d="M17 4.500l3.600 12.500h-7.200z" fill="#ff7a59"/><path d="M17 29.500l3.600-12.500h-7.200z" fill="rgb(255 255 255 / 0.75)"/></g></svg><div><span id="facing"></span><small id="height"></small></div></div>
+</div>
+
+<dialog id="places" class="glass" aria-labelledby="places-title">
+  <header><h2 id="places-title">Places</h2><form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
+  <ul class="places" id="place-list"></ul>
+</dialog>
+
+<dialog id="seasons" class="glass" aria-labelledby="seasons-title">
+  <header><h2 id="seasons-title">Season</h2><form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
+  <p>See the leaves, the paddocks and the path of the Sun at another time of year, under the weather of today.</p>
+  <ul class="places" id="season-list"></ul>
+</dialog>
+
+<dialog id="help" class="glass" aria-labelledby="help-title">
+  <header><h2 id="help-title">Getting about</h2><form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
+  <dl class="keys" id="keys-mouse">
+    <dt>Drag</dt><dd>Look around</dd>
+    <dt>W A S D</dt><dd>Move. Hold Shift to go faster</dd>
+    <dt>E and C</dt><dd>Up and down. Go up from the ground to take off</dd>
+    <dt>Scroll</dt><dd>Move ahead or back</dd>
+    <dt>Double-click</dt><dd>Go to that spot</dd>
+  </dl>
+  <dl class="keys" id="keys-touch" hidden>
+    <dt>Left thumb</dt><dd>Move</dd>
+    <dt>Drag elsewhere</dt><dd>Look around</dd>
+    <dt>Pinch</dt><dd>Move ahead or back</dd>
+    <dt>Double-tap</dt><dd>Go to that spot</dd>
+  </dl>
+  <h3>Detail</h3>
+  <div class="choice" id="detail-choice" role="group" aria-label="Detail">
+    <button class="button" data-tier="auto">Auto</button><button class="button" data-tier="0">Low</button><button class="button" data-tier="1">Medium</button><button class="button" data-tier="2">High</button><button class="button" data-tier="3">Full</button>
+  </div>
+  <h3>What is real</h3>
+  <p>The land, creeks, roads, building outlines and ground colour come from surveys, maps and satellites. The Sun, Moon and stars are where they are at that moment. About 660,000 trees stand where satellite photos from 2016 and 2019 show a crown. The rest fill the same forest between them.</p>
+  <p>Temperature, wind, rain and daylight come from the stations in the valley. How much of the Sun gets through tells the picture how cloudy it is. Ahead of now, and at night, cloud comes from the forecast.</p>
+  <p>Roof colours, cladding, fences, grass, undergrowth, fallen wood and individual clouds are typical of the valley, not surveyed. The model is not for navigation.</p>
+  <h3>Data and thanks</h3>
+  <ul class="credits">
+    <li>Elevation, creeks, plantations, vegetation classes and property lines: <a href="https://www.land.vic.gov.au/maps-and-spatial">Vicmap</a>, State of Victoria (DEECA), CC BY 4.0</li>
+    <li>Canopy height: <a href="https://registry.opendata.aws/dataforgood-fb-forestsv2/">Meta and World Resources Institute</a>, CC BY 4.0, from imagery © Vantor</li>
+    <li>Ground colour: contains modified Copernicus Sentinel data 2024–2026</li>
+    <li>Roads, bridges, dams, places and building outlines: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and <a href="https://overturemaps.org">Overture Maps</a>, ODbL</li>
+    <li>Ranges over the border: NASA SRTM and © Commonwealth of Australia (Geoscience Australia) 2017, from <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a></li>
+    <li>Moon and Milky Way: NASA. Stars: Yale Bright Star Catalogue</li>
+    <li>Ground and bark textures: <a href="https://polyhaven.com">Poly Haven</a>, CC0</li>
+    <li>Forecast: ECMWF by <a href="https://open-meteo.com">Open-Meteo</a>, CC BY 4.0</li>
+  </ul>
+</dialog>
+
+<div id="cover">
+  <img alt="" id="painting">
+  <div><h1>Wandiligong</h1><p id="progress-text" role="status">Growing the valley</p><progress id="progress" max="1" value="0"></progress></div>
+</div>
+<script type="module" src="{{.Assets}}/js/main.js"></script>
+</body>
+</html>

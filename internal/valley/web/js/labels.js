@@ -1,0 +1,77 @@
+// Names over places, and each station's temperature where the station stands.
+import { THREE } from './gpu.js';
+import { EARTH_RADIUS } from './frame.js';
+
+export class Labels {
+  constructor(root, viewer) {
+    this.root = root;
+    this.viewer = viewer;
+    this.items = new Map();
+    this.turn = 0;
+    this.shown = true;
+    this.keepOff = []; // boxes on the screen that labels stay out of
+  }
+
+  // Adds a label, or changes the text of one that is there. reach is how far
+  // away it can be read.
+  put(id, { name, detail = '', x, z, lift = 14, reach, station = false }) {
+    let item = this.items.get(id);
+    if (!item) {
+      const node = document.createElement('div');
+      node.className = station ? 'label station' : 'label';
+      node.append(document.createElement(station ? 'span' : 'b'), document.createElement('small'));
+      this.root.append(node);
+      item = { node, y: this.viewer.dem.at(x, z) + lift, x, z, reach, station, clear: false };
+      this.items.set(id, item);
+    }
+    item.node.firstChild.textContent = name;
+    item.node.lastChild.textContent = detail;
+    item.width = item.node.offsetWidth;
+  }
+
+  // Nothing but open air between the eye and a point.
+  open(item) {
+    const { camera, dem } = this.viewer;
+    const { x, y, z } = camera.position;
+    for (let k = 1; k < 40; k++) {
+      const t = k / 40;
+      const far = Math.hypot(item.x - x, item.z - z);
+      const sag = (far * far * t * (1 - t)) / (2 * EARTH_RADIUS); // the Earth bulges between them
+      if (dem.at(x + (item.x - x) * t, z + (item.z - z) * t) + sag > y + (item.y - y) * t) return false;
+    }
+    return true;
+  }
+
+  update() {
+    this.root.hidden = !this.shown;
+    if (!this.shown) return;
+    const { camera, viewProj, canvas } = this.viewer;
+    const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+    const list = [...this.items.values()];
+    // Looking for hills in the way is slow, so do a few each frame.
+    for (let k = 0; k < 3; k++) {
+      const item = list[this.turn++ % list.length];
+      if (item) item.clear = this.open(item);
+    }
+    const taken = [...this.keepOff];
+    const p = new THREE.Vector4();
+    for (const item of list) {
+      const [dx, dy, dz] = [item.x - camera.position.x, item.y - camera.position.y, item.z - camera.position.z];
+      item.far = Math.hypot(dx, dz);
+      p.set(dx, dy - (item.far * item.far) / (2 * EARTH_RADIUS), dz, 1).applyMatrix4(viewProj);
+      item.at = p.w > 0 ? [(p.x / p.w * 0.5 + 0.5) * w, (0.5 - p.y / p.w * 0.5) * h] : null;
+    }
+    list.sort((a, b) => b.station - a.station || a.far - b.far);
+    for (const item of list) {
+      const { at, node, width, far, reach, station } = item;
+      let seen = at && item.clear && far < reach && far > (station ? 60 : 45) && at[0] > -80 && at[0] < w + 80 && at[1] > 40 && at[1] < h - 40;
+      if (seen) {
+        const box = [at[0] - width / 2 - 5, at[1] - 62, at[0] + width / 2 + 5, at[1] - 16];
+        seen = !taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
+        if (seen) taken.push(box);
+        node.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px) translate(-50%, -100%)`;
+      }
+      node.classList.toggle('seen', Boolean(seen));
+    }
+  }
+}

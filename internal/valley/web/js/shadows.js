@@ -1,0 +1,270 @@
+// Shadows at three scales: ridges (a field of shadow heights over the whole
+// map), clouds (a sheet of transmittance) and nearby objects (cascades).
+import { THREE, dataTexture, draw, pass, target, uniform, vec2, vec3, vec4 } from './gpu.js';
+import { HEIGHT_GLSL } from './dem.js';
+import { EARTH_RADIUS } from './frame.js';
+
+// For a point on the ground, the field holds how far its line of sight to the
+// Sun is blocked: metres the blocking ridge rises above the ray (negative when
+// clear) and how far away that ridge is, which sets the width of the penumbra.
+const MID = { size: 768, cell: 80 };
+const CORE_REACH = 7; // doublings of 10 m the fine field covers before the coarse one takes over
+
+const MARCH = /* glsl */ `
+uniform sampler2D uField, uCoarse;
+uniform vec4 uGrid, uCoarseGrid; // x0, z0, cell, reach
+uniform vec2 uToSun;
+uniform float uTan, uStep;
+uniform int uMode;
+layout(location = 0) out vec4 o;
+vec2 fieldAt(sampler2D t, vec4 grid, vec2 xz) {
+  ivec2 top = textureSize(t, 0) - 1;
+  vec2 p = clamp((xz - grid.xy) / grid.z - 0.5, vec2(0.0), vec2(top));
+  ivec2 i = ivec2(p), j = min(i + 1, top);
+  vec2 f = p - vec2(i);
+  return mix(mix(texelFetch(t, i, 0).rg, texelFetch(t, ivec2(j.x, i.y), 0).rg, f.x),
+             mix(texelFetch(t, ivec2(i.x, j.y), 0).rg, texelFetch(t, j, 0).rg, f.x), f.y);
+}
+vec2 carry(vec2 far, float d) {
+  float t = far.y + d;
+  return vec2(far.x - d * uTan - (t * t - far.y * far.y) * ${(1 / (2 * EARTH_RADIUS)).toExponential(6)}, t);
+}
+void main() {
+  vec2 xz = uGrid.xy + gl_FragCoord.xy * uGrid.z;
+  if (uMode == 0) { // first step towards the Sun
+    vec2 q = xz + uToSun * uStep;
+    o = vec4(carry(vec2(demHeight(q), 0.0), uStep), 0.0, 1.0);
+    return;
+  }
+  vec2 best = texelFetch(uField, ivec2(gl_FragCoord.xy), 0).rg;
+  if (uMode == 1) {
+    vec2 q = carry(fieldAt(uField, uGrid, xz + uToSun * uStep), uStep);
+    if (q.x > best.x) best = q;
+  } else { // relative to the ground, with the coarse field standing in for distant ridges
+    if (uMode == 3) {
+      vec2 q = carry(fieldAt(uCoarse, uCoarseGrid, xz + uToSun * uStep), uStep);
+      if (q.x > best.x) best = q;
+    }
+    if (uMode != 4) best.x = clamp(best.x - demHeight(xz), -600.0, 600.0);
+    best.y = min(best.y, 6e4); // half floats end at 65504, and what lies past that is endless on some GPUs
+  }
+  o = vec4(best, 0.0, 1.0);
+}`;
+
+export class TerrainShadow {
+  constructor(renderer, demUniforms) {
+    this.renderer = renderer;
+    const core = demUniforms.uCoreGrid.value;
+    const mid = demUniforms.uMidGrid.value;
+    const float = { type: THREE.FloatType, format: THREE.RGFormat, filter: THREE.NearestFilter };
+    this.fine = { size: [1024, 1792], grid: vec4(core.x, core.y, 10, 0), ping: target(1024, 1792, float), pong: target(1024, 1792, float), out: target(1024, 1792, { format: THREE.RGFormat }) };
+    this.coarse = { size: [MID.size, MID.size], grid: vec4(mid.x, mid.y, MID.cell, 0), ping: target(MID.size, MID.size, float), pong: target(MID.size, MID.size, float), out: target(MID.size, MID.size, { format: THREE.RGFormat }) };
+    this.uniforms = {
+      ...demUniforms,
+      uField: uniform(null), uCoarse: uniform(null), uGrid: uniform(vec4()), uCoarseGrid: uniform(this.coarse.grid),
+      uToSun: uniform(vec2()), uTan: uniform(0), uStep: uniform(0), uMode: uniform(0),
+    };
+    this.material = pass({ uniforms: this.uniforms, fragment: HEIGHT_GLSL + MARCH });
+    this.high = target(MID.size, MID.size, { format: THREE.RGFormat });
+    this.top = uniform(this.high.texture); // the same shadow as a height above the sea
+    this.shared = {
+      uShadeCore: uniform(this.fine.out.texture),
+      uShadeMid: uniform(this.coarse.out.texture),
+    };
+    this.last = null;
+  }
+
+  run(level, mode, step, output) {
+    const u = this.uniforms;
+    u.uGrid.value = level.grid;
+    u.uMode.value = mode;
+    u.uStep.value = step;
+    u.uField.value = level.ping.texture;
+    draw(this.renderer, this.material, output || level.pong);
+    if (!output) [level.ping, level.pong] = [level.pong, level.ping];
+  }
+
+  // Rebuilds the field when the light has moved noticeably.
+  update(dir, tolerance = 0.0006) {
+    if (this.last && Math.hypot(dir[0] - this.last[0], dir[1] - this.last[1], dir[2] - this.last[2]) < tolerance) return false;
+    this.last = [...dir];
+    const flat = Math.hypot(dir[0], dir[2]) || 1e-6;
+    this.uniforms.uToSun.value.set(dir[0] / flat, dir[2] / flat);
+    this.uniforms.uTan.value = Math.max(dir[1] / flat, -0.02);
+    this.run(this.coarse, 0, MID.cell);
+    for (let k = 0; k < 10; k++) this.run(this.coarse, 1, MID.cell * 2 ** k);
+    this.run(this.coarse, 2, 0, this.coarse.out);
+    this.run(this.coarse, 4, 0, this.high);
+    this.run(this.fine, 0, 10);
+    for (let k = 0; k < CORE_REACH; k++) this.run(this.fine, 1, 10 * 2 ** k);
+    this.uniforms.uCoarse.value = this.coarse.ping.texture;
+    this.run(this.fine, 3, 10 * 2 ** CORE_REACH, this.fine.out);
+    this.uniforms.uCoarse.value = null;
+    return true;
+  }
+}
+
+const RIDGE_GLSL = /* glsl */ `
+uniform sampler2D uShadeCore, uShadeMid;
+// Share of the Sun's disc that clears the terrain, from a point up metres above the ground.
+float ridgeSun(vec2 xz, float up) {
+  vec2 a = (xz - vec2(-5120.0, -7680.0)) / vec2(10240.0, 17920.0);
+  vec2 edge = min(a, 1.0 - a);
+  vec2 s = textureLod(uShadeMid, (xz - vec2(-30720.0, -29720.0)) / 61440.0, 0.0).rg;
+  if (min(edge.x, edge.y) > 0.0) s = mix(s, textureLod(uShadeCore, a, 0.0).rg, smoothstep(0.0, 0.02, min(edge.x, edge.y)));
+  float w = 0.05 + 0.0055 * s.y;
+  return smoothstep(-w, w, up - s.x);
+}
+`;
+
+const RADII = [26, 95, 340, 1250]; // metres around the view covered by each cascade
+const TALLEST = 46; // metres, no tree in the survey is higher
+
+// Shadows of trees and buildings: four depth maps of growing reach in one texture,
+// each redrawn only when the view or the Sun has moved enough to matter.
+export class NearShadows {
+  constructor(renderer, size, reversed) {
+    this.renderer = renderer;
+    this.size = size;
+    this.reversed = reversed;
+    this.scene = new THREE.Scene();
+    this.scene.matrixWorldAutoUpdate = false;
+    this.camera = new THREE.Camera();
+    this.camera.updateProjectionMatrix = () => {};
+    this.rt = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, format: THREE.RedFormat, type: THREE.UnsignedByteType });
+    const depth = new THREE.DepthTexture(size, size, THREE.FloatType);
+    depth.format = THREE.DepthFormat;
+    depth.minFilter = depth.magFilter = THREE.LinearFilter;
+    depth.compareFunction = reversed ? THREE.GreaterEqualCompare : THREE.LessEqualCompare;
+    this.rt.depthTexture = depth;
+    // At night no map is drawn, but a shadow sampler must still find a depth texture or nothing draws at all.
+    renderer.initRenderTarget(this.rt);
+    this.cascades = RADII.map((radius, k) => ({ radius, k, matrix: new THREE.Matrix4(), centre: vec3(NaN, 0, 0), sun: vec3(), on: false }));
+    this.toLight = { uToLight: uniform(new THREE.Matrix4()), uLightDepth: uniform(reversed ? vec2(-1, 1) : vec2(2, -1)) };
+    this.shared = {
+      uNear: uniform(depth),
+      uNearMatrix: uniform(this.cascades.map((c) => c.matrix)),
+      uNearOn: uniform(vec4()),
+      uNearReach: uniform(0),
+      uNearSign: uniform(reversed ? -1 : 1),
+    };
+  }
+
+  // Redraw everything next time: the casters themselves have changed.
+  forget() {
+    for (const c of this.cascades) c.centre.x = NaN;
+  }
+
+  // cast(cascade) prepares the casters for one map and returns how many there are.
+  update(eye, forward, ground, clearance, dir, cast, budget = 2) {
+    const sun = vec3(...dir);
+    const right = vec3().crossVectors(Math.abs(sun.y) > 0.99 ? vec3(1, 0, 0) : vec3(0, 1, 0), sun).normalize();
+    const up = vec3().crossVectors(sun, right);
+    const ahead = vec3(forward.x, 0, forward.z);
+    if (ahead.lengthSq() > 1e-6) ahead.normalize();
+    let reach = 0;
+    for (const c of this.cascades) {
+      const { radius: r } = c;
+      c.on = clearance < r * 1.6 && sun.y > 0.01;
+      this.shared.uNearOn.value.setComponent(c.k, c.on ? 1 : 0);
+      if (!c.on) {
+        c.centre.x = NaN;
+        continue;
+      }
+      reach = Math.max(reach, r * 1.4);
+      const want = eye.clone().addScaledVector(ahead, r * 0.6);
+      want.y = ground(want.x, want.z);
+      const stale = !(c.centre.distanceTo(want) < r * 0.12) || c.sun.distanceTo(sun) > 0.0012;
+      if (!stale || (budget <= 0 && !Number.isNaN(c.centre.x))) continue;
+      budget--;
+      const texel = (4 * r) / this.size;
+      // Moving in whole texels keeps edges still.
+      const a = Math.round(want.dot(right) / texel) * texel;
+      const b = Math.round(want.dot(up) / texel) * texel;
+      const back = Math.min(TALLEST / Math.max(sun.y, 0.05), 700) + r;
+      const front = r * 1.3 + 30;
+      const d = want.dot(sun);
+      c.centre.copy(want);
+      c.sun.copy(sun);
+      c.right = right;
+      c.up = up;
+      c.a = a;
+      c.b = b;
+      const s = 0.5 / r;
+      const t = -1 / (back + front);
+      // World to the unit cube: across, up, and depth from the Sun's side.
+      c.matrix.set(
+        right.x * s, right.y * s, right.z * s, 0.5 - a * s,
+        up.x * s, up.y * s, up.z * s, 0.5 - b * s,
+        sun.x * t, sun.y * t, sun.z * t, -(d + back) * t,
+        0, 0, 0, 1,
+      );
+      this.toLight.uToLight.value.copy(c.matrix);
+      cast(c);
+      const tile = this.size / 2;
+      this.rt.viewport.set((c.k & 1) * tile, (c.k >> 1) * tile, tile, tile);
+      this.rt.scissor.copy(this.rt.viewport);
+      this.rt.scissorTest = true;
+      this.renderer.setRenderTarget(this.rt);
+      this.renderer.clear(false, true, false);
+      this.renderer.render(this.scene, this.camera);
+    }
+    this.shared.uNearReach.value = reach;
+  }
+}
+
+// Vertex shaders of shadow casters end with this.
+export const CAST_GLSL = /* glsl */ `
+uniform mat4 uToLight;
+uniform vec2 uLightDepth;
+vec4 castPosition(vec3 world) {
+  vec3 p = (uToLight * vec4(world, 1.0)).xyz;
+  return vec4(p.xy * 2.0 - 1.0, clamp(p.z, 0.0, 1.0) * uLightDepth.x + uLightDepth.y, 1.0);
+}
+`;
+
+const NEAR_GLSL = /* glsl */ `
+uniform highp sampler2DShadow uNear;
+uniform mat4 uNearMatrix[4];
+uniform vec4 uNearOn;
+uniform float uNearReach, uNearSign;
+float nearSun(vec3 p, vec3 n, float eye, float noise) {
+  float light = 1.0;
+  for (int k = 0; k < 4; k++) {
+    if (uNearOn[k] < 0.5) continue;
+    float texel = 2.0 / (uNearMatrix[k][0][0] == 0.0 ? 1.0 : length(vec3(uNearMatrix[k][0][0], uNearMatrix[k][1][0], uNearMatrix[k][2][0]))) / float(textureSize(uNear, 0).x);
+    vec3 q = (uNearMatrix[k] * vec4(p + n * texel * 1.5 + uSunDir * texel, 1.0)).xyz;
+    vec2 e = min(q.xy, 1.0 - q.xy);
+    float inside = min(e.x, e.y);
+    if (inside < 0.03 + 0.06 * noise || q.z < 0.0 || q.z > 1.0) continue;
+    float ref = uNearSign > 0.0 ? q.z : 1.0 - q.z, sum = 0.0, turn = noise * 6.2832;
+    vec2 tile = vec2(k & 1, k >> 1);
+    float spread = (k == 0 ? 3.0 : 1.7) * 2.0 / float(textureSize(uNear, 0).x);
+    for (int i = 0; i < 6; i++) {
+      float a = turn + float(i) * 2.39996, r = sqrt((float(i) + 0.5) / 6.0) * spread;
+      sum += texture(uNear, vec3((clamp(q.xy + vec2(cos(a), sin(a)) * r, 0.002, 0.998) + tile) * 0.5, ref)); // textureLod does not compile on Direct3D
+    }
+    light = sum / 6.0;
+    return mix(light, 1.0, k == 3 || uNearOn[min(k + 1, 3)] < 0.5 ? smoothstep(0.10, 0.02, inside) : 0.0);
+  }
+  return light;
+}
+`;
+
+// Sunlight getting through the clouds, on a sheet at cloud base.
+export const CLOUD_SUN_GLSL = /* glsl */ `
+uniform sampler2D uCloudShade;
+uniform vec4 uCloudSheet; // x0, z0, 1 / extent, height of the sheet
+float cloudSun(vec3 p) {
+  float rise = max(uCloudSheet.w - p.y, 0.0);
+  vec2 uv = (p.xz + uSunDir.xz / max(uSunDir.y, 0.05) * rise - uCloudSheet.xy) * uCloudSheet.z;
+  return textureLod(uCloudShade, uv, 0.0).r;
+}
+`;
+
+export const SHADOW_GLSL = RIDGE_GLSL + NEAR_GLSL + CLOUD_SUN_GLSL;
+
+export const noClouds = () => ({
+  uCloudShade: uniform(dataTexture(new Uint8Array([255]), 1, 1, { format: THREE.RedFormat })),
+  uCloudSheet: uniform(vec4(0, 0, 1e-5, 2000)),
+});

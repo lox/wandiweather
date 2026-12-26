@@ -1,0 +1,336 @@
+// The scene and its frame: owns every system and runs them in order.
+import { THREE, target, vec2, vec3 } from './gpu.js';
+import { clamp, smoothstep } from './maths.js';
+import { Dem, HeightGrid } from './dem.js';
+import { Ephemeris } from './ephemeris.js';
+import { frame } from './frame.js';
+import { Ground } from './ground.js';
+import { Terrain } from './terrain.js';
+import { Trees } from './trees.js';
+import { Air } from './air.js';
+import { Built } from './built.js';
+import { Stones } from './stones.js';
+import { waterMesh } from './water.js';
+import { Rain } from './rain.js';
+import { Meadow } from './meadow.js';
+import { NearShadows, TerrainShadow, noClouds } from './shadows.js';
+import { Sky } from './sky.js';
+import { Post } from './post.js';
+import { OVERCAST, season } from './weather.js';
+
+// Average reflectance of paddock and forest, for light bounced off the ground.
+const BOUNCE = [0.085, 0.082, 0.045];
+
+// Light from a covered sky, brightest overhead. It puts 2.4435 on level ground.
+const VEILED = [1.1816, 1.1939, 0, 0, 0, 0, -0.1652, 0, -0.286];
+
+// Pixels across the pictures that take the most memory: the shadow map, the ground
+// and bark, a spray of leaves, and a far tree. Phones have less memory to share.
+const FULL = { shadow: 4096, ground: 768, bark: 512, leaves: 512, tree: 128 };
+const LIGHT = { shadow: 2048, ground: 512, bark: 256, leaves: 256, tree: 96 };
+
+const halton = (i, b) => {
+  let f = 1;
+  let r = 0;
+  for (; i > 0; i = Math.floor(i / b)) r += (f /= b) * (i % b);
+  return r;
+};
+
+export class Viewer {
+  constructor(canvas, model, light = false) {
+    this.canvas = canvas;
+    this.model = model;
+    this.pixels = light ? LIGHT : FULL;
+    const renderer = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', reversedDepthBuffer: true }));
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.info.autoReset = false;
+    // three warns past the per-stage limit, but vertex and fragment stages each have their own.
+    const gl = renderer.getContext();
+    renderer.capabilities.maxTextures = gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+    this.reversed = renderer.capabilities.reversedDepthBuffer;
+    frame.uFarZ.value = this.reversed ? 0 : 1;
+    this.camera = new THREE.PerspectiveCamera(62, 1, 0.15, 260000);
+    this.camera._reversedDepth = this.reversed;
+    this.camera.position.set(200, 700, -200);
+    this.yaw = Math.PI;
+    this.pitch = -0.1;
+    this.scale = 1;
+    this.frameIndex = 0;
+    this.time = Date.now();
+    this.clouds = { cover: 0, gloom: 0 }; // gloom: how dark the cloud is, 1 for heavy rain
+    this.haze = 5; // aerosol, 1 for the cleanest air
+    this.pace = 1; // seconds of weather that pass in a second
+    this.scene = new THREE.Scene();
+    this.scene.matrixWorldAutoUpdate = false;
+    this.nextId = 0;
+    this.pending = new Map();
+    this.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    this.worker.onmessage = ({ data }) => {
+      const { resolve, reject, part } = this.pending.get(data.id);
+      if (data.part) {
+        part(data.part);
+        return;
+      }
+      this.pending.delete(data.id);
+      if (data.error) reject(new Error(data.error));
+      else resolve(data.result);
+    };
+    // A script that never arrived, or a browser that cannot run it as a module.
+    this.worker.onerror = () => {
+      this.broken = new Error('The worker did not start.');
+      this.pending.forEach(({ reject }) => reject(this.broken));
+    };
+  }
+
+  // Runs a worker task; part receives anything it sends along the way.
+  ask(task, args, part) {
+    return new Promise((resolve, reject) => {
+      if (this.broken) throw this.broken;
+      const id = this.nextId++;
+      this.pending.set(id, { resolve, reject, part });
+      this.worker.postMessage({ id, task, args });
+    });
+  }
+
+  // Fetches and builds everything; tell hears how far along it is, from 0 to 1.
+  async load(tell = () => {}) {
+    const manifest = (this.manifest = await (await fetch(`${this.model}/manifest.json`)).json());
+    const { grids, half, floor } = await this.ask('terrain', { manifest, base: this.model });
+    tell(0.2);
+    const wrap = (g) => HeightGrid.wrap(g, g.coef);
+    this.dem = new Dem(wrap(grids.core), wrap(grids.mid), wrap(grids.far));
+    this.terrain = new Terrain(this.renderer, this.dem, half);
+    this.ridges = new TerrainShadow(this.renderer, this.terrain.demUniforms);
+    this.sky = new Sky(this.renderer, new Ephemeris(manifest.origin.lat, manifest.origin.lon));
+    this.post = new Post(this.renderer);
+    this.rain = new Rain();
+    await this.sky.load(this.model);
+    this.near = new NearShadows(this.renderer, this.pixels.shadow, this.reversed);
+    this.ground = new Ground(this.renderer, this.terrain, manifest, this.model);
+    this.trees = new Trees(this.renderer, manifest, this.model);
+    const eye = this.camera.position;
+    const [, { map }, shapes, { places }] = await Promise.all([this.ground.load(this.pixels.ground), this.ask('ground'), this.ask('trees', { leafSize: this.pixels.leaves }), this.ask('features')]);
+    this.places = places;
+    this.ground.setMap(map);
+    tell(0.5);
+    this.setSeason(this.time);
+    await this.trees.load(shapes, { barkSize: this.pixels.bark, frame: this.pixels.tree });
+    tell(0.65);
+    this.ground.paint.add(await this.ask('ribbons'));
+    const clouds = noClouds();
+    this.air = new Air(this.renderer, { sky: this.sky, ridges: this.ridges, floor, shared: clouds });
+    const shared = { ...this.ridges.shared, ...this.near.shared, ...this.near.toLight, ...clouds };
+    this.trees.materials({ ...shared, uAlbedo: this.ground.shared.uAlbedo, uCanopy: this.ground.shared.uCanopy, uNormalCore: this.ground.shared.uNormalCore, uShell: this.ground.shared.uShell });
+    this.scene.add(this.ground.mesh(shared, 32), this.trees.group, this.sky.group);
+    this.near.scene.add(this.trees.casters);
+    const structures = await this.ask('structures');
+    tell(0.75);
+    this.footprints = structures.footprints;
+    this.decks = structures.decks;
+    this.built = new Built(structures, { ...shared, uCanopy: this.ground.shared.uCanopy });
+    this.scene.add(this.built.group, waterMesh(structures.water, { ...shared, ...this.terrain.demUniforms, uSkyView: this.sky.uniforms.uSkyView, uCanopy: this.ground.shared.uCanopy, uGroundA: this.ground.shared.uGroundA, uGroundMean: this.ground.shared.uGroundMean }));
+    this.near.scene.add(this.built.casters);
+    this.stones = new Stones(structures.tiles, { ...shared, uCanopy: this.ground.shared.uCanopy });
+    this.scene.add(this.stones.group);
+    const { uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
+    this.meadow = new Meadow({ ...shared, ...this.terrain.demUniforms, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow, uLeafInk: this.trees.shared.uLeafInk, uLeafMean: this.trees.shared.uLeafMean, uBarkA: this.trees.shared.uBarkA });
+    this.scene.add(this.meadow.group);
+    this.planted = this.ask('forest', { from: [eye.x, eye.z] }, (block) => {
+      this.trees.addBlock(block);
+      if (block.raster) this.ground.setCanopy(block.raster);
+      this.near.forget();
+    }).finally(() => this.worker.terminate());
+    this.resize();
+    addEventListener('resize', () => this.resize());
+    this.loaded = true;
+  }
+
+  resize(width = this.canvas.clientWidth, height = this.canvas.clientHeight, ratio = Math.min(devicePixelRatio, 2)) {
+    const w = Math.max(2, Math.round(width * ratio));
+    const h = Math.max(2, Math.round(height * ratio));
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.post.resize(w, h);
+    this.output = [w, h];
+    this.setScale(this.scale);
+  }
+
+  // Render resolution as a share of output resolution.
+  setScale(scale) {
+    this.scale = scale;
+    const [w, h] = this.output;
+    this.size = vec2(Math.max(2, Math.round(w * scale)), Math.max(2, Math.round(h * scale)));
+    this.buffer?.dispose();
+    this.buffer?.depthTexture.dispose();
+    this.buffer = target(this.size.x, this.size.y, { filter: THREE.LinearFilter, depth: true });
+    const depth = new THREE.DepthTexture(this.size.x, this.size.y, THREE.FloatType);
+    depth.format = THREE.DepthFormat;
+    depth.minFilter = depth.magFilter = THREE.NearestFilter;
+    this.buffer.depthTexture = depth;
+    this.air.resize(this.size);
+    this.post.reset = true;
+  }
+
+  // Latitude and longitude to scene metres, to within a few metres in the valley.
+  toWorld(lat, lon) {
+    const { origin } = this.manifest;
+    return { x: (lon - origin.lon) * 111320 * Math.cos((origin.lat * Math.PI) / 180), z: (origin.lat - lat) * 110975 };
+  }
+
+  // Puts the eye above a point, looking along a compass bearing in degrees.
+  stand(x, z, height = 1.7, bearing = 0, tilt = 0) {
+    this.camera.position.set(x, this.dem.at(x, z) + height, z);
+    this.yaw = (bearing * Math.PI) / 180;
+    this.pitch = (tilt * Math.PI) / 180;
+  }
+
+  // Leaves and paddocks as they are at this time of year.
+  setSeason(ms) {
+    const [full, turned, fresh] = season(ms);
+    const { x, y, z } = frame.uLeaf.value;
+    this.ground.setDate(ms);
+    if (Math.max(Math.abs(full - x), Math.abs(turned - y), Math.abs(fresh - z)) < 0.03) return;
+    frame.uLeaf.value.set(full, turned, fresh, 0);
+    if (this.loaded) this.trees.bake(this.pixels.tree);
+  }
+
+  // Shows a state from weather.js.
+  setWeather(w) {
+    this.clouds = { cover: w.cover, gloom: w.gloom };
+    this.haze = w.haze;
+    this.air.setWeather(w);
+    this.rain.set(w.rain);
+    const still = w.speed < 0.05;
+    frame.uWind.value.set(still ? 1 : w.wind[0] / w.speed, still ? 0 : w.wind[1] / w.speed, w.speed, w.gust);
+    frame.uWet.value = w.wet;
+  }
+
+  // The wind carries the clouds, the fog and the gusts along.
+  blow(dt) {
+    const { x, y, z: speed } = frame.uWind.value;
+    const cloud = this.air.cloud.uCloudDrift.value;
+    const aloft = (4 + 2 * speed) * dt * this.pace;
+    cloud.x += x * aloft;
+    cloud.y += y * aloft;
+    this.air.fog.value.w += 0.4 * (0.3 + speed) * dt * this.pace;
+    frame.uGusts.value.x += x * (1.5 + speed) * dt;
+    frame.uGusts.value.y += y * (1.5 + speed) * dt;
+  }
+
+  updateLight() {
+    const { sky } = this;
+    sky.update(this.time, { mie: this.haze, cameraHeight: this.camera.position.y });
+    const lit = sky.useMoon ? sky.moon : sky.sun;
+    frame.uSunDir.value.set(...lit.dir);
+    frame.uSunLight.value.set(...(sky.useMoon ? sky.moonLight : sky.sunLight));
+    this.air.lightTop.value.copy(sky.useMoon ? sky.uniforms.uMoonTop.value : sky.uniforms.uSunTop.value);
+    this.air.afterglow.value.set(sky.useMoon ? sky.exposure : 0, sky.sun.dir[1]);
+    const sh = frame.uSH.value;
+    if (sky.clearSky) {
+      for (let n = 0; n < 9; n++) sh[n].fromArray(sky.clearSky, n * 3).multiplyScalar(sky.exposure);
+      // The night sky's own faint light, evenly over the upper half, and three times
+      // over: eyes used to the dark make out more of the ground than it shows.
+      // Cloud hides it, but sends back the light of the towns.
+      const glow = 3 + 7 * smoothstep(0.3, 0.9, this.clouds.cover);
+      sh[0].addScaledVector(sky.uniforms.uNightGlow.value, 1.7725 * glow);
+      sh[1].addScaledVector(sky.uniforms.uNightGlow.value, 1.535 * glow);
+      this.cloudLight(sh, frame.uSunLight.value, Math.max(0, lit.dir[1]));
+      this.fogLight(sh, frame.uSunLight.value, Math.max(0, lit.dir[1]));
+    }
+    // Light bounced up off the valley fills shade and the undersides of things.
+    const down = Math.max(0, lit.dir[1]);
+    const sun = frame.uSunLight.value;
+    BOUNCE.forEach((albedo, c) => {
+      const sky_ = 0.886227 * sh[0].getComponent(c) + 1.023328 * sh[1].getComponent(c);
+      const up = (albedo * (sun.getComponent(c) * down + Math.max(0, sky_))) / Math.PI;
+      sh[0].setComponent(c, sh[0].getComponent(c) + 1.7725 * up);
+      sh[1].setComponent(c, sh[1].getComponent(c) - 1.535 * up);
+    });
+    this.ridges.update(lit.dir);
+    // A lit room is about 100 cd/m2, against 128,000 lux of sunlight above the air.
+    frame.uNightLights.value = Math.min(7.8e-4 * sky.exposure, 0.03);
+    // By day the eye takes Sun and sky together as white; low Sun stays golden.
+    const total = [0, 1, 2].map((c) => sun.getComponent(c) * down + Math.max(0, 0.886227 * sh[0].getComponent(c) + 1.023328 * sh[1].getComponent(c)));
+    const mean = (total[0] + total[1] + total[2]) / 3;
+    const trust = 0.75 * smoothstep(2, 30, sky.sun.altitude);
+    this.post.finish.uniforms.uWhite.value.set(...total.map((t) => (mean / Math.max(t, 1e-9)) ** trust));
+  }
+
+  // Turns clear-sky light into light from under clouds. Fully overcast, about a
+  // quarter of the clear-sky total gets through (Kasten and Czeplak 1980), and it
+  // comes from all over, brightest overhead.
+  cloudLight(sh, sun, down) {
+    const { cover, gloom } = this.clouds;
+    frame.uCloudy.value = smoothstep(0.35, 0.9, cover);
+    if (cover <= 0) return;
+    const share = smoothstep(0, 0.75, cover);
+    const grey = [0.96, 1.0, 1.05];
+    for (let c = 0; c < 3; c++) {
+      const sky = Math.max(0, 0.886227 * sh[0].getComponent(c) + 1.023328 * sh[1].getComponent(c));
+      const all = sky + sun.getComponent(c) * down;
+      const mean = ((sun.x + sun.y + sun.z) / 3) * down + sky;
+      const top = (OVERCAST * (1 - 0.72 * gloom) * (0.3 * all + 0.7 * mean * grey[c])) / 2.4435;
+      for (let n = 0; n < 9; n++) sh[n].setComponent(c, sh[n].getComponent(c) * (1 - share) + VEILED[n] * top * share);
+    }
+  }
+
+  // Fog over the eye takes light from the Sun and hands most of it on from all sides,
+  // so shadows go soft and shade fills in.
+  fogLight(sh, sun, down) {
+    const taken = 0.6 * (1 - Math.exp(-this.air.fogOver(this.camera.position) / Math.max(down, 0.1)));
+    for (let n = 0; n < 9; n++) sh[n].addScaledVector(sun, (VEILED[n] * 0.8 * taken * down) / 2.4435);
+    sun.multiplyScalar(1 - taken);
+  }
+
+  updateCamera() {
+    const { camera } = this;
+    camera.rotation.set(this.pitch, -this.yaw, 0, 'YXZ');
+    this.clearance = Math.max(0, camera.position.y - this.dem.at(camera.position.x, camera.position.z));
+    if (!this.reversed) camera.near = clamp(this.clearance * 0.05, 0.15, 5);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const view = new THREE.Matrix4().extractRotation(camera.matrixWorldInverse);
+    this.viewProj = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, view);
+    const k = (this.frameIndex % 16) + 1;
+    this.jitter = vec2(halton(k, 2) - 0.5, halton(k, 3) - 0.5);
+    const shift = new THREE.Matrix4().makeTranslation((2 * this.jitter.x) / this.size.x, (2 * this.jitter.y) / this.size.y, 0);
+    frame.uViewProj.value.multiplyMatrices(shift, this.viewProj);
+    frame.uInvViewProj.value.copy(this.viewProj).invert();
+    frame.uCamera.value.copy(camera.position);
+    const p = camera.projectionMatrix.elements;
+    frame.uDepthParams.value.set(p[10], p[14], this.reversed ? 1 : 2, this.reversed ? 0 : -1);
+    this.frustum = new THREE.Frustum().setFromProjectionMatrix(this.viewProj, THREE.WebGLCoordinateSystem, this.reversed);
+  }
+
+  render(dt = 1 / 60) {
+    const { renderer, camera } = this;
+    renderer.info.reset();
+    this.frameIndex++;
+    frame.uFrame.value = this.frameIndex;
+    frame.uTime.value += dt;
+    frame.uResolution.value.copy(this.size);
+    this.blow(dt);
+    this.updateCamera();
+    this.updateLight();
+    this.air.castShadows(this.camera.position);
+    this.ground.shared.uClearance.value = this.clearance;
+    this.ground.paint.update(camera.position);
+    if (this.clearance < 30) this.ground.paint.readLift(camera.position.x, camera.position.z);
+    this.terrain.select(camera.position, this.clearance, this.frustum);
+    this.near.update(camera.position, camera.getWorldDirection(vec3()), (x, z) => this.dem.at(x, z), this.clearance, frame.uSunDir.value.toArray(), (c) => { this.trees.cast(c); this.built.cast(c); }, 4);
+    this.trees.select(camera.position, this.frustum);
+    const perRadian = this.size.y / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    this.built.select(camera.position, this.frustum, this.clearance, perRadian);
+    this.stones.select(camera.position, this.clearance);
+    this.meadow.select(this.clearance, perRadian);
+    this.sky.uniforms.uPixel.value = Math.max(1, this.size.y / 1080);
+    renderer.setRenderTarget(this.buffer);
+    renderer.autoClear = false;
+    renderer.clear(true, true, false);
+    renderer.render(this.scene, camera);
+    const seen = this.air.run(this.buffer.texture, this.buffer.depthTexture, this.frameIndex);
+    this.post.run({ colour: seen, depth: this.buffer.depthTexture, size: this.size, jitter: this.jitter, viewProj: this.viewProj, camera: camera.position, night: this.sky.night, dusk: this.sky.dusk, low: smoothstep(8, -1, this.sky.sun.altitude), murk: frame.uCloudy.value * smoothstep(25, 3, this.sky.sun.altitude), dt, overlay: this.rain.rate > 0.02 && ((into) => this.rain.draw(renderer, into, this.buffer.depthTexture, this.post.height / (2 * Math.tan((camera.fov * Math.PI) / 360)))) });
+  }
+}
