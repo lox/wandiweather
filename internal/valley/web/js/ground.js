@@ -49,7 +49,7 @@ void main() {
   } else if (surface == 7) {
     cover = kind.b = 0.75 * (1.0 - smoothstep(half_ - 0.1, half_ + 0.4, d + rag * 0.3)); w = 0.0;
   } else {
-    float verge = surface == 0 ? 1.3 : 0.4, batter = surface == 0 ? 2.6 : surface == 1 ? 2.2 : 1.8;
+    vec2 edge = roadEdge(surface);
     if (surface == 3) { cover = 1.0 - smoothstep(half_ - soft, half_ + soft, d); kind.r = cover * 0.75; kind.g = cover * 0.25; }
     else if (surface == 0) {
       float seal = 1.0 - smoothstep(half_ - soft, half_ + soft + 0.05, d + rag * 0.12);
@@ -71,7 +71,7 @@ void main() {
       cover = share * (1.0 - smoothstep(half_ - 0.35, half_ + 0.35 + soft, d + rag * 0.8));
       if (surface == 1) kind.g = cover; else kind.b = cover;
     }
-    w = 1.0 - smoothstep(half_ + verge, half_ + verge + batter, d);
+    w = 1.0 - smoothstep(half_ + edge.x, half_ + edge.x + edge.y, d);
   }
   // Alpha says how much of what lies beneath to replace.
   oKind = vec4(kind.rgb, cover);

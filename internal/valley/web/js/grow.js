@@ -5,6 +5,7 @@ import { CLUSTER, FORM, WOOD } from './forest.js';
 
 const LEAF = { dryGum: 0, tallGum: 1, pine: 2, broadleaf: 3, poplar: 4, cypress: 5, shrub: 6, apple: 7, nut: 8 };
 const BARK = { smooth: 0, rough: 1, pine: 2, grey: 3 };
+const ROOT = 1.2; // metres a trunk goes on below the ground
 
 // height and radius are the nominal tree, near the middle of those surveyed so
 // that few are stretched far. Many forms come in two builds: trees whose crowns are
@@ -159,9 +160,9 @@ function thicken(s, nodes) {
   for (const n of nodes) {
     n.r = Math.max(0.012 * Math.min(1, s.height / 8), s.trunk * (n.load / full) ** (s.forks ? 0.46 : 0.54) * (n.trunk ? 1 - 0.35 * (n.p[1] / s.height) : 0.82));
   }
-  // A flare where the trunk meets the ground.
-  for (const n of nodes) if (n.trunk) n.r *= 1 + 0.5 * Math.exp(-n.p[1] / (s.trunk * 1.6));
-  nodes[0].p[1] = -0.35;
+  // It flares into the ground, and goes on down far enough for the low side of a steep bank.
+  for (const n of nodes) if (n.trunk) n.r *= 1 + 0.75 * Math.exp(-n.p[1] / (s.trunk * 1.6));
+  nodes[0].p[1] = -ROOT;
   return nodes;
 }
 
@@ -418,7 +419,7 @@ function conifer(s, rnd) {
   const lean = (rnd() - 0.5) * s.lean * s.height;
   const trunk = Array.from({ length: 12 }, (_, i) => {
     const t = i / 11;
-    return [lean * t * t, i ? t * s.height * 0.985 : -0.3, 0, s.trunk * (1 - t) ** 0.85 * (1 + 0.45 * Math.exp((-t * s.height) / (s.trunk * 2))) + 0.012];
+    return [lean * t * t, i ? t * s.height * 0.985 : -ROOT, 0, s.trunk * (1 - t) ** 0.85 * (1 + 0.65 * Math.exp((-t * s.height) / (s.trunk * 2))) + 0.012];
   });
   const at = (y) => lean * (y / s.height) ** 2;
   const build = (detail) => {
