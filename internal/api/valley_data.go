@@ -109,7 +109,12 @@ func (s *Server) addValleyHistory(resp *ValleyResponse, observations *stationObs
 	}
 
 	start := now.Add(-valleyHistory)
-	readings, err := s.store.GetObservations(observations.PrimaryID, start, now.Add(time.Second))
+	// End with the reading the widget saw: its numbers do not describe a newer one.
+	var end time.Time
+	if latest := observations.Latest[observations.PrimaryID]; latest != nil {
+		end = latest.ObservedAt
+	}
+	readings, err := s.store.GetObservations(observations.PrimaryID, start, end)
 	if err != nil {
 		return err
 	}

@@ -77,8 +77,8 @@ export class Weather {
       const before = total.at(r.ms - 30 * MINUTE);
       return Math.max(r.rain_rate ?? 0, before == null || r.rain_total == null || r.rain_total < before ? 0 : 2 * (r.rain_total - before));
     }, 40 * MINUTE);
-    // From the last reading on, rain or no rain is the site's call, if it had that reading.
-    if (Date.now() - this.last < STALE && Date.parse(data.updated_at) >= this.last) seen.rain.points.push([this.last + 1, data.rain_rate]);
+    // From the last reading on, rain or no rain is the site's call.
+    if (Date.now() - this.last < STALE) seen.rain.points.push([this.last + 1, data.rain_rate]);
     // A trace spread over three hours is a passing shower somewhere, not drizzle all day.
     due.rain = track(hours, (h) => {
       const rate = (h.precip_max ?? 0) / (h.precip_window_hours || 1);
