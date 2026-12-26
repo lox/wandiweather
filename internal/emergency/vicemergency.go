@@ -201,7 +201,9 @@ func (c *Client) filterAlerts(features []Feature) []Alert {
 		alerts = append(alerts, alert)
 	}
 
-	return CurrentAlerts(alerts)
+	// Store every issue so a later poll can correct a missing issue time.
+	// CurrentAlerts selects the visible issues after those corrections land.
+	return alerts
 }
 
 var bomBulletin = regexp.MustCompile(`^(IDV[0-9]{5})/[^/]+$`)
