@@ -7,6 +7,7 @@ Steps: terrain colour wide cover features trees textures heavens. Downloads are 
 in ~/geo/cache, so a rebuild only repeats the processing.
 """
 import datetime
+import functools
 import json
 import pathlib
 import sys
@@ -85,10 +86,12 @@ def classes():
     return landcover.classify(CORE, bins, latest, dem_core(), stats[0], stats[1], vectors.osm(CORE))
 
 
-def roofs(bins, latest):
+@functools.cache
+def roofs():
     import landcover
     import vectors
 
+    _, bins, latest, _ = core_layers()
     return landcover.roofs(CORE, [(bins[0] + bins[5]) / 2, latest], vectors.osm(CORE))
 
 
@@ -101,7 +104,7 @@ def step_colour():
     kinds, aux = classes()
     # The viewer draws its own buildings and shadows. What the satellite saw of the real
     # ones would lie beside them on the ground, blurred and a little out of place.
-    roof = roofs(bins, latest)
+    roof = roofs()
 
     def bare(bands):
         return sentinel.fill(bands, roof | lc.shaded(bands, kinds, stats[1], roof), 1.03 - stats[1])
@@ -149,9 +152,9 @@ def step_far_colour():
 def step_cover():
     import landcover as lc
 
-    stats, bins, latest, _ = core_layers()
+    stats, *_ = core_layers()
     kinds, _ = classes()
-    kinds[(kinds == lc.SOIL) & roofs(bins, latest)] = lc.GRASS  # a roof, bright and bare, passes for soil
+    kinds[(kinds == lc.SOIL) & roofs()] = lc.GRASS  # a roof, bright and bare, passes for soil
     # Half-metre canopy tops and sixteenths of cover: finer steps only store survey noise.
     top = np.clip(np.round(stats[2] * 2), 0, 255)
     cover = np.round(stats[1] * 15)
