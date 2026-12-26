@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,13 +28,14 @@ const (
 	MaxWatchRadiusKM = 50.0
 )
 
-// Severity levels for sorting alerts
+// Persisted and exposed in /api/widget. New codes must not renumber existing levels.
 const (
 	SeverityEmergency = iota
 	SeverityWatchAct
 	SeverityAdvice
 	SeverityCommunity
 	SeverityUnknown
+	SeverityWarning
 )
 
 // Alert represents a processed emergency alert relevant to our location.
@@ -185,6 +188,9 @@ func (c *Client) filterAlerts(features []Feature) []Alert {
 			Lon:         lon,
 		}
 
+		if alert.Severity == SeverityWarning && (alert.Name == "" || strings.EqualFold(alert.Name, "Warning")) && f.Properties.SourceTitle != "" {
+			alert.Name = f.Properties.SourceTitle
+		}
 		if t, err := time.Parse(time.RFC3339, f.Properties.Created); err == nil {
 			alert.Created = t
 		}
@@ -195,8 +201,49 @@ func (c *Client) filterAlerts(features []Feature) []Alert {
 		alerts = append(alerts, alert)
 	}
 
-	// Sort by severity (most urgent first), then distance
+	return CurrentAlerts(alerts)
+}
+
+var bomBulletin = regexp.MustCompile(`^(IDV[0-9]{5})/[^/]+$`)
+
+// A new BOM issue has a new VicEmergency ID. IDV21037 is a single severe
+// weather bulletin whose districts can change. Other products can carry
+// simultaneous warnings for distinct locations (e.g. marine wind zones).
+func (a Alert) bulletinKey() string {
+	if a.Category != "Met" || a.Status != "Warning" || a.Created.IsZero() {
+		return ""
+	}
+	m := bomBulletin.FindStringSubmatch(a.ID)
+	if m == nil {
+		return ""
+	}
+	if m[1] == "IDV21037" {
+		return m[1]
+	}
+	if a.Location == "" || a.Name == "" {
+		return ""
+	}
+	return m[1] + "/" + a.Location + "/" + a.Name
+}
+
+// CurrentAlerts removes older issues in place, both within a poll and across
+// the store's freshness window. Never use arrival order to infer supersession.
+func CurrentAlerts(alerts []Alert) []Alert {
+	latest := make(map[string]time.Time)
+	for _, a := range alerts {
+		if key := a.bulletinKey(); key != "" && a.Created.After(latest[key]) {
+			latest[key] = a.Created
+		}
+	}
+	alerts = slices.DeleteFunc(alerts, func(a Alert) bool {
+		issued, ok := latest[a.bulletinKey()]
+		return ok && a.Created.Before(issued)
+	})
+	// Keep issuer warnings prominent, behind explicit Watch and Act alerts.
 	sort.Slice(alerts, func(i, j int) bool {
+		if alerts[i].IsUrgent() != alerts[j].IsUrgent() {
+			return alerts[i].IsUrgent()
+		}
 		if alerts[i].Severity != alerts[j].Severity {
 			return alerts[i].Severity < alerts[j].Severity
 		}
@@ -206,16 +253,19 @@ func (c *Client) filterAlerts(features []Feature) []Alert {
 	return alerts
 }
 
+var emergencyWarning = regexp.MustCompile(`\bemergency\b`)
+var watchAndAct = regexp.MustCompile(`(?i)\bwatch(?:\s*&\s*|\s+and\s+)act\b`)
+
 // parseSeverity maps alert names to severity levels.
 func parseSeverity(name, sourceTitle string) int {
 	check := strings.ToLower(name + " " + sourceTitle)
 	switch {
-	case strings.Contains(check, "emergency"):
+	case emergencyWarning.MatchString(check):
 		return SeverityEmergency
-	case strings.Contains(check, "watch") && strings.Contains(check, "act"):
+	case watchAndAct.MatchString(name) || watchAndAct.MatchString(sourceTitle):
 		return SeverityWatchAct
 	case strings.Contains(check, "warning"):
-		return SeverityWatchAct
+		return SeverityWarning
 	case strings.Contains(check, "advice"):
 		return SeverityAdvice
 	case strings.Contains(check, "community"):
@@ -279,6 +329,11 @@ func (a Alert) SeverityName() string {
 		return "Emergency Warning"
 	case SeverityWatchAct:
 		return "Watch and Act"
+	case SeverityWarning:
+		if a.Name != "" {
+			return a.Name
+		}
+		return "Warning"
 	case SeverityAdvice:
 		return "Advice"
 	case SeverityCommunity:
@@ -302,7 +357,7 @@ func (a Alert) SeverityClass() string {
 	}
 }
 
-// IsUrgent returns true for Emergency or Watch & Act alerts.
+// IsUrgent keeps warnings visible without assigning an Australian Warning System level.
 func (a Alert) IsUrgent() bool {
-	return a.Severity <= SeverityWatchAct
+	return a.Severity <= SeverityWatchAct || a.Severity == SeverityWarning
 }
