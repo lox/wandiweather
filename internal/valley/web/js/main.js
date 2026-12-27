@@ -5,7 +5,7 @@ import { STALE, Weather } from './weather.js';
 import { Timeline } from './timeline.js';
 import { Labels } from './labels.js';
 import { Quality } from './quality.js';
-import { FrameStats } from './debug.js';
+import { FrameStats, WEATHER_SCENES, WeatherPreview } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
 
 const MINUTE = 60e3;
@@ -45,7 +45,7 @@ function choices(list, items, choose) {
   }));
 }
 
-function debugPanel(viewer, enabled) {
+function debugPanel(viewer, enabled, onHide) {
   const fps = $('fps');
   fps.hidden = !enabled;
   let stats;
@@ -60,6 +60,7 @@ function debugPanel(viewer, enabled) {
   addEventListener('keydown', (e) => {
     if (e.code !== 'KeyF' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('dialog[open]')) return;
     fps.hidden = !fps.hidden;
+    if (fps.hidden) onHide();
     reset();
   });
   return (now, dt) => {
@@ -120,6 +121,7 @@ async function boot() {
   timeline = new Timeline({ input: $('when'), strip: $('strip'), clock: $('clock'), play: $('play'), live: $('live') }, viewer.sky.ephemeris);
   labels = new Labels($('labels'), viewer);
   const explorer = new Explorer(viewer, canvas);
+  const preview = new WeatherPreview(viewer, explorer);
   const quality = new Quality(viewer);
   viewer.stand(start.x, -start.north, start.height, start.bearing, start.tilt);
   explorer.mode = start.height > 4 ? 'fly' : 'walk';
@@ -130,6 +132,7 @@ async function boot() {
 
   // The scene at a moment, and the words for it.
   const show = () => {
+    if (preview.scene) return preview.state;
     const ms = timeline.time;
     const date = timeline.date(ms);
     const state = weather.at(ms, viewer.sky.ephemeris.sun(date).altitude);
@@ -140,7 +143,7 @@ async function boot() {
   };
   // Is there nothing to see from a point but the inside of a cloud?
   const clouded = (p, state) => state.cover > 0.7 && viewer.dem.at(p.x, -p.north) + p.height > state.base - 40;
-  const tell = (state) => {
+  const report = (state) => {
     const live = timeline.at == null;
     const now = live && Date.now() - weather.last < STALE ? data.current : null;
     const { temp, humidity, wind_speed: speed } = now ?? state;
@@ -159,6 +162,9 @@ async function boot() {
     if (timeline.shift) source += `, under the Sun of ${season.about.split(',')[0]}`;
     say($('source').lastChild, source);
     $('source').classList.toggle('live', Boolean(now) && !timeline.shift);
+  };
+  const tell = (state) => {
+    if (!preview.scene) report(state);
     labels.keepOff = panels.map((panel) => panel.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]);
     const { position } = viewer.camera;
     say($('facing'), `Facing ${compass(viewer.yaw * DEG)}`);
@@ -237,18 +243,60 @@ async function boot() {
   quality.start();
   detail();
 
-  const draw = debugPanel(viewer, params.has('debug'));
+  // Test scenes temporarily replace the time strip. The real weather keeps
+  // refreshing, but neither it nor the clock can change the comparison.
+  const effect = () => {
+    press($('weather-effect'), preview.enabled);
+    say($('weather-effect'), `${preview.scene.name} · ${preview.enabled ? 'On' : 'Off'}`);
+  };
+  const testing = (active) => {
+    $('timeline').hidden = active;
+    $('weather-controls').hidden = !active;
+    $('open-seasons').disabled = active;
+    const url = new URL(location.href);
+    if (active) url.searchParams.set('debug', preview.scene.id);
+    else if (params.has('debug')) url.searchParams.set('debug', '');
+    else url.searchParams.delete('debug');
+    history.replaceState(null, '', url);
+    canvas.focus();
+  };
+  const startPreview = (scene) => {
+    preview.start(scene);
+    testing(true);
+    effect();
+    say($('temp'), '');
+    say($('cond'), scene.name);
+    say($('detail'), scene.place);
+    $('source').classList.remove('live');
+    say($('source').lastChild, `Simulated · ${clock.format(viewer.time)}`);
+  };
+  const exitPreview = () => {
+    if (!preview.scene) return;
+    preview.stop();
+    testing(false);
+    const state = show();
+    viewer.setSeason(viewer.time);
+    report(state);
+  };
+  opens($('open-weather'), $('weather-tests'));
+  choices($('weather-list'), WEATHER_SCENES.map((scene) => ({ ...scene, about: `${scene.place} · ${clock.format(Date.parse(scene.time))}` })), startPreview);
+  $('weather-effect').addEventListener('click', () => { preview.toggle(); effect(); });
+  $('weather-reset').addEventListener('click', () => preview.resetView());
+  $('weather-exit').addEventListener('click', exitPreview);
+  const draw = debugPanel(viewer, params.has('debug'), exitPreview);
+  const requested = WEATHER_SCENES.find((scene) => scene.id === params.get('debug'));
+  if (requested) startPreview(requested);
   let last = performance.now();
   let told = 0;
   const loop = (now) => {
     requestAnimationFrame(loop);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    timeline.tick(dt);
+    if (!preview.scene) timeline.tick(dt);
     explorer.update(dt);
     const state = show();
     draw(now, dt);
-    labels.update();
+    labels.update(!preview.scene);
     quality.watch(dt);
     if (now - told < 100) return;
     told = now;
@@ -259,6 +307,7 @@ async function boot() {
 
   let kept = '';
   setInterval(() => {
+    if (preview.scene) return; // keep the return view in the address
     const { position } = viewer.camera;
     const here = [position.x, -position.z, viewer.clearance, (((viewer.yaw * DEG) % 360) + 360) % 360, viewer.pitch * DEG].map((v, i) => Number(v.toFixed(i === 2 ? 1 : 0))).join(',');
     if (here !== kept) history.replaceState(null, '', `#${here}`);

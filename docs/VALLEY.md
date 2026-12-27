@@ -77,6 +77,8 @@ The page needs WebGL2 with float render targets, and a real GPU. It picks its ow
 
 Press **F** to toggle the performance panel, or open `/valley?debug` to start with it visible. It averages FPS, time between frames and draw calls per frame over half a second, and resets when you switch tabs.
 
+Choose **Test weather** in the panel to jump to a viewpoint with simulated conditions. Click the effect at the bottom to switch it on and off at the same time of day. **Reset view** brings you back to the starting point. **Exit** or **F** restores your previous view and timeline. To open a scene directly, use `/valley?debug=rays` for sunbeams, or replace `rays` with `mist`, `fog`, `clouds`, `gold` or `rain`.
+
 **GPU** averages the browser's WebGL timer readings for up to ten sampled frames per second. This can exceed the interval between frames. Use it to compare GPU work across views and detail settings. A dash means the browser has no valid timing yet or does not support GPU timers.
 
 **Window** is the view in CSS pixels. **Render** is the scene in actual pixels, after applying the screen's pixel ratio (up to 2×) and the detail setting. At Full, a 1280×800 view on a 2× screen renders at 2560×1600.

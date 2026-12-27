@@ -59,6 +59,7 @@ export class Viewer {
     this.frameIndex = 0;
     this.time = Date.now();
     this.clouds = { cover: 0, gloom: 0 }; // gloom: how dark the cloud is, 1 for heavy rain
+    this.warmSun = true;
     this.haze = 5; // aerosol, 1 for the cleanest air
     this.pace = 1; // seconds of weather that pass in a second
     this.scene = new THREE.Scene();
@@ -203,6 +204,7 @@ export class Viewer {
   // Shows a state from weather.js.
   setWeather(w) {
     this.clouds = { cover: w.cover, gloom: w.gloom };
+    this.warmSun = w.warmSun ?? true;
     this.haze = w.haze;
     this.air.setWeather(w);
     this.rain.set(w.rain);
@@ -238,7 +240,7 @@ export class Viewer {
     // Hold a little more amber in the direct beam at grazing angles. Keep
     // skylight independent so slopes out of the Sun stay cool.
     const altitude = sky.sun.altitude;
-    const amber = smoothstep(-2, 5, altitude) * smoothstep(28, 10, altitude) * smoothstep(0.9, 0.45, this.clouds.cover);
+    const amber = this.warmSun ? smoothstep(-2, 5, altitude) * smoothstep(28, 10, altitude) * smoothstep(0.9, 0.45, this.clouds.cover) : 0;
     if (amber > 0) {
       const tint = vec3(1 + 0.22 * amber, 1 - 0.06 * amber, 1 - 0.35 * amber);
       frame.uSunLight.value.multiply(tint);

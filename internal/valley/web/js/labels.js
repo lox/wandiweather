@@ -74,7 +74,7 @@ export class Labels {
     return true;
   }
 
-  update() {
+  update(showStations = true) {
     this.root.hidden = !this.shown;
     if (!this.shown) return;
     const { camera, viewProj, canvas } = this.viewer;
@@ -101,7 +101,7 @@ export class Labels {
     list.sort((a, b) => b.station - a.station || a.far - b.far);
     for (const item of list) {
       const { at, node, width, far, reach, station } = item;
-      let seen = at && item.clear && far < reach && far > (station ? 60 : 45) && at[0] > -80 && at[0] < w + 80 && at[1] > 40 && at[1] < h - 40;
+      let seen = (!station || showStations) && at && item.clear && far < reach && far > (station ? 60 : 45) && at[0] > -80 && at[0] < w + 80 && at[1] > 40 && at[1] < h - 40;
       if (seen) {
         const box = [at[0] - width / 2 - 5, at[1] - 62, at[0] + width / 2 + 5, at[1] - 16];
         seen = !taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);

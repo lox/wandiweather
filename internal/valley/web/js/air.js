@@ -102,6 +102,7 @@ uniform vec2 uAfterglow; // sunlight above the air when the Moon lights the scen
 uniform vec2 uFull; // size of the depth buffer
 uniform vec2 uPick; // which of each block of pixels to look at this frame
 uniform float uFrame, uFarZ, uRain, uSteps, uDivide, uCloudy;
+uniform bool uSunbeams;
 uniform vec4 uFog; // extinction per metre, depth over the valley floor, highest top, creek mist
 uniform vec3 uMistDrift; // metres east, up, south
 layout(location = 0) out vec4 oAir; // light added, share of the scene still seen
@@ -256,7 +257,7 @@ void main() {
     ex += haze * 1.09; // same extinction per unit of aerosol as airAt
     float lit = shaded(p) * cloudSun(p), wetAir = p.y < base ? uRain : 0.0;
     // A little diffuse light still reaches air under the canopy.
-    if (uAfterglow.y > 0.0 && lit > 0.0) lit *= mix(0.14, 1.0, canopySun(p, t));
+    if (uSunbeams && uAfterglow.y > 0.0 && lit > 0.0) lit *= mix(0.14, 1.0, canopySun(p, t));
     vec3 sunAt = uLightTop * sunTransmittance(R_GROUND + p.y * 0.001, uSunDir.y);
     vec3 multi = (uLightTop * scatteredAgain(uSunDir.y, p.y * 0.001) + uAfterglow.x * scatteredAgain(uAfterglow.y, p.y * 0.001)) * (ra + mi);
     multi = mix(multi * mix(0.45, 1.0, cloudSun(p + vec3(0.0, 400.0, 0.0))), skyAll * 0.62 * (ra + mi), uCloudy);
@@ -377,7 +378,7 @@ ${MARCH}`,
       uniforms: {
         ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uFrame', 'uFarZ', 'uCloudy'),
         ...this.cloud, uCloudShade: shared.uCloudShade, uCloudSheet: shared.uCloudSheet, uTransmittance, uMultiscatter, uMie,
-        ...ground.paint.shared, ...ground.terrain.demUniforms, ...near.shared, uMistDrift: this.mistDrift,
+        ...ground.paint.shared, ...ground.terrain.demUniforms, ...near.shared, uMistDrift: this.mistDrift, uSunbeams: uniform(true),
         uShadowTop: ridges.top, uFloor: uniform(dataTexture(data, size, size, { format: THREE.RedFormat, type: THREE.HalfFloatType })),
         ...grid, uDepth: uniform(null), uFull: uniform(vec2()), uLightTop: this.lightTop, uAfterglow: this.afterglow, uFog: this.fog, uRain: this.rain, uSteps: uniform(44),
       },
@@ -401,7 +402,8 @@ ${MARCH}`,
 
   // cover is the share of sky hidden by low cloud; the threshold that gives it was
   // measured from the noise itself.
-  setWeather({ cover, base, thick, heap, density, high, fog, fogDepth, fogTop, creekMist, rain }) {
+  setWeather({ cover, base, thick, heap, density, high, fog, fogDepth, fogTop, creekMist, rain, sunbeams = true }) {
+    this.march.uniforms.uSunbeams.value = sunbeams;
     this.cloud.uCloud.value.set(cover < 0.02 ? 1 : threshold(cover, heap), base, thick, heap);
     this.cloud.uCloudDrift.value.z = density;
     this.cloud.uCloudDrift.value.w = high;

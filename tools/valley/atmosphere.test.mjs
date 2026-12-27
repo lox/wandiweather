@@ -71,7 +71,7 @@ test('the cloud shadow sheet covers the ray to a low Sun and stays snapped to wh
 
 test('low direct sunlight warms the air and surfaces together, leaving noon, overcast and moonlight alone', () => {
   const air = atmosphere();
-  const light = (altitude, cover = 0) => {
+  const light = (altitude, cover = 0, warmSun = true) => {
     const white = { value: vec3(1, 1, 1) };
     const sky = {
       update() {}, sun: { altitude, dir: [0, Math.sin(altitude * Math.PI / 180), 1] }, moon: { dir: [0, 1, 0] },
@@ -79,7 +79,7 @@ test('low direct sunlight warms the air and surfaces together, leaving noon, ove
       uniforms: { uSunTop: white, uMoonTop: white },
     };
     Viewer.prototype.updateLight.call({
-      sky, air, clouds: { cover }, camera: { position: vec3() }, ridges: { update() {} },
+      sky, air, warmSun, clouds: { cover }, camera: { position: vec3() }, ridges: { update() {} },
       post: { finish: { uniforms: { uWhite: { value: vec3() } } } },
     });
     assert.deepEqual(white.value.toArray(), [1, 1, 1]);
@@ -88,7 +88,7 @@ test('low direct sunlight warms the air and surfaces together, leaving noon, ove
   };
   const gold = light(10);
   assert.ok(gold.x > gold.y && gold.y > gold.z);
-  for (const colour of [light(60), light(10, 1), light(-15)]) assert.deepEqual(colour.toArray(), [1, 1, 1]);
+  for (const colour of [light(60), light(10, 1), light(-15), light(10, 0, false)]) assert.deepEqual(colour.toArray(), [1, 1, 1]);
 });
 
 test('the last gaps in an overcast deck close gradually without leaking direct light', () => {
@@ -102,6 +102,16 @@ test('the last gaps in an overcast deck close gradually without leaking direct l
   assert.ok(light(0.9) > light(0.95));
   assert.ok(light(0.95) > 0);
   assert.equal(light(1), 0);
+});
+
+test('a sunbeam comparison only changes the air and normal weather restores it', () => {
+  const air = atmosphere();
+  const state = weather();
+  air.setWeather({ ...state, sunbeams: false });
+  assert.equal(air.march.uniforms.uSunbeams.value, false);
+  assert.equal(air.fog.value.x, state.fog);
+  air.setWeather(state);
+  assert.equal(air.march.uniforms.uSunbeams.value, true);
 });
 
 test('the sky ray projects back onto the same pixel as the terrain through every jitter phase', () => {
