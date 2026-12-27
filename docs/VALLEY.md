@@ -9,15 +9,36 @@ The model covers 10 km by 18 km at full detail, from Bright to the head of Morse
 | Part | Source | Trust |
 |------|--------|-------|
 | Ground shape | Vicmap 10 m elevation | Bright station stands at 312 m in the model, 313 m on record. Banks and cuttings narrower than 10 m are missing. |
-| Trees | Meta and WRI canopy height at 1 m, worked out from satellite photos of February 2019, or December 2016 in the eastern quarter | 657,388 crowns stand where the photos show them. 1.8 million more fill the same closed forest. Pines are grown forward, and harvested and replanted blocks follow the satellite pass of 22 December 2026. |
-| Ground colour | Sentinel-2, six two-month composites and the latest clear pass | 10 m pixels. Grass, stones and leaf shapes are drawn in. |
-| Buildings | Overture outlines, about half with heights | Position and shape are mapped. Walls, roofs, windows and verandas are typical, not real. |
-| Creeks | Vicmap | Position is mapped. Width, bars and stones are typical. |
-| Roads, bridges, dams | OpenStreetMap | Position is mapped. The two swing bridges follow photos. |
+| Trees | Meta and WRI canopy height at 1 m, worked out from satellite photos of February 2019, or December 2016 in the eastern quarter | 657,374 crowns stand where the photos show them. 1.8 million more fill the same closed forest. Pines are grown forward, and harvested and replanted blocks follow the satellite pass of 22 December 2026. |
+| Ground colour | Sentinel-2, six two-month composites and the latest clear pass | 10 m pixels. Roofs and tree shadows are painted over with the open ground around them, and evergreen trees keep their summer colour. Grass, stones and leaf shapes are drawn in. |
+| Buildings | Overture outlines, about half with heights | Position and shape are mapped. Walls, roofs, windows and verandas are typical, not real, except at the [public landmarks](#public-landmarks). |
+| Creeks | OpenStreetMap for Morses, its west branch, Growlers and Snowy; Vicmap for the rest | Position and direction are mapped, then moved a few metres where a road would run through the water. Width, speed, bars and stones are typical. |
+| Roads, bridges, dams | OpenStreetMap | Position is mapped. A way that crosses a flowing creek with no bridge mapped gets a plain one. The two swing bridges follow photos. |
 | Fences, grass, undergrowth, fallen wood | None | Fences follow Vicmap property lines. The rest is a guess from photos, placed by land cover. |
 | Sun, Moon, stars | Computed | Sun and Moon within 0.1° of PyEphem while they are up. |
 
 Vicmap's 1 m LiDAR and aerial photos would be better, but their licences do not allow this use.
+
+## Public landmarks
+
+The places people visit are built by hand to match photos of them. [`landmarks.js`](../internal/valley/web/js/landmarks.js) says where each one stands and which surveyed outline it replaces.
+
+**Private houses stay plain blocks, on purpose.** The model must not show anyone's home, garden or sheds in more detail than the outline survey does. The old churches and post office are homes now, and the old stores have closed, so they are blocks too.
+
+| Place | Follows | Guessed |
+|-------|---------|---------|
+| Wandi Pub, Nightingale Bros, 5 Acres | Photos | Where each table and plant stands |
+| Primary School, Manchester Unity Hall, old library, State Battery | Photos matched to each other and to the outlines | Sides that no photo shows, the battery's back fence and power pole |
+| Alpine Park | A festival map's drawing of the pavilion and bandstand, a photo of the shelter and the serpent | Colours, swings and slide |
+| The Diggings, water wheel | Photos | The Chinese Pavilion and the adit |
+| Mystic launch and bike park, Huggins Lookout, Clear Spot cairn | Photos, and the flying club's account of its turf | Most of the bike park's shelter, the mast on Clear Spot, all that stands beside the landing paddock |
+
+- The Nightingale Bros shop is too new for the outline survey. Satellite passes show it at 291 m west and 823 m south of the map's origin, beside a lawn that OpenStreetMap still has as orchard. Its size is measured from its photo, with a parked car and the wheel stops for scale.
+- The hedge maze closed in 2019. The canopy survey of that year still sees it, so the build clears it.
+- [`signs.py`](../tools/valley/signs.py) draws the lettering in open fonts. Where a photo shows a sign but not what it says, the words are grey lines.
+- The photos are not in the repository, because other people hold the rights to them.
+
+To add a landmark, write a function that builds it with the parts in [`joinery.js`](../internal/valley/web/js/joinery.js) and list it in `landmarks.js`. The Places menu and its standing spots are in [`places.js`](../internal/valley/web/js/places.js).
 
 ## Weather
 
@@ -29,6 +50,7 @@ Vicmap's 1 m LiDAR and aerial photos would be better, but their licences do not 
 - **Cloud at night and ahead** comes from ECMWF.
 - **Cloud height** follows the gap between temperature and dewpoint. **Fog** needs still, saturated air under a low Sun.
 - **Rain** uses the same between-tips rate as the front page.
+- **Wind** at the station moves the trees and grass, and fills the windsocks at the flying sites.
 
 Individual clouds are invented. Their amount, height and drift are not.
 

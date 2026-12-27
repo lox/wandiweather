@@ -117,6 +117,7 @@ dialog p, dialog li { font-size: 0.88rem; color: rgb(255 255 255 / 0.82); }
 dialog p + p { margin-top: 8px; }
 dialog a { color: #a8d5ff; }
 .places { list-style: none; display: grid; gap: 2px; margin: 8px -8px 0; }
+#place-list { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .places button { display: block; width: 100%; text-align: left; padding: 9px 10px; border-radius: 12px; font-size: 0.95rem; font-weight: 600; }
 .places small { display: block; font-size: 0.8rem; font-weight: 400; color: var(--soft); }
 @media (hover: hover) { .places button:hover { background: rgb(255 255 255 / 0.1); } }

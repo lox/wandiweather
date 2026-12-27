@@ -106,7 +106,7 @@ NO_TREES = (lc.CLEARFELL, lc.WATER, lc.ORCHARD, lc.VINEYARD, lc.SOIL)
 
 
 def detect(chm, classes, rng, skip, tile=1024, margin=16):
-    """Apex cell, height, crown radius and openness for each tree, tile by tile.
+    """Apex cell, height, crown radius, openness and whether it was seen as a crown of its own, for each tree, tile by tile.
 
     Distinct crowns are taken tallest first, then closed canopy is infilled."""
     spacing = np.full(classes.shape, 4.0, np.float32)
@@ -115,7 +115,7 @@ def detect(chm, classes, rng, skip, tile=1024, margin=16):
     for k in NO_TREES:
         spacing[classes == k] = 0
     taken = skip.astype(np.uint8)
-    parts, distinct = [], 0
+    parts = []
     for r0 in range(0, chm.shape[0], tile):
         for q0 in range(0, chm.shape[1], tile):
             raw = np.pad(chm[max(0, r0 - margin) : r0 + tile + margin, max(0, q0 - margin) : q0 + tile + margin],
@@ -124,16 +124,15 @@ def detect(chm, classes, rng, skip, tile=1024, margin=16):
             peaks = _peaks(smooth, 2.2, margin)
             peaks = peaks[np.argsort(-smooth[peaks[:, 0], peaks[:, 1]], kind="stable")]
             a = peaks[_place(smooth, peaks, spacing, taken, r0 - margin, q0 - margin)]
-            distinct += len(a)
             core = smooth[margin:-margin, margin:-margin]
             free = np.argwhere((core > 3.0) & (taken[r0 : r0 + tile, q0 : q0 + tile] == 0)).astype(np.int32) + margin
             free = free[rng.permutation(len(free))]
             b = free[_place(smooth, free, spacing, taken, r0 - margin, q0 - margin)]
             cells = np.vstack([a, b])
-            parts.append((cells + [r0 - margin, q0 - margin], raw[cells[:, 0], cells[:, 1]], _crowns(smooth, cells)))
+            parts.append((cells + [r0 - margin, q0 - margin], raw[cells[:, 0], cells[:, 1]], _crowns(smooth, cells), np.arange(len(cells)) < len(a)))
     cells = np.vstack([p[0] for p in parts]).astype(np.int32)
     crowns = np.vstack([p[2] for p in parts])
-    return cells, np.concatenate([p[1] for p in parts]), crowns[:, 0], crowns[:, 1], distinct
+    return cells, np.concatenate([p[1] for p in parts]), crowns[:, 0], crowns[:, 1], np.concatenate([p[3] for p in parts])
 
 
 def grow_pines(h, years):

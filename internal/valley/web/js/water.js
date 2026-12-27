@@ -9,7 +9,7 @@ import { SHADOW_GLSL } from './shadows.js';
 import { SKYVIEW_GLSL } from './sky.js';
 
 const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}
-in vec3 position; in vec4 flow; // across, along, half width, fall per metre or -1 pond, -2 pool
+in vec3 position; in vec4 flow; // metres across, seconds from the head of the creek, half width, speed or -1 pond, -2 pool
 out vec3 vWorld; out vec4 vFlow;
 void main() {
   vWorld = position; vFlow = flow;
@@ -26,15 +26,15 @@ uniform float uFrame, uTime, uWet, uCloudy;
 out vec4 o;
 float ripple(vec2 p, float t) { return valueNoise(p) + 0.5 * valueNoise(p * 2.3 + vec2(t * 0.7, 3.7)) + 0.25 * valueNoise(p * 5.1 - vec2(1.3, t * 1.9)); }
 void main() {
-  float noise = dither(gl_FragCoord.xy, uFrame), eye = distance(uCamera, vWorld), fall = vFlow.w;
+  float noise = dither(gl_FragCoord.xy, uFrame), eye = distance(uCamera, vWorld), arrived = vFlow.y - uTime;
   vec2 xz = vWorld.xz;
-  bool still = fall < -0.5, pool = fall < -1.5;
-  float d = abs(vFlow.x), half_ = vFlow.z, speed = still ? 0.0 : clamp(0.35 + sqrt(max(fall, 0.0)) * 7.0, 0.35, 2.4);
+  bool still = vFlow.w < -0.5, pool = vFlow.w < -1.5;
+  float d = abs(vFlow.x), half_ = vFlow.z, speed = max(vFlow.w, 0.0);
   float depth = still ? (pool ? 1.4 : 1.1) : (creekLevel(half_) - creekBed(d, half_, xz)) * smoothstep(half_ + 0.55, half_ * 0.72, d);
   if (depth < 0.015 + 0.03 * noise) discard;
 
-  // Ripples ride along with the water; wind raises them on open water.
-  vec2 p = still ? xz * 0.8 : vec2(vFlow.x * 0.9, vFlow.y * 0.55 - uTime * speed * 0.55);
+  // Ripples ride along with the water, drawn out where it quickens; wind raises them on open water.
+  vec2 p = still ? xz * 0.8 : vec2(vFlow.x * 0.9, arrived * 0.8);
   float breeze = clamp(uWind.z * 0.07, 0.02, 0.6);
   float px = max(length(dFdx(p)), length(dFdy(p))), fade = smoothstep(1.2, 0.12, px);
   float strong = still ? 0.05 + 0.16 * breeze : 0.05 + 0.09 * speed / (0.35 + 2.0 * depth);
@@ -81,10 +81,12 @@ void main() {
   vec3 under = (pool ? vec3(0.45, 0.6, 0.62) : stones) * light * path * net + cloudy * light * (1.0 - path);
 
   vec3 L = mix(under, mirror, fresnel);
-  if (!still) { // broken water where it runs fast and thin
-    float churn = valueNoise(vec2(vFlow.x * 1.6, vFlow.y * 0.8 - uTime * speed * 0.8)) * 0.6 + valueNoise(vec2(vFlow.x * 5.0, vFlow.y * 3.0 - uTime * speed * 3.0)) * 0.4;
-    float foam = smoothstep(0.60, 0.78, churn + 0.16 * (speed - 1.0) - 0.35 * depth) * smoothstep(0.7, 1.7, speed);
-    L = mix(L, vec3(0.62) * light, foam * 0.75);
+  if (!still) { // broken water where it runs fast and thin, torn into threads of bubbles
+    vec2 f = vec2(vFlow.x, arrived);
+    float bubbles = valueNoise(f * vec2(17.0, 9.0)) * 0.6 + valueNoise(f * vec2(43.0, 23.0)) * 0.4;
+    float churn = valueNoise(f * vec2(1.7, 1.5)) * 0.45 + valueNoise(f * vec2(5.5, 4.0)) * 0.3 + bubbles * 0.25;
+    float foam = smoothstep(0.52, 0.86, churn + 0.15 * (speed - 1.0) - 0.3 * depth) * smoothstep(0.7, 1.9, speed) * smoothstep(half_, half_ * 0.6, d);
+    L = mix(L, vec3(0.62) * light * (0.55 + 0.6 * bubbles), foam * (0.45 + 0.5 * bubbles));
   }
   o = vec4(L, 1.0);
 }`;

@@ -63,10 +63,11 @@ void main() {
   vec2 at = vBall.xz * 2.0 + vBall.y * vec2(1.3, -1.1) + vSeed * 50.0;
   float mottle = valueNoise(at * 2.0) * 0.6 + valueNoise(at * 9.0) * 0.4, grain = valueNoise(at * 38.0);
   vec3 albedo = mix(vec3(0.17, 0.155, 0.135), vec3(0.24, 0.20, 0.15), fract(vSeed * 5.0)) * (0.62 + 0.62 * mottle) * (0.84 + 0.32 * grain);
-  // Lichen and moss where the water does not reach.
+  // Lichen and moss where the water does not reach, and darker for the weather where it never does.
   float dry = smoothstep(0.08, 0.3, vWater + 0.1 * mottle);
-  albedo = mix(albedo, vec3(0.30, 0.31, 0.27), dry * smoothstep(0.62, 0.78, valueNoise(at * 3.1 + 7.0)) * 0.55);
-  albedo = mix(albedo, vec3(0.050, 0.070, 0.022), dry * smoothstep(0.45, 0.8, n.y * 0.7 + 0.5 * valueNoise(at * 1.7 + 3.0) - 0.25) * step(0.45, fract(vSeed * 11.0)) * 0.8);
+  float old = smoothstep(1.0, 3.0, vWater);
+  albedo = mix(albedo, vec3(0.30, 0.31, 0.27), dry * smoothstep(0.62, 0.78, valueNoise(at * 3.1 + 7.0)) * 0.55) * (1.0 - 0.45 * old);
+  albedo = mix(albedo, vec3(0.050, 0.070, 0.022), dry * smoothstep(0.45, 0.8, n.y * 0.7 + 0.5 * valueNoise(at * 1.7 + 3.0) - 0.25) * max(old, step(0.45, fract(vSeed * 11.0))) * 0.8);
   float wet = max(1.0 - smoothstep(0.0, 0.07, vWater), 0.8 * uWet);
   albedo *= 1.0 - 0.5 * wet;
   float sun = ridgeSun(vWorld.xz, 0.4) * cloudSun(vWorld);

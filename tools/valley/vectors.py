@@ -7,7 +7,7 @@ import json
 
 import numpy as np
 from shapely import transform
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon, shape
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box, shape
 from shapely.ops import linemerge, unary_union
 
 import common as c
@@ -115,6 +115,17 @@ def roads(elements):
     return out
 
 
+def streams(elements, names):
+    """Named creeks as mapped, each way drawn downstream."""
+    out = {name: [] for name in names}
+    for e in elements:
+        name = e["tags"].get("name", "").upper()
+        if e["type"] == "way" and e["tags"].get("waterway") in ("river", "stream") and name in out:
+            out[name].append(way_points(e))
+    assert all(out.values()), f"OSM has no creek named {', '.join(name for name in names if not out[name])}"
+    return out
+
+
 def water(elements):
     out = []
     for e in elements:
@@ -129,6 +140,32 @@ def water(elements):
 
 def areas(elements, key, values):
     return [(e["tags"], p) for e in elements if e["tags"].get(key) in values for p in polygons(e) if not p.is_empty]
+
+
+# Beside the Nightingale Bros shop. Photographs and the newest satellite passes show mown grass
+# where OSM still has the end of an orchard.
+SHOP_LAWN = Polygon([(-326, -791), (-262, -791), (-262, -733), (-326, -733)])
+
+
+# Mown ground that no map shows as such: round 5 Acres, the Nightingale Bros shop, the pub, the
+# school, the hall and the old library, and about the bandstand, the gate and the playground in
+# Alpine Park.
+GROUNDS = [
+    box(-181, 1331, -131, 1400), box(-326, -870, -252, -733), box(212, 158, 262, 212), box(246, 1166, 302, 1236), box(94, 1307, 133, 1342), box(142, 1161, 168, 1187),
+    box(-246, 1484, -196, 1532), box(-174, 1460, -118, 1488), box(-66, 1538, -36, 1594),
+]
+
+
+def mown(elements):
+    """Where people keep any grass short: parks, sports grounds and the like."""
+    kinds = {"leisure": {"park", "pitch", "golf_course", "garden", "playground"}, "landuse": {"recreation_ground", "cemetery", "grass"}, "tourism": {"camp_site", "caravan_site"}}
+    return [p for key, values in kinds.items() for _, p in areas(elements, key, values)]
+
+
+def lawns(elements):
+    """Mown grass that the maps and the canopy survey have as something else: that lawn, and
+    the ground where a hedge maze grew until it closed in 2019."""
+    return [SHOP_LAWN, *(p for _, p in areas(elements, "attraction", {"maze"}))]
 
 
 def fences(grid, road_list, built):
@@ -166,12 +203,15 @@ PLACES = {
     # name in OSM: (label, kind)
     "Wandiligong": ("Wandiligong", "village"), "Bright": ("Bright", "village"), "Freeburgh": ("Freeburgh", "village"), "Germantown": ("Germantown", "village"),
     "Wandi Pub": ("Wandi Pub", "place"), "Chinese bridge": ("Chinese Swing Bridge", "place"), "Chinese Pavilion": ("Chinese Pavilion", "place"),
-    "Alpine Park": ("Alpine Park", "place"), "Wandiligong Maze and Cafe": ("Wandiligong Maze", "place"), "Wandiligong Primary School": ("Primary School", "place"),
+    "Alpine Park": ("Alpine Park", "place"), "Wandiligong Maze and Cafe": ("5 Acres", "place"),
     "The Adit": ("The Adit", "place"), "Mystic Hill": ("Mystic launch", "peak"), "Clear Spot Lookout": ("Clear Spot", "peak"),
     "Lyrebird Peak": ("Lyrebird Peak", "peak"), "Eagle Peak": ("Eagle Peak", "peak"), "Mount Ebenezer": ("Mt Ebenezer", "peak"),
-    "Demon Ridge": ("Demon Ridge", "peak"), "Huggins Point": ("Huggins Lookout", "peak"), "Mystic Flight Park": ("Flight Park landing", "place"),
-    "Nightingales Alpine Product": ("Nightingale orchards", "place"),
+    "Demon Ridge": ("Demon Ridge", "peak"), "Huggins Lookout": ("Huggins Lookout", "peak"), "Mystic Flight Park": ("Flight Park landing", "place"),
+    "Nightingales Alpine Product": ("Nightingale Bros", "place"),
+    "Bright Battery": ("State Battery", "place"), "Mystic MTB Park": ("Mystic Bike Park", "place"),
 }
+# Landmarks that OSM does not name, or names in the middle of their grounds: label, east and north.
+UNNAMED = [("Primary School", 280, 1195), ("Manchester Unity Hall", 103, 1322), ("Old library", 159, 1173), ("Water wheel", -324, 1342)]
 
 
 def places(elements):
@@ -191,7 +231,7 @@ def places(elements):
             p = Point(*[float(v) for v in c.to_local((b["minlon"] + b["maxlon"]) / 2, (b["minlat"] + b["maxlat"]) / 2)])
         seen.add(name)
         out.append((*PLACES[name], p.x, p.y))
-    return out
+    return out + [(name, "place", x, y) for name, x, y in UNNAMED]
 
 
 def raster_mask(polys, grid):

@@ -1,7 +1,7 @@
 // Bridges. Where each stands and how long it is comes from the map. The two swing
 // bridges at the Diggings and the maroon footbridges follow photos of them.
 import { decodeLine } from './decode.js';
-import { sideways, worldLine } from './ribbons.js';
+import { deckDepth, joints, onFoot, roadMarks, sideways, worldLine } from './ribbons.js';
 import { CONCRETE, MATERIAL, STEEL, TIMBER, skin } from './solid.js';
 
 const paint = (colour) => skin(MATERIAL.trim, colour);
@@ -19,29 +19,34 @@ const MESH = skin(MATERIAL.concrete, [0.16, 0.165, 0.165]);
 const TILES = skin(MATERIAL.concrete, [0.19, 0.195, 0.195]);
 const BOARD = paint([0.30, 0.285, 0.25]);
 const GRAVEL = skin(MATERIAL.concrete, [0.27, 0.205, 0.135]);
+const WALL = skin(MATERIAL.concrete, [0.23, 0.215, 0.19]);
+const PAVED = { asphalt: [0.12, 0.114, 0.106], concrete: [0.157, 0.139, 0.118] };
 
 const mix = (a, b, t) => a + (b - a) * t;
 
-export function buildBridges(features, dem, block) {
+export function buildBridges(features, bank, block) {
   const decks = []; // from x, y, z to x, y, z, half width
   const cables = [];
+  const { beyond } = joints(features);
   for (const b of features.bridges) {
     const line = worldLine(b.p);
     if (line.length < 4) continue;
     const m = block(line[0], line[1]);
-    if (b.h) hung(m, line, dem, b.h === 2, cables, decks);
-    else railed(m, line, decodeLine(b.z, 1), features.kinds[b.k], b.w / 20, features.surfaces[b.s] === 'asphalt', decks);
+    const zs = decodeLine(b.z, 1); // level at each end with the road that comes to it
+    if (b.h) hung(m, line, zs, bank, b.h === 2, cables, decks);
+    else railed(m, line, zs, features.kinds[b.k], b, features.surfaces[b.s], beyond.get(b), bank, decks);
   }
   return { decks, cables };
 }
 
-// A deck with a rail each side, following its line.
-function railed(m, line, zs, kind, width, asphalt, decks) {
+// A deck with a rail each side, following its line, and cut at each end as the road is.
+function railed(m, line, zs, kind, road, surface, beyond, bank, decks) {
   const n = line.length / 2;
   const cycle = kind === 'cycleway';
-  const foot = kind === 'path' || cycle;
+  const foot = onFoot(kind);
+  const width = road.w / 20;
   const half = width + (foot ? 0.15 : 0.35);
-  const side = sideways(line);
+  const [side, cut] = [sideways(line), sideways(line, beyond)];
   const gaps = Array.from({ length: n - 1 }, (_, i) => Math.hypot(line[2 * i + 2] - line[2 * i], line[2 * i + 3] - line[2 * i + 1]));
   const total = gaps.reduce((s, v) => s + v, 0);
   const rise = foot ? Math.min(0.3, 0.02 * total) : 0;
@@ -53,12 +58,14 @@ function railed(m, line, zs, kind, width, asphalt, decks) {
     const t = Math.min(1, d / (gaps[i] || 1));
     const q = k / count;
     const at = (a, stride, c) => mix(a[stride * i + c], a[stride * (i + 1) + c], t);
-    return { x: at(line, 2, 0), z: at(line, 2, 1), y: at(zs, 1, 0) + 0.02 + 4 * rise * q * (1 - q), sx: at(side, 2, 0), sz: at(side, 2, 1) };
+    const over = k % count ? side : cut;
+    return { x: at(line, 2, 0), z: at(line, 2, 1), y: at(zs, 1, 0) + 0.02 + 4 * rise * q * (1 - q), sx: at(over, 2, 0), sz: at(over, 2, 1) };
   });
   const at = (p, u, y) => [p.x + p.sx * u, p.y + y, p.z + p.sz * u];
-  const top = cycle ? MESH : foot ? PLANKS : asphalt ? skin(MATERIAL.concrete, [0.11, 0.105, 0.1]) : TIMBER;
+  const paved = surface === 'concrete' || !foot ? PAVED[surface] : undefined;
+  const top = paved ? skin(MATERIAL.seal, paved, { seed: roadMarks(kind, road), span: [width, half] }) : cycle ? MESH : foot ? PLANKS : TIMBER;
   const [deck, frame] = foot ? [MAROON, MAROON] : [CONCRETE, STEEL];
-  const thick = foot ? 0.16 : 0.42;
+  const thick = deckDepth(kind);
   const rails = cycle ? [0.3, 0.55, 0.8, 1.08] : foot ? [0.52, 1.02] : [0.62];
   const l = total / count;
   for (let k = 0; k < count; k++) {
@@ -74,7 +81,44 @@ function railed(m, line, zs, kind, width, asphalt, decks) {
       });
     }
   }
+  for (const [p, q] of [[stations[0], stations[1]], [stations[count], stations[count - 1]]]) {
+    m.face([at(p, half, -thick), at(p, -half, -thick), at(p, -half, 0), at(p, half, 0)], [(p.x - q.x) / l, 0, (p.z - q.z) / l], [[0, 0], [2 * half, 0], [2 * half, thick], [0, thick]], deck, 0.8);
+    if (!foot) abutment(m, p, q, l, width, half, thick, bank);
+  }
   for (const p of stations) for (const s of [1, -1]) m.beam(at(p, s * half, -0.3), at(p, s * half, foot ? rails[rails.length - 1] : 0.72), 0.09, 0.09, frame);
+}
+
+// The concrete at the end of a road bridge: a wall under the deck, and a wing to each side
+// that holds up the road's bank for as far as the ground drops away in front of it.
+function abutment(m, p, q, l, width, half, thick, bank) {
+  const on = [(q.x - p.x) / l, 0, (q.z - p.z) / l];
+  const [back, front] = [1.65, 2.2]; // metres in from the end of the deck
+  const at = (s, u, y) => [p.x + on[0] * s + p.sx * u, p.y + y, p.z + on[2] * s + p.sz * u];
+  const ground = (s, u) => {
+    const [x, , z] = at(s, u, 0);
+    const { y, road } = bank(x, z);
+    return { y: y - p.y, road };
+  };
+  const panel = (a, b, side) => {
+    const across = (s, low) => [at(s, a.u, low ? a.low : a.top), at(s, b.u, low ? b.low : b.top)];
+    const uv = [[a.u, a.low], [b.u, b.low], [b.u, b.top], [a.u, a.top]];
+    m.face([...across(front, true), ...across(front).reverse()], on, uv, WALL);
+    m.face([...across(back, true), ...across(back).reverse()], on.map((v) => -v), uv, WALL);
+    m.face([...across(back), ...across(front).reverse()], [0, 1, 0], [[a.u, 0], [b.u, 0], [b.u, 0.55], [a.u, 0.55]], WALL);
+    m.face([at(back, b.u, b.low), at(front, b.u, b.low), at(front, b.u, b.top), at(back, b.u, b.top)], [p.sx * side, 0, p.sz * side], [[0, b.low], [0.55, b.low], [0.55, b.top], [0, b.top]], WALL);
+  };
+  const low = Math.min(...[-half, 0, half].map((u) => ground(2.8, u).y)) - 0.5;
+  panel({ u: -half, low, top: -thick }, { u: half, low, top: -thick }, 1);
+  for (const side of [1, -1]) {
+    let before = null;
+    for (let u = half; u < half + 4; u += 0.7) {
+      const [behind, fore] = [ground(1.3, u * side), ground(2.8, u * side)];
+      if (behind.y - fore.y < 0.25 || behind.road < u - width - 0.2) break;
+      const here = { u: u * side, low: fore.y - 0.5, top: behind.y + 0.07 };
+      if (before) panel(before, here, side);
+      before = here;
+    }
+  }
 }
 
 // Metres along a straight bridge from its near end, metres to the right, and height.
@@ -90,13 +134,13 @@ function axis(line) {
 const GATE = 0.78; // half the distance between a gate's posts, which the rails up to it carry on
 
 // A footbridge slung from a tower at each end: ramp, tower, arched span, tower, ramp.
-function hung(m, line, dem, gated, cables, decks) {
+function hung(m, line, zs, bank, gated, cables, decks) {
   const near = axis(line);
   const { length, at, turn } = near;
   const ends = [near, { at: (s, u, y) => at(length - s, -u, y), turn: (s, u, y) => turn(-s, -u, y) }];
   const ground = (e, s, u = 0) => {
     const p = e.at(s, u, 0);
-    return dem.at(p[0], p[2]);
+    return bank(p[0], p[2]).y;
   };
   const half = gated ? 0.62 : 0.55;
   const [foot, head] = gated ? [2.7, 4.5] : [2.6, 3];
@@ -148,12 +192,13 @@ function hung(m, line, dem, gated, cables, decks) {
   ends.forEach((e, i) => {
     const y = floors[i];
     const low = Math.min(ground(e, foot, 1), ground(e, foot, -1), ground(e, head, 1), ground(e, head, -1));
-    const start = ground(e, 0) + 0.05;
+    const path = zs[i ? zs.length - 1 : 0];
+    const start = path + 0.02;
     const s = (v) => (i ? length - v : v);
     if (gated) { // the path itself climbs to the gate
       const [a, b] = [-0.6, foot + 0.02];
       const slope = [[0, 0], [b, 0], [b, 0.4], [0, 0.4]];
-      const from = ground(e, a) - 0.03; // it rises out of the ground, with no edge to it
+      const from = path - 0.03; // it rises out of the ground, with no edge to it
       const edge = (u, t) => e.at(t ? b : a, u, t ? y - 0.02 : from);
       const under = (u, t) => e.at(t ? b : a, u * 1.5, ground(e, t ? b : a, u * 1.5) - 0.08);
       m.face([edge(-half, 0), edge(half, 0), edge(half, 1), edge(-half, 1)], [0, 1, 0], [[0, 0], [0, 2 * half], [b, 2 * half], [b, 0]], GRAVEL);
@@ -272,7 +317,7 @@ function gate(m, { at, turn }, middle, floor, low) {
 
 // Barrel tiles from an eave to the line above it. eaveAt and topAt give the two
 // edges for a distance along the eave, which runs from -reach to reach.
-function tiles(m, reach, eaveAt, topAt, up, along) {
+export function tiles(m, reach, eaveAt, topAt, up, along) {
   const period = 0.155;
   const height = 0.033;
   const k = (2 * Math.PI) / period;

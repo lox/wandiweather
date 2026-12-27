@@ -5,7 +5,7 @@ import { buildBridges } from './bridges.js';
 import { decodeLine } from './decode.js';
 import { earcut } from './earcut.js';
 import { random } from './grow.js';
-import { APPLE_ROW, banks, creekLevel, orchardRows, sideways, worldLine } from './ribbons.js';
+import { APPLE_ROW, creekLevel, creekSpeed, orchardRows, sideways, worldLine } from './ribbons.js';
 import { MATERIAL, Solid, STEEL, TIMBER, skin } from './solid.js';
 
 const BLOCK = 1024;
@@ -271,11 +271,11 @@ export function buildStructures(features, dem) {
     for (let i = 0; i < n; i++) cables.push(...at(i / n), ...at((i + 1) / n), width);
   };
 
-  const footprints = [];
-  for (const b of features.buildings) building(block(b.r[0][0] / 10, -b.r[0][1] / 10), b, dem, b.n >= 0 ? features.names[b.n] : '', footprints);
+  const { made, solids, footprints, decks, stones, lamps, ground: bank } = features.landmarks;
+  for (const s of stones) tile(s[0], s[2]).stones.push(...s);
+  for (const b of features.buildings) if (!made.has(b)) building(block(b.r[0][0] / 10, -b.r[0][1] / 10), b, dem, b.n >= 0 ? features.names[b.n] : '', footprints);
 
   // Property boundaries. Out of town they are post and wire; in it, a mix.
-  const bank = banks(features, dem);
   const post = (p, kind, h) => tile(p[0], p[2]).posts.push(p[0], p[1], p[2], kind + Math.min(0.99, h / 10));
   const wire = (a, b, kind) => tile(a[0], a[2]).wires.push(...a, ...b, kind);
   features.fences.forEach((f, id) => {
@@ -285,7 +285,7 @@ export function buildStructures(features, dem) {
       const colour = [0.21 + 0.1 * style, 0.18 + 0.08 * style, 0.145 + 0.05 * style];
       let along = 0;
       run(line, 2.4, dem, (p, last) => {
-        if (!last) return;
+        if (!last || bank((p[0] + last[0]) / 2, (p[2] + last[2]) / 2).yard) return;
         const l = Math.hypot(p[0] - last[0], p[2] - last[2]);
         const n = [(p[2] - last[2]) / l, 0, -(p[0] - last[0]) / l];
         const s = skin(MATERIAL.palings, colour, { span: [l, 1.55] });
@@ -296,8 +296,8 @@ export function buildStructures(features, dem) {
     }
     let from = null;
     run(line, 4, dem, (p, last, i, corner) => {
-      const { y, off, half } = bank(p[0], p[2]);
-      if (off < 0.8 && half >= 1.5) {
+      const { y, off, half, yard } = bank(p[0], p[2]);
+      if (yard || (off < 0.8 && half >= 1.5)) {
         from = null;
         return;
       }
@@ -327,7 +327,9 @@ export function buildStructures(features, dem) {
           const d = s * half * (edge ? 0.86 + 0.34 * rnd() : 0.8 * rnd());
           const size = (edge ? 0.10 + 0.46 * rnd() ** 2.4 : 0.09 + 0.24 * rnd() ** 2) * (half > 5 ? 1.25 : 1);
           const [x, z] = [at(0, t) + across[2 * i] * d, at(1, t) + across[2 * i + 1] * d];
-          tile(x, z).stones.push(x, bank(x, z).y + size * 0.1, z, size, zs[i - 1] + (zs[i] - zs[i - 1]) * t + creekLevel(half), rnd());
+          const { y, road } = bank(x, z);
+          if (road < 1) continue;
+          tile(x, z).stones.push(x, y + size * 0.1, z, size, zs[i - 1] + (zs[i] - zs[i - 1]) * t + creekLevel(half), rnd());
         }
       }
     }
@@ -359,7 +361,7 @@ export function buildStructures(features, dem) {
       for (const s of [1, -1]) {
         const x = line[2 * i] + side[2 * i] * (r.w / 20 + 1.7) * s;
         const z = line[2 * i + 1] + side[2 * i + 1] * (r.w / 20 + 1.7) * s;
-        post([x, dem.at(x, z), z], 3, 1.0);
+        post([x, bank(x, z).y, z], 3, 1.0);
       }
     }
   }
@@ -385,21 +387,22 @@ export function buildStructures(features, dem) {
     }
   }
 
-  const { decks, cables: hung } = buildBridges(features, dem, block);
-  cables.push(...hung);
+  const spans = buildBridges(features, bank, block);
+  cables.push(...spans.cables);
 
   return {
-    solids: [...blocks].map(([key, m]) => ({ key: key.split(',').map((v) => (Number(v) + 0.5) * BLOCK), ...m.arrays() })),
+    solids: [...[...blocks.values()].map((m) => ({ reach: 9000, ...m.arrays() })), ...solids],
     tiles: [...tiles].map(([key, t]) => ({ key: key.split(',').map((v) => (Number(v) + 0.5) * TILE), posts: new Float32Array(t.posts), wires: new Float32Array(t.wires), stones: new Float32Array(t.stones) })),
     cables: new Float32Array(cables),
     water: buildWater(features),
     footprints: new Float32Array(footprints),
-    decks: new Float32Array(decks),
+    decks: new Float32Array([...decks, ...spans.decks]),
+    lamps,
   };
 }
 
 function buildWater(features) {
-  // x, y, z, across, along, half width, fall per metre (creeks), or -1 pond, -2 pool
+  // x, y, z, metres across, seconds from the head of the creek, half width, speed, or for speed -1 pond, -2 pool
   const v = [];
   const index = [];
   for (const c of features.creeks) {
@@ -409,16 +412,20 @@ function buildWater(features) {
     const zs = decodeLine(c.z, 1);
     const side = sideways(line);
     const n = line.length / 2;
-    let along = 0;
+    // Ripples are drawn by how long the water took to arrive, not how far it came. Moved
+    // on by speed times the clock instead, they shear where the speed changes, and before
+    // long run backwards.
+    let time = 0;
+    let before = 0;
     for (let i = 0; i < n; i++) {
-      const step = i ? Math.hypot(line[2 * i] - line[2 * i - 2], line[2 * i + 1] - line[2 * i - 1]) : 0;
-      along += step;
       const a = Math.max(0, i - 2);
       const b = Math.min(n - 1, i + 2);
-      const fall = Math.max(0, zs[a] - zs[b]) / Math.max(1, (b - a) * 8);
+      const speed = creekSpeed(Math.max(0, zs[a] - zs[b]) / Math.max(1, (b - a) * 8));
+      if (i) time += (2 * Math.hypot(line[2 * i] - line[2 * i - 2], line[2 * i + 1] - line[2 * i - 1])) / (before + speed);
+      before = speed;
       const reach = half + 0.8;
       const first = v.length / 7;
-      for (const s of [1, -1]) v.push(line[2 * i] + side[2 * i] * reach * s, zs[i] + creekLevel(half), line[2 * i + 1] + side[2 * i + 1] * reach * s, reach * s, along, half, fall);
+      for (const s of [1, -1]) v.push(line[2 * i] + side[2 * i] * reach * s, zs[i] + creekLevel(half), line[2 * i + 1] + side[2 * i + 1] * reach * s, reach * s, time, half, speed);
       if (i) index.push(first - 2, first - 1, first, first - 1, first + 1, first);
     }
   }

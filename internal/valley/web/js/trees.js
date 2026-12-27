@@ -227,7 +227,7 @@ void main() {
 const CARD_VERTEX_COMMON = /* glsl */ `
 in vec2 position;
 in vec4 tree; // packed, see forest.js
-uniform vec4 uShape[32]; // nominal height, nominal crown radius, widest reach, atlas index
+uniform vec4 uShape[32]; // nominal height, nominal crown radius, widest reach, and reach above the middle as a share of the height
 uniform vec4 uFormShapes[${FOLIAGE.length}]; // first shape, how many are full and how many slim, and the crown ratio that divides them
 const float STEP = ${ELEVATION_STEP.toFixed(6)};
 struct Tree { vec3 at; float tall; float wide; float turn; float h; int form; int shape; };
@@ -250,7 +250,7 @@ vec3 pictureCorner(Tree t, vec3 to, out vec2 uv, out vec4 view) {
   float el = clamp(atan(to.y, length(to.xz)), 0.0, STEP * ${(ELEVATIONS - 1).toFixed(1)});
   vec2 flat_ = normalize(to.xz + vec2(1e-5, 0.0));
   vec3 d = vec3(flat_.x * cos(el), sin(el), flat_.y * cos(el)), right = vec3(flat_.y, 0.0, -flat_.x), up = cross(d, right);
-  float hh = t.tall * 0.5417 * cos(el) + uShape[t.shape].z * t.wide * sin(el);
+  float hh = t.tall * uShape[t.shape].w * cos(el) + uShape[t.shape].z * t.wide * sin(el);
   vec2 local = spin(flat_, -t.turn);
   view = vec4(atan(local.x, local.y) / 6.28318 * ${AZIMUTHS}.0 + ${AZIMUTHS}.0, el / STEP, 0.0, 0.0);
   uv = position * 0.5 + 0.5;
@@ -273,7 +273,7 @@ const CARD_VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${LIGHT_GLSL
 uniform sampler2D uNormalCore;
 uniform vec2 uCardRange, uShell;
 uniform float uNearReach;
-out vec3 vWorld, vTone; out vec2 vUv; out vec4 vView; out vec2 vShade; flat out vec4 vTree; flat out vec2 vLook;
+out vec3 vWorld, vTone; out vec2 vUv; out vec4 vView; out vec2 vShade; flat out vec4 vTree; flat out vec3 vLook; // gloss, thinness, and 1 for a pine
 void main() {
   Tree t = unpackTree();
   vec3 mid = t.at + vec3(0.0, t.tall * 0.5, 0.0), to = uCamera - mid;
@@ -283,7 +283,7 @@ void main() {
   float w = windAt(t.at.xz);
   vWorld.xz += uWind.xy * 0.00022 * w * w * t.tall * vUv.y * vUv.y * (1.0 + 0.45 * sin(uTime * 5.4 / sqrt(max(t.tall, 2.0)) + t.h * 40.0));
   vTone = leafColour(t.form, t.at.xz, t.h);
-  vLook = uLeafLook[t.form];
+  vLook = vec3(uLeafLook[t.form], t.form == 3 || t.form == 10 ? 1.0 : 0.0);
   vTree = vec4(float(t.shape), t.turn, eye, t.tall);
   // Shade from neighbours, at the crown's foot and top, where no shadow map reaches.
   vShade = vec2(1.0);
@@ -295,7 +295,7 @@ void main() {
 }`;
 
 const CARD_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LEAF_LIGHT_GLSL}${SHADOW_GLSL}${CARD_FRAGMENT_COMMON}
-in vec3 vWorld, vTone; in vec2 vUv; in vec4 vView; in vec2 vShade; flat in vec4 vTree; flat in vec2 vLook;
+in vec3 vWorld, vTone; in vec2 vUv; in vec4 vView; in vec2 vShade; flat in vec4 vTree; flat in vec3 vLook;
 uniform vec3 uCamera;
 uniform vec2 uCardRange, uShell;
 uniform float uFrame, uWet;
@@ -308,7 +308,9 @@ void main() {
   vec2 uv = pictureUv(vUv, vView.xy, vTree.x, vec2(step(noise2, fract(vView.x)), step(fract(noise * 3.7 + 0.71), fract(vView.y))), size);
   vec2 gx = dFdx(vUv) * size, gy = dFdy(vUv) * size;
   vec4 a = textureGrad(uPictureA, uv, gx, gy);
-  if (a.a < 0.1 + 0.75 * fract(noise + 0.37)) discard;
+  // A pine's boughs lie in layers. From afar they would blur into the sky between, and leave a ghost of a tree.
+  float solid = 1.0 - pow(1.0 - a.a, 1.0 + 2.5 * vLook.z * smoothstep(0.01, 0.035, length(vec2(gx.y, gy.y)) / size.y));
+  if (solid < 0.1 + 0.75 * fract(noise + 0.37)) discard;
   // Shrunken pictures average in the empty background; take it back out.
   vec4 b = textureGrad(uPictureB, uv, gx, gy) / max(a.a, 0.04);
   a.rgb /= max(a.a, 0.04);
@@ -321,7 +323,7 @@ void main() {
   float sun = ridgeSun(vWorld.xz, vTree.w * 0.5) * cloudSun(vWorld);
   if (sun > 0.001) sun *= eye < uNearReach ? min(nearSun(vWorld, n, eye, noise), mix(1.0, vShade.x, smoothstep(0.75, 1.0, eye / max(uNearReach, 1.0)))) : vShade.x;
   vec3 c = a.rgb * a.rgb;
-  vec3 L = b.a > 0.5 ? lightLeaf(c / 0.35 * vTone, n, toEye, sun, b.z, vLook * vec2(1.0 + uWet, 1.0)) : c * (1.0 - 0.45 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n) * b.z);
+  vec3 L = b.a > 0.5 ? lightLeaf(c / 0.35 * vTone, n, toEye, sun, b.z, vLook.xy * vec2(1.0 + uWet, 1.0)) : c * (1.0 - 0.45 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n) * b.z);
   o = vec4(L, 1.0);
 }`;
 
@@ -390,8 +392,12 @@ export class Trees {
     };
     this.shapes = shapes.map((s) => {
       let wide = 0;
+      let high = 0.5; // a few leaves stand above the nominal height
       const p = s.lods[0].position;
-      for (let i = 0; i < p.length; i += 3) wide = Math.max(wide, Math.hypot(p[i], p[i + 2]));
+      for (let i = 0; i < p.length; i += 3) {
+        wide = Math.max(wide, Math.hypot(p[i], p[i + 2]));
+        high = Math.max(high, p[i + 1] / s.height - 0.5);
+      }
       const lods = s.lods.map((l) => {
         const attributes = {
           position: new THREE.BufferAttribute(l.position, 3), normal: new THREE.BufferAttribute(l.normal, 4, true),
@@ -399,7 +405,7 @@ export class Trees {
         };
         return { attributes, index: new THREE.BufferAttribute(l.index, 1) };
       });
-      return { ...s, wide, lods };
+      return { ...s, wide, high, lods };
     });
     this.forms = FOLIAGE.map((_, f) => {
       const own = this.shapes.filter((s) => s.form === f);
@@ -452,7 +458,7 @@ export class Trees {
           u.uBack.value.copy(back);
           u.uRight.value.copy(right);
           u.uUp.value.crossVectors(back, right);
-          u.uBox.value.set(s.wide, s.height * 0.52 * Math.cos(el) + s.wide * Math.sin(el), s.height * 0.5, s.height + s.wide);
+          u.uBox.value.set(s.wide, s.height * s.high * Math.cos(el) + s.wide * Math.sin(el), s.height * 0.5, s.height + s.wide);
           const x = ((k % COLUMNS) * AZIMUTHS + a) * cell;
           const y = (Math.floor(k / COLUMNS) * ELEVATIONS + e) * cell;
           this.pictures.viewport.set(x, y, cell, cell);
@@ -473,7 +479,7 @@ export class Trees {
     this.pictures.scissorTest = false;
     this.pictureUniforms ||= {
       uPictureA: uniform(null), uPictureB: uniform(null), uAtlas: uniform(vec2(COLUMNS, rows)),
-      uShape: uniform(Array.from({ length: 32 }, (_, i) => (shapes[i] ? vec4(shapes[i].height, shapes[i].radius, shapes[i].wide / 0.96, i) : vec4()))),
+      uShape: uniform(Array.from({ length: 32 }, (_, i) => (shapes[i] ? vec4(shapes[i].height, shapes[i].radius, shapes[i].wide / 0.96, shapes[i].high / 0.96) : vec4()))),
       uFormShapes: uniform(this.forms.map((f) => vec4(f.first, f.full, f.slim, f.below))),
     };
     this.pictureUniforms.uPictureA.value = textures[0];

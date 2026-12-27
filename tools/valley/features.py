@@ -1,8 +1,11 @@
 """Roads, creeks, water, buildings and boundaries, fitted to the terrain."""
+from collections import Counter, defaultdict
+
 import numpy as np
-from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates
-from shapely.geometry import LineString, Point, box, shape
-from shapely.ops import unary_union
+import shapely
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, spline_filter
+from shapely.geometry import LineString, MultiLineString, Point, box, shape
+from shapely.ops import substring, unary_union
 from shapely.strtree import STRtree
 
 import buildings
@@ -13,15 +16,24 @@ import vectors as v
 KINDS = ["primary", "secondary", "tertiary", "residential", "unclassified", "service", "track", "cycleway", "path"]
 KIND_OF = {"primary_link": "primary", "secondary_link": "secondary", "tertiary_link": "tertiary", "living_street": "residential", "construction": "unclassified",
            "pedestrian": "service", "footway": "path", "bridleway": "path", "steps": "path"}
+# Metres of level verge beside a road, then of cut or fill, as roadEdge in ribbons.js has them.
+EDGES = {"asphalt": (1.3, 2.6), "gravel": (0.4, 2.2)}
+# Creeks that carry water: metres from bank to bank, and how deep they have cut.
+FLOWING = {"OVENS RIVER": (16, 1.9), "MORSES CREEK": (7, 1.5), **dict.fromkeys((
+    "MORSES CREEK WEST BRANCH", "GROWLERS CREEK", "GERMAN CREEK", "BAKERS GULLY CREEK", "GROWLERS CREEK EAST BRANCH", "GROWLERS CREEK WEST BRANCH", "SNOWY CREEK"), (3.2, 1.0))}
+# Vicmap has these a few metres off. Mappers have moved them to where the bridges cross.
+REDRAWN = ("MORSES CREEK", "MORSES CREEK WEST BRANCH", "GROWLERS CREEK", "SNOWY CREEK")
 
 
 class Surface:
-    def __init__(self, grid, dem):
-        self.grid, self.dem = grid, dem
+    """Heights between cells, by the same cubic spline the viewer draws."""
 
-    def at(self, pts, dem=None):
+    def __init__(self, grid, dem):
+        self.grid, self.spline = grid, spline_filter(dem)
+
+    def at(self, pts):
         r, q = self.grid.rowcol(pts[:, 0], pts[:, 1])
-        return map_coordinates(self.dem if dem is None else dem, [r, q], order=1, mode="nearest")
+        return map_coordinates(self.spline, [r, q], mode="nearest", prefilter=False)
 
 
 def resample(pts, step):
@@ -70,9 +82,175 @@ def monotone(z):
     return np.concatenate([np.full(n, value) for value, n in blocks])
 
 
+def smooth_along(z):
+    """Evens out a line's heights without pulling its ends towards the middle."""
+    return gaussian_filter1d(np.pad(z, 8, mode="reflect", reflect_type="odd"), 2)[8:-8]
+
+
+def node(p):
+    return round(float(p[0])), round(float(p[1]))
+
+
+def meetings(lines):
+    """How many of the lines pass through each point."""
+    return Counter(n for pts in lines for n in {node(p) for p in pts})
+
+
+def away(pts, meets):
+    """How far a line may leave the natural ground: not at all at an end that no other line meets, fully three points on."""
+    i = np.arange(len(pts)) / min(3, len(pts) - 1)
+    share = np.ones(len(pts))
+    if meets[node(pts[0])] < 2:
+        share = np.minimum(share, i)
+    if meets[node(pts[-1])] < 2:
+        share = np.minimum(share, i[::-1])
+    return share
+
+
+def courses(elements, grid):
+    """Watercourses as (name, points), each drawn the way it flows, and how many lines pass through each point.
+
+    Both sources draw downstream. The heights cannot tell: on the flats they rise and fall by more than a short reach drops."""
+    lines = defaultdict(list)
+    for props, geom in v.vicmap("hy_watercourse", grid):
+        lines[(props.get("name") or "").upper()].append(np.asarray(geom.coords)[:, :2])
+    old = {node(p) for name in REDRAWN for pts in lines[name] for p in pts}
+    lines.update(v.streams(elements, REDRAWN))
+    for name in FLOWING:  # in one piece from head to mouth, so that the water falls all the way
+        lines[name] = [np.asarray(g.coords) for g in shapely.get_parts(shapely.line_merge(MultiLineString(lines[name]), directed=True))]
+    meets = meetings(pts for group in lines.values() for pts in group)
+    redrawn = unary_union([LineString(pts) for name in REDRAWN for pts in lines[name]])
+    out = []
+    for name in [*FLOWING, *(n for n in lines if n not in FLOWING)]:  # a creek after the one it runs into
+        for pts in lines[name]:
+            if name not in REDRAWN and node(pts[-1]) in old:  # carry on to where the creek is now
+                pts = np.vstack([pts, shapely.get_coordinates(shapely.shortest_line(Point(pts[-1]), redrawn))[1]])
+                meets[node(pts[-1])] += 2
+            out.append((name, pts))
+    return out, meets
+
+
+def keep_off(pts, half, ways, mapped):
+    """Moves a creek off the roads and paths it runs along, so that it meets each only where it changes sides."""
+    pts = resample(pts, 4)
+    for way, width in ways:
+        clear = width / 2 + half + 1
+        s = shapely.line_locate_point(way, shapely.points(pts))
+        foot, ahead, behind = (shapely.get_coordinates(shapely.line_interpolate_point(way, np.clip(s + d, 0, way.length))) for d in (0, 0.5, -0.5))
+        left = (ahead - behind)[:, ::-1] * (-1, 1) / np.hypot(*(ahead - behind).T)[:, None]
+        off = np.copysign(np.hypot(*(pts - foot).T), ((pts - foot) * left).sum(1))
+        near = np.flatnonzero((np.abs(off) < clear) & (s > 0) & (s < way.length))
+        for run in np.split(near, np.flatnonzero(np.diff(near) > 1) + 1) if len(near) else []:
+            i = np.arange(len(run))
+            flips = np.flatnonzero(np.diff(off[run] > 0))
+            if len(flips) == 1 and len(run) * 4 < 3.5 * clear:  # it goes straight across
+                continue
+            crossing = len(run)
+            if off[run[0]] * off[run[-1]] < 0:  # one crossing has to stay: on a mapped bridge, or else the middle one
+                crossing = min(flips, key=lambda k: (mapped.distance(Point(pts[run[k]])) > 10, abs(k - len(run) / 2)))
+            pts[run] = foot[run] + left[run] * clear * np.sign(np.where(i <= crossing, off[run[0]], off[run[-1]]))[:, None]
+    return pts
+
+
+def stand_apart(road_list, ways, tree, mapped):
+    """Moves a footbridge drawn on the edge of the road bridge beside it clear of it, and the ends of the paths that lead there."""
+    moved = {}
+    for r in road_list:
+        line = LineString(r["pts"])
+        for i in tree.query(line, predicate="dwithin", distance=8) if r["bridge"] else ():
+            way, width = ways[i]
+            if width > r["width"] and line.within(way.buffer((width + r["width"]) / 2 + 0.7)):
+                old, r["pts"] = r["pts"], keep_off(r["pts"], r["width"] / 2, [ways[i]], mapped)
+                moved |= {node(old[k]): r["pts"][k] for k in (0, -1)}
+    move_ends(road_list, moved)
+
+
+def paint_order(r):
+    """Where two ways overlap the viewer draws the one with the higher order on top, as roadOrder in ribbons.js has it."""
+    return 20 * (r["surface"] == "asphalt") - KINDS.index(KIND_OF.get(r["kind"], r["kind"]))
+
+
+def level_with(pts, z, wider):
+    """Heights for a way that runs along the banks of others: level with them out to the middle of the bank."""
+    at = shapely.points(pts)
+    for r, line, heights in wider:
+        s = shapely.line_locate_point(line, at)
+        verge, bank = EDGES.get(r["surface"], (0.4, 1.8))
+        t = np.clip((shapely.distance(shapely.line_interpolate_point(line, s), at) - r["width"] / 2 - verge) / bank, 0, 1)
+        share = np.clip(2 - 2 * t * t * (3 - 2 * t), 0, 1) * ((s > 0) & (s < line.length))
+        z = z + (np.interp(s / line.length, np.linspace(0, 1, len(heights)), heights) - z) * share
+    return z
+
+
+def mouth(pts, creeks):
+    """Ends a creek at the edge of the one it runs into, if any: its points, and the height of the bed it meets."""
+    end = Point(pts[-1])
+    into, wide, bed = min(creeks, key=lambda c: c[0].distance(end), default=(end, 0, None))
+    if into.distance(end) > wide / 2 + 2 or not wide:
+        return pts, np.inf
+    line = LineString([*pts, into.interpolate(into.project(end))]).difference(into.buffer(0.35 * wide))
+    k = into.project(end, normalized=True) * (len(bed) - 1)
+    return np.asarray(max(shapely.get_parts(line), key=lambda g: g.length).coords), np.interp(k, np.arange(len(bed)), bed)
+
+
+def heading(line, s):
+    a, b = (line.interpolate(max(0, min(line.length, s + d))) for d in (-4, 4))
+    return np.array([b.x - a.x, b.y - a.y]) / a.distance(b)
+
+
+def crossings(line, width, clear, creeks, tree):
+    """Where a way crosses water: from and to, in metres along it, this far clear of either bank."""
+    spans = []
+    for i in tree.query(line, predicate="crosses"):
+        creek, wide, _ = creeks[i]
+        for hit in shapely.get_parts(creek.intersection(line)):
+            s, (a, b) = line.project(hit), (heading(line, line.project(hit)), heading(creek, creek.project(hit)))
+            sine = max(0.5, abs(a[0] * b[1] - a[1] * b[0]))
+            reach = (wide / 2 + clear + width / 2 * (1 - sine**2) ** 0.5) / sine
+            spans.append((s - reach, s + reach))
+    return sorted(spans)
+
+
+def move_ends(road_list, moved):
+    """Takes the ends of ways that met at a point to where it has moved."""
+    for r in road_list:
+        for k in (0, -1):
+            r["pts"][k] = moved.get(node(r["pts"][k]), r["pts"][k])
+
+
+def reach_banks(road_list, creeks, tree):
+    """Lengthens mapped bridges that stop short of the water's edge."""
+    moved = {}
+    for r in road_list:
+        line = LineString(r["pts"])
+        spans = crossings(line, r["width"], 2.2, creeks, tree) if r["bridge"] else ()
+        for k, j, short in ((0, 1, max([-a for a, _ in spans], default=0)), (-1, -2, max([b - line.length for _, b in spans], default=0))):
+            if short > 0.1:
+                end, before = r["pts"][k], r["pts"][j]
+                moved[node(end)] = end + (end - before) * short / np.hypot(*(end - before))
+    move_ends(road_list, moved)
+
+
+def decks(pts, width, creeks, tree):
+    """Cuts a way with no bridge mapped where it meets a creek that carries water: (does it need a deck, points) for each piece."""
+    line = LineString(pts)
+    spans = [(a if a > 1 else 0, b if b < line.length - 1 else line.length) for a, b in crossings(line, width, 2.8, creeks, tree)]
+    if not spans:
+        return [(False, pts)]
+    cuts = []
+    for a, b in spans:
+        if cuts and a - cuts[-1] < 6:
+            cuts[-1] = max(cuts[-1], b)
+        else:
+            cuts += [a, b]
+    cuts = [0, *cuts, line.length]
+    pieces = [(bool(k % 2), resample(np.asarray(substring(line, a, b).coords), 9)) for k, (a, b) in enumerate(zip(cuts, cuts[1:])) if b > a]
+    return [(deck, piece) for deck, piece in pieces if piece is not None]
+
+
 def build(grid, dem, classes, latest):
     surf = Surface(grid, dem)
-    smooth = gaussian_filter(dem, 1.2)
+    smooth = Surface(grid, gaussian_filter(dem, 1.2))
     elements = v.osm(grid)
     area = box(*grid.bounds()).buffer(-15)
     names, name_index = [], {}
@@ -85,60 +263,74 @@ def build(grid, dem, classes, latest):
             names.append(n)
         return name_index[n]
 
-    # Creeks: Vicmap centrelines follow the terrain's low line best.
+    road_list = v.roads(elements)
     creeks, creek_lines = [], []
-    big = {"OVENS RIVER": (16, 1.9), "MORSES CREEK": (7, 1.5)}
-    mid = {"MORSES CREEK WEST BRANCH", "GROWLERS CREEK", "GERMAN CREEK", "BAKERS GULLY CREEK", "GROWLERS CREEK EAST BRANCH", "GROWLERS CREEK WEST BRANCH", "SNOWY CREEK"}
-    for props, geom in v.vicmap("hy_watercourse", grid):
-        name = (props.get("name") or "").upper()
-        width, cut = big.get(name, (3.2, 1.0) if name in mid else (1.5, 0.7) if name else (0.8, 0.45))
-        for pts in clip(np.asarray(geom.coords)[:, :2], area):
+    ways = [(way, width) for width in sorted({r["width"] for r in road_list})
+            for way in shapely.get_parts(shapely.line_merge(MultiLineString([r["pts"] for r in road_list if r["width"] == width])))]
+    way_tree = STRtree([way for way, _ in ways])
+    mapped = MultiLineString([r["pts"] for r in road_list if r["bridge"]])
+    stand_apart(road_list, ways, way_tree, mapped)
+    lines, meets = courses(elements, grid)
+    for name, line in lines:
+        width, cut = FLOWING.get(name, (1.5, 0.7) if name else (0.8, 0.45))
+        if name in FLOWING:
+            beside = way_tree.query(LineString(line), predicate="dwithin", distance=width / 2 + 7)
+            line = keep_off(line, width / 2, [ways[i] for i in sorted(beside)], mapped)
+        for pts in clip(line, area):
+            into = np.inf
+            if name in FLOWING:
+                pts, into = mouth(pts, creek_lines)
             pts = resample(pts, 8)
             if pts is None or len(pts) < 2:
                 continue
-            z = gaussian_filter1d(surf.at(pts), 2, mode="nearest")
-            if z[0] < z[-1]:
-                pts, z = pts[::-1], z[::-1]
-            z = monotone(z) - cut
+            ground = surf.at(pts)
+            even, depth = smooth_along(ground), cut * away(pts, meets)
+            if name not in FLOWING:  # drawn dry, so its bed may rise and dip with the ground
+                z = np.minimum(even, ground) - depth
+            else:  # water only falls: the closest line that does, no less than half its depth into the ground
+                z = np.minimum.accumulate(np.minimum(monotone(even) - depth, ground - depth / 2))
+                back = np.arange(len(pts))[::-1]
+                z = np.minimum(z, into + 0.1 + 0.16 * back + 0.04 * back**2)  # and arrives level with what it runs into
+                creek_lines.append((LineString(pts), width, z))
             creeks.append(dict(w=round(width * 10), n=name_id(name.title()), p=pack.ints(pts), z=pack.ints(z[:, None])))
-            if width >= 3:
-                creek_lines.append((LineString(pts), width))
 
-    creek_tree = STRtree([g for g, _ in creek_lines])
+    creek_tree = STRtree([line for line, *_ in creek_lines])
     spots = [dict(n=n, k=k, x=x, y=y) for n, k, x, y in v.places(elements)]
     gated = next(Point(p["x"], p["y"]) for p in spots if p["n"] == "Chinese Swing Bridge")
     roads, bridges, surfaces = [], [], v.SURFACES
-    road_list = v.roads(elements)
-    unbridged = 0
+    reach_banks(road_list, creek_lines, creek_tree)
+    meets = meetings(r["pts"] for r in road_list)
+    pieces = []
+    beside_turf = area.difference(unary_union([p for _, p in v.areas(elements, "surface", {"artificial_turf"})]))  # maps run a track over the launch on Mystic
     for r in road_list:
-        kind = KIND_OF.get(r["kind"], r["kind"])
-        for pts in clip(r["pts"], area):
-            pts = resample(pts, 9)
-            if pts is None:
+        for whole in clip(r["pts"], beside_turf):
+            whole = resample(whole, 9)
+            if whole is None:
                 continue
-            z = surf.at(pts, smooth)
-            if r["bridge"]:
-                z = np.linspace(z[0], z[-1], len(z)) + 0.35
-                # How it is held up: 0 from below, 1 slung from plain towers, 2 slung from the Chinese gates, whose way has no name.
-                h = 2 if LineString(pts).distance(gated) < 10 else int(r["suspension"])
-                bridges.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=name_id(r["name"]), p=pack.ints(pts), z=pack.ints(z[:, None]), h=h))
-                continue
-            # A way that meets a creek with no bridge tagged still needs a deck.
-            line = LineString(pts)
-            for i in creek_tree.query(line):
-                creek, width = creek_lines[i]
-                if creek.crosses(line):
-                    unbridged += 1
-                    hit = creek.intersection(line)
-                    for h in getattr(hit, "geoms", [hit]):
-                        if h.geom_type != "Point":
-                            continue
-                        s = line.project(h)
-                        ends = [line.interpolate(max(0, s - width / 2 - 2.5)), line.interpolate(min(line.length, s + width / 2 + 2.5))]
-                        q = np.array([[p.x, p.y] for p in ends])
-                        if np.hypot(*(q[1] - q[0])) > 2:
-                            bridges.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=-1, p=pack.ints(q), z=pack.ints((surf.at(q, smooth) + 0.25)[:, None]), h=0))
-            roads.append(dict(k=KINDS.index(kind), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=name_id(r["name"]), p=pack.ints(pts), z=pack.ints(z[:, None])))
+            parts = [(True, whole)] if r["bridge"] else decks(whole, r["width"], creek_lines, creek_tree)
+            for _, pts in parts[1:]:
+                meets[node(pts[0])] += 2
+            pieces += [(deck, r, pts) for deck, pts in parts]
+    # Those drawn on top first, since the rest lie on their banks, and decks last, level with what comes to each end.
+    pieces.sort(key=lambda p: (p[0], -paint_order(p[1])))
+    done = [(r, LineString(pts)) for deck, r, pts in pieces if not deck]
+    done_tree, done_z, ends = STRtree([line for _, line in done]), [], {}
+    for deck, r, pts in pieces:
+        ground = surf.at(pts)
+        z = ground + (smooth.at(pts) - ground) * away(pts, meets)
+        way = dict(k=KINDS.index(KIND_OF.get(r["kind"], r["kind"])), s=surfaces.index(r["surface"]), w=round(r["width"] * 10), n=name_id(r["name"]), p=pack.ints(pts))
+        if deck:
+            a, b = (ends.get(node(pts[i]), z[i]) for i in (0, -1))
+            # How it is held up: 0 from below, 1 slung from plain towers, 2 slung from the Chinese gates, whose way has no name.
+            h = 2 if LineString(pts).distance(gated) < 10 else int(r["suspension"])
+            bridges.append(dict(way, z=pack.ints(np.linspace(a, b, len(pts))[:, None]), h=h))
+            continue
+        near = done_tree.query(LineString(pts), predicate="dwithin", distance=11)
+        z = level_with(pts, z, [(*done[i], done_z[i]) for i in sorted(near, reverse=True) if i < len(done_z) and paint_order(done[i][0]) > paint_order(r)])
+        done_z.append(z)
+        for i in (0, -1):
+            ends.setdefault(node(pts[i]), z[i])
+        roads.append(dict(way, z=pack.ints(z[:, None])))
 
     ponds = []
     for w in v.water(elements):
@@ -152,18 +344,21 @@ def build(grid, dem, classes, latest):
             level = min(level, float(np.percentile(surf.at(ring), 20))) - 0.25
             ponds.append(dict(p=pack.ints(ring), z=round(level * 10), pool=int(w["pool"])))
 
-    orchards = []
+    orchards, lawns = [], unary_union(v.lawns(elements))
     for tags_key in ("orchard", "vineyard"):
-        for tags, poly in v.areas(elements, "landuse", {tags_key}):
+        for _, poly in v.areas(elements, "landuse", {tags_key}):
             poly = poly.intersection(area)
+            if poly.intersects(lawns):
+                poly = poly.difference(lawns)
             for p in getattr(poly, "geoms", [poly]):
                 if p.is_empty or p.geom_type != "Polygon":
                     continue
                 b = np.asarray(p.minimum_rotated_rectangle.exterior.coords)
                 e = np.diff(b, axis=0)
                 e = e[np.argmax(np.hypot(e[:, 0], e[:, 1]))]
-                # The state land-use register lists the blocks mapped as vineyard as deciduous fruit: trellised apples.
-                kind = "grape" if tags.get("crop") == "grape" else "apple" if tags_key == "vineyard" else "nut"
+                # The state land-use register lists the blocks mapped as vineyard as deciduous fruit, and
+                # photographs show trellised apples even on the one that OSM says grows grapes.
+                kind = "apple" if tags_key == "vineyard" else "nut"
                 orchards.append(dict(k=kind, a=round(float(np.arctan2(e[1], e[0])), 4), p=pack.ints(np.asarray(p.simplify(0.5).exterior.coords)[:-1])))
 
     # Buildings
@@ -208,6 +403,6 @@ def build(grid, dem, classes, latest):
     for l in v.power(elements):
         for pts in clip(l["pts"], area):
             power.append(dict(kv=int((l["voltage"] or "0").split(";")[0]) // 1000, p=pack.ints(pts)))
-    print(f"  roads {len(roads)} bridges {len(bridges)} (untagged crossings {unbridged}) creeks {len(creeks)} ponds {len(ponds)} orchards {len(orchards)} buildings {len(houses)} fences {len(fence_out)} power {len(power)}")
+    print(f"  roads {len(roads)} bridges {len(bridges)} creeks {len(creeks)} ponds {len(ponds)} orchards {len(orchards)} buildings {len(houses)} fences {len(fence_out)} power {len(power)}")
     places = [dict(p, x=round(p["x"]), y=round(p["y"]), z=round(float(surf.at(np.array([[p["x"], p["y"]]]))[0]))) for p in spots]
     return dict(names=names, kinds=KINDS, surfaces=surfaces, roads=roads, bridges=bridges, creeks=creeks, ponds=ponds, orchards=orchards, buildings=houses, fences=fence_out, power=power, places=places)

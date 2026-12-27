@@ -1,7 +1,9 @@
 """Ground and vegetation classes at 10 m, from spectra, canopy height and mapped areas."""
 import numpy as np
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import binary_dilation, gaussian_filter, grey_opening, median_filter
+from shapely.geometry import LineString, shape
 
+import buildings
 import vectors as v
 
 GRASS, GARDEN, ORCHARD, VINEYARD, SOIL, CLEARFELL, PINE, DRY_FOREST, DAMP_FOREST, RIPARIAN, EXOTIC, SHRUB, WATER, BUILT = range(1, 15)
@@ -13,6 +15,37 @@ DAMP_WORDS = ("Damp", "Wet", "Herb-rich", "Montane", "Riparian", "Swampy", "Sub-
 
 def ndvi(r):
     return (r[5] - r[2]) / np.maximum(r[5] + r[2], 1e-3)
+
+
+def _stands_out(bands, road):
+    """Cells holding something small, bright and bare: a roof, a tank, a heap of gravel.
+
+    A bright streak longer than 70 m is a track or a firebreak, and does not count."""
+    m, along = 3, np.linspace(-3, 3, 28)
+    bars = np.zeros((8, 7, 7), bool)
+    for bar, a in zip(bars, np.arange(8) * np.pi / 8):
+        bar[np.round(m - along * np.sin(a)).astype(int), np.round(m + along * np.cos(a)).astype(int)] = True
+    y, green = bands[:3].mean(0), ndvi(bands)
+    around = np.max([grey_opening(y, footprint=bar) for bar in bars], axis=0)
+    return (y > around + 0.012) & (y > around * np.where(road, 1.6, 1.18)) & (green < median_filter(green, 11) - 0.05)
+
+
+def roofs(grid, passes, elements):
+    """Cells whose colour in any of these passes is partly that of a roof, mapped or not."""
+    road = v.raster_mask([LineString(r["pts"]).buffer(9) for r in v.roads(elements)], grid)
+    mapped = v.raster_mask([v.to_local_geom(shape(b["geometry"])).buffer(9) for b in buildings.overture(v.lonlat_bounds(grid))], grid)
+    return mapped | binary_dilation(np.any([_stands_out(p, road) for p in passes], axis=0))
+
+
+def shaded(bands, kinds, cover, skip):
+    """Open ground that lay in the shade of trees in this pass: dim to the eye and in the
+    near infrared too, where dark green crops are bright."""
+    land = np.isin(kinds, (GRASS, GARDEN, SOIL, SHRUB))
+    weight = np.where(skip, 0, (1 - cover) ** 2) + 1e-4
+    dim = land & (cover < 0.7)
+    for band in (bands[:3].mean(0), bands[5]):
+        dim &= band < 0.75 * gaussian_filter(band * weight, 6) / gaussian_filter(weight, 6)
+    return binary_dilation(dim) & land
 
 
 def classify(grid, bins, latest, height, chm_mean, chm_cover, elements):
