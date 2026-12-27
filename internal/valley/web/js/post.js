@@ -133,10 +133,10 @@ void main() {
   // much brighter than the land, and keep its colour, which the tone curve would bleach.
   float l = dot(c, vec3(0.2, 0.6, 0.2)), eased = pow(1.0 + 25.0 * l * l, -0.5 * uEase);
   c = max(mix(vec3(l), c, 1.5 - 0.5 * eased), 0.0) * eased;
-  // At night colour vision fades towards blue-grey, except in the light of a lamp.
-  // Eyes used to the dark still see its colour, so it stops short of white.
+  // At night colour vision fades towards blue-grey, and reds towards black, except in the light
+  // of a lamp. Eyes used to the dark still see its colour, so it stops short of white.
   l = dot(c, vec3(0.2, 0.6, 0.2));
-  c = mix(c, l * vec3(0.72, 0.92, 1.25), uNight * 0.7 * smoothstep(0.9, 0.2, l));
+  c = mix(c, dot(c, vec3(0.05, 0.5, 0.45)) * vec3(0.72, 0.92, 1.25), uNight * 0.7 * smoothstep(0.4, 0.1, l));
   c *= min(1.0, uLamp / max(1e-6, max(c.r, max(c.g, c.b))));
   c = agxOut(agx(c));
   // agx already returns display-encoded values.

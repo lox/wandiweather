@@ -301,8 +301,9 @@ def build(grid, dem, classes, latest):
     reach_banks(road_list, creek_lines, creek_tree)
     meets = meetings(r["pts"] for r in road_list)
     pieces = []
+    beside_turf = area.difference(unary_union([p for _, p in v.areas(elements, "surface", {"artificial_turf"})]))  # maps run a track over the launch on Mystic
     for r in road_list:
-        for whole in clip(r["pts"], area):
+        for whole in clip(r["pts"], beside_turf):
             whole = resample(whole, 9)
             if whole is None:
                 continue
@@ -343,18 +344,21 @@ def build(grid, dem, classes, latest):
             level = min(level, float(np.percentile(surf.at(ring), 20))) - 0.25
             ponds.append(dict(p=pack.ints(ring), z=round(level * 10), pool=int(w["pool"])))
 
-    orchards = []
+    orchards, lawns = [], unary_union(v.lawns(elements))
     for tags_key in ("orchard", "vineyard"):
-        for tags, poly in v.areas(elements, "landuse", {tags_key}):
+        for _, poly in v.areas(elements, "landuse", {tags_key}):
             poly = poly.intersection(area)
+            if poly.intersects(lawns):
+                poly = poly.difference(lawns)
             for p in getattr(poly, "geoms", [poly]):
                 if p.is_empty or p.geom_type != "Polygon":
                     continue
                 b = np.asarray(p.minimum_rotated_rectangle.exterior.coords)
                 e = np.diff(b, axis=0)
                 e = e[np.argmax(np.hypot(e[:, 0], e[:, 1]))]
-                # The state land-use register lists the blocks mapped as vineyard as deciduous fruit: trellised apples.
-                kind = "grape" if tags.get("crop") == "grape" else "apple" if tags_key == "vineyard" else "nut"
+                # The state land-use register lists the blocks mapped as vineyard as deciduous fruit, and
+                # photographs show trellised apples even on the one that OSM says grows grapes.
+                kind = "apple" if tags_key == "vineyard" else "nut"
                 orchards.append(dict(k=kind, a=round(float(np.arctan2(e[1], e[0])), 4), p=pack.ints(np.asarray(p.simplify(0.5).exterior.coords)[:-1])))
 
     # Buildings

@@ -4,6 +4,7 @@ import { decodeHeights, decodePlanes, gunzip } from './decode.js';
 import { Dem, HeightGrid, encodeHalf, valleyFloor } from './dem.js';
 import { unpackForest } from './forest.js';
 import { growTrees } from './grow.js';
+import { buildLandmarks } from './landmarks.js';
 import { paintLeaves } from './leaves.js';
 import { buildRibbons } from './ribbons.js';
 import { buildStructures } from './structures.js';
@@ -65,6 +66,7 @@ const tasks = {
 
   async features() {
     features = JSON.parse(new TextDecoder().decode(await gunzip(`${base}/${manifest.features}`)));
+    features.landmarks = buildLandmarks(features, dem, manifest.signs);
     return { places: features.places };
   },
 
@@ -74,7 +76,7 @@ const tasks = {
 
   trees: ({ leafSize }) => ({ shapes: growTrees(), leaves: paintLeaves(leafSize) }),
 
-  forest: ({ from }, part) => unpackForest({ base, manifest, dem, features, cover: landCover, from }, part),
+  forest: ({ from }, part) => unpackForest({ base, manifest, features, cover: landCover, from }, part),
 };
 
 function buffers(value, out = []) {

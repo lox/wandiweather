@@ -3,7 +3,7 @@
 import { THREE, HEADER, dataTexture, draw, loadArray, loadTexture, pass, settled, target, unbounded, uniform, vec3, vec4 } from './gpu.js';
 import { clamp, lerp, smoothstep } from './maths.js';
 import { HEIGHT_GLSL } from './dem.js';
-import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
+import { CAMERA_GLSL, LAMP_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { BED_GLSL, LINES_GLSL } from './ribbons.js';
 import { SHADOW_GLSL } from './shadows.js';
 import { PATCH_GLSL } from './terrain.js';
@@ -24,7 +24,7 @@ void main() {
 const RIBBON_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${HEIGHT_GLSL}${BED_GLSL}${LINES_GLSL}
 in vec3 vPos; in vec4 vRibbon;
 uniform float uTexel; // metres
-layout(location = 0) out vec4 oKind; // asphalt, gravel, dirt, and all of them plus creek bed
+layout(location = 0) out vec4 oKind; // asphalt, gravel, dirt, and all of them plus creek bed; concrete is asphalt and gravel both at once
 layout(location = 1) out vec4 oShape; // height change, paint, water depth, all by weight
 void main() {
   int code = int(vRibbon.w + 0.5), surface = code & 7, marks = code >> 3;
@@ -44,7 +44,14 @@ void main() {
     }
   } else if (surface == 6) {
     w = 1.0 - smoothstep(0.0, 1.0, d);
-    cover = 1.0 - smoothstep(0.4, 0.75, d + rag * 0.2); kind.b = cover; water = step(d, 0.02) * 0.8;
+    if (marks == 0) { cover = 1.0 - smoothstep(0.4, 0.75, d + rag * 0.2); kind.b = cover; water = step(d, 0.02) * 0.8; }
+    else if (along > 0.5) w = 0.0; // only painted on the ground as it lies
+    if (marks != 0 && marks != 4) { // a yard, with d a share of half_ metres
+      bool loose = marks == 1 || marks == 3;
+      cover = 1.0 - smoothstep(loose ? 0.1 : 0.0, loose ? 0.7 : 0.02 + soft, d * half_ * (loose ? 1.2 + rag : 1.0));
+      if (loose) cover *= clamp(0.95 + 0.5 * rag, 0.0, 1.0);
+      kind = cover * (marks == 1 ? vec4(0.0, 1.0, 0.0, 0.0) : marks == 2 ? vec4(1.0, 1.0, 0.0, 0.0) : marks == 3 ? vec4(0.0, 0.0, 1.0, 0.0) : vec4(1.0, 0.0, 0.0, 0.0));
+    }
   } else if (surface == 7) {
     // Marked 1 where the bridge hangs over it, and 2 back from a bridge's end.
     if (marks != 2) cover = kind.b = 0.75 * (1.0 - smoothstep(half_ - 0.1, half_ + 0.4, d + rag * 0.3));
@@ -299,7 +306,7 @@ void main() {
   gl_Position = uViewProj * vec4(fromCamera(vWorld), 1.0);
 }`;
 
-const FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${MAP_GLSL}${COVER_GLSL}${PAINT_GLSL}${SURFACE_GLSL}${TREETOP_GLSL}${CANOPY_SUN_GLSL}${BRACKEN_GLSL}${SHADOW_GLSL}
+const FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LAMP_GLSL}${MAP_GLSL}${COVER_GLSL}${PAINT_GLSL}${SURFACE_GLSL}${TREETOP_GLSL}${CANOPY_SUN_GLSL}${BRACKEN_GLSL}${SHADOW_GLSL}
 in vec3 vWorld; in vec2 vShell;
 uniform vec3 uCamera, uGroundMean[8];
 uniform sampler2DArray uGroundA, uGroundN;
@@ -401,12 +408,13 @@ void main() {
         nGround = normalize(vec3(nGround.x / nGround.y - cut.x, 1.0, nGround.z / nGround.y - cut.y));
         if (kind.a > 0.01) {
           Mix r = Mix(vec3(0.0), vec2(0.0), 0.0);
-          vec3 seal = mix(vec3(0.105, 0.100, 0.094), vec3(0.135, 0.127, 0.117), broad), gravel = vec3(0.27, 0.215, 0.155), dirt = mix(vec3(0.25, 0.165, 0.10), sat * 1.6, 0.35), stones = vec3(0.175, 0.135, 0.088);
-          float bed = max(0.0, kind.a - kind.r - kind.g - kind.b), fallen = bed * smoothstep(0.62, 0.45, nGround.y);
+          vec3 seal = mix(vec3(0.105, 0.100, 0.094), vec3(0.135, 0.127, 0.117), broad), gravel = vec3(0.27, 0.215, 0.155), dirt = mix(vec3(0.25, 0.165, 0.10), sat * 1.6, 0.35), stones = vec3(0.175, 0.135, 0.088), concrete = vec3(0.325, 0.312, 0.285) * (0.82 + 0.3 * valueNoise(xz * 0.9));
+          float all_ = kind.r + kind.g + kind.b, slab = max(0.0, all_ - kind.a), bed = max(0.0, kind.a - all_), fallen = bed * smoothstep(0.62, 0.45, nGround.y);
           bed -= fallen; kind.a -= fallen; // no stones lie on the side of a road's fill
+          kind.rg -= slab;
           if (footprint < 1.0) {
-            lay(r, 5, kind.r, 2.6, xz, seal); lay(r, 4, kind.g, 1.6, xz, gravel); lay(r, 3, kind.b, 2.1, xz, dirt); lay(r, 6, bed, 1.5, xz, stones);
-          } else { r.colour = seal * kind.r + gravel * kind.g + dirt * kind.b + stones * bed; r.weight = kind.a; }
+            lay(r, 5, kind.r, 2.6, xz, seal); lay(r, 4, kind.g, 1.6, xz, gravel); lay(r, 3, kind.b, 2.1, xz, dirt); lay(r, 6, bed, 1.5, xz, stones); lay(r, 5, slab, 2.6, xz, concrete);
+          } else { r.colour = seal * kind.r + gravel * kind.g + dirt * kind.b + stones * bed + concrete * slab; r.weight = kind.a; }
           vec3 roadColour = r.colour / max(r.weight, 1e-4);
           roadColour = mix(roadColour, vec3(0.62, 0.61, 0.57), clamp(shape.g, 0.0, 1.0) * 0.85);
           made = mix(made, roadColour, kind.a);
@@ -436,7 +444,7 @@ void main() {
       float near = nearSun(vWorld, n, eye, noise);
       s *= near < 1.0 || eye < uNearReach ? near : canopySun(xz, 0.3, slope, noise);
     }
-    L = lightSurface(colour, nGround, toEye, s, open, gloss) + colour * dapple;
+    L = lightSurface(colour, nGround, toEye, s, open, gloss) + colour * (dapple + lampLight(vWorld, nGround));
   }
   if (shell > 0.0) {
     // Forest beyond the last drawn tree: crowns shaded from the same survey.
@@ -530,7 +538,7 @@ void main() {
     this.material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       defines: { PATCH: `${patch}.0` },
-      uniforms: { ...this.terrain.demUniforms, ...this.shared, ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWet', 'uFrame') },
+      uniforms: { ...this.terrain.demUniforms, ...this.shared, ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWet', 'uFrame', 'uNightLights', 'uLamps') },
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
     });

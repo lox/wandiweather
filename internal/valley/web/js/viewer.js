@@ -1,5 +1,5 @@
 // The scene and its frame: owns every system and runs them in order.
-import { THREE, target, vec2, vec3 } from './gpu.js';
+import { THREE, loadTexture, target, vec2, vec3 } from './gpu.js';
 import { clamp, smoothstep } from './maths.js';
 import { Dem, HeightGrid } from './dem.js';
 import { Ephemeris } from './ephemeris.js';
@@ -124,12 +124,13 @@ export class Viewer {
     this.trees.materials({ ...shared, uAlbedo: this.ground.shared.uAlbedo, uCanopy: this.ground.shared.uCanopy, uNormalCore: this.ground.shared.uNormalCore, uShell: this.ground.shared.uShell });
     this.scene.add(this.ground.mesh(shared, 32), this.trees.group, this.sky.group);
     this.near.scene.add(this.trees.casters);
-    const structures = await this.ask('structures');
+    const [structures, signs] = await Promise.all([this.ask('structures'), loadTexture(`${this.model}/${manifest.signs.file}`, { anisotropy: 8 })]);
     tell(0.75);
     this.footprints = structures.footprints;
     this.decks = structures.decks;
+    this.lamps = structures.lamps;
     const { uCanopy, uGroundA, uGroundMean, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
-    this.built = new Built(structures, { ...shared, uCanopy, uGroundA, uGroundMean, uGroundMap });
+    this.built = new Built(structures, signs, { ...shared, uCanopy, uGroundA, uGroundMean, uGroundMap });
     this.scene.add(this.built.group, waterMesh(structures.water, { ...shared, ...this.terrain.demUniforms, uSkyView: this.sky.uniforms.uSkyView, uCanopy, uGroundA, uGroundMean }));
     this.near.scene.add(this.built.casters);
     this.stones = new Stones(structures.tiles, { ...shared, uCanopy });
@@ -284,6 +285,15 @@ export class Viewer {
     sun.multiplyScalar(1 - taken);
   }
 
+  // Picks the lamps nearest the eye to light the ground, each fading out before another takes its place.
+  lightLamps() {
+    const { x, y, z } = this.camera.position;
+    const near = this.lamps.map((l) => [Math.hypot(l[0] - x, l[1] - y, l[2] - z), l]).sort((a, b) => a[0] - b[0]);
+    const lit = frame.uLamps.value;
+    const edge = near[lit.length]?.[0] ?? Infinity;
+    near.slice(0, lit.length).forEach(([far, [u, v, w, strength]], i) => lit[i].set(u, v, w, strength * clamp(4 * (1 - far / edge))));
+  }
+
   updateCamera() {
     const { camera } = this;
     camera.rotation.set(this.pitch, -this.yaw, 0, 'YXZ');
@@ -314,6 +324,7 @@ export class Viewer {
     this.blow(dt);
     this.updateCamera();
     this.updateLight();
+    this.lightLamps();
     this.air.castShadows(this.camera.position);
     this.ground.shared.uClearance.value = this.clearance;
     this.ground.paint.update(camera.position);

@@ -3,7 +3,7 @@
 // as the eye moves over them, and the land-cover map says what grows where.
 import { THREE, HEADER, unbounded, uniform } from './gpu.js';
 import { HEIGHT_GLSL } from './dem.js';
-import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
+import { CAMERA_GLSL, LAMP_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { BRACKEN_GLSL, PAINT_GLSL } from './ground.js';
 import { FERN, TUSSOCK } from './leaves.js';
 import { SHADOW_GLSL } from './shadows.js';
@@ -52,7 +52,7 @@ float swardHeight(int kind, vec2 xz, float canopy) {
 }
 `;
 
-const PLANT_FRAGMENT_HEAD = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LEAF_LIGHT_GLSL}${SHADOW_GLSL}
+const PLANT_FRAGMENT_HEAD = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LAMP_GLSL}${LEAF_LIGHT_GLSL}${SHADOW_GLSL}
 in vec3 vWorld, vNormal, vTone; in vec4 vCoord; // texture place and layer, shade
 uniform vec3 uCamera; uniform float uFrame, uWet;
 out vec4 o;
@@ -60,7 +60,7 @@ vec3 lit(vec3 albedo, vec3 n, float ao, float noise) {
   vec3 toEye = normalize(uCamera - vWorld);
   float sun = ridgeSun(vWorld.xz, 0.2) * cloudSun(vWorld);
   if (sun > 0.001) sun *= nearSun(vWorld, n, distance(uCamera, vWorld), noise);
-  return lightLeaf(albedo * (1.0 - 0.2 * uWet), n, toEye, sun, ao, vec2(0.25 + 0.6 * uWet, 0.55));
+  return lightLeaf(albedo * (1.0 - 0.2 * uWet), n, toEye, sun, ao, vec2(0.25 + 0.6 * uWet, 0.55)) + albedo * ao * lampLight(vWorld, n);
 }
 `;
 
@@ -228,7 +228,7 @@ export class Meadow {
   constructor(shared) {
     this.group = new THREE.Group();
     this.perRadian = uniform(1000);
-    const common = { ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWind', 'uGusts', 'uTime', 'uFrame', 'uWet', 'uLeaf'), uPerRadian: this.perRadian };
+    const common = { ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWind', 'uGusts', 'uTime', 'uFrame', 'uWet', 'uLeaf', 'uNightLights', 'uLamps'), uPerRadian: this.perRadian };
     const make = (vertexShader, fragmentShader, attributes, index, extra) => {
       const g = unbounded(new THREE.InstancedBufferGeometry());
       for (const [name, data, size] of attributes) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(data), size));

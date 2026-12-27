@@ -2,6 +2,8 @@
 // these uniform objects by reference, so setting a value once updates them all.
 import { THREE, uniform, vec2, vec3, vec4 } from './gpu.js';
 
+const LAMPS = 24;
+
 export const frame = {
   uViewProj: uniform(new THREE.Matrix4()), // camera-relative world to clip, jittered
   uInvViewProj: uniform(new THREE.Matrix4()),
@@ -19,6 +21,7 @@ export const frame = {
   uWet: uniform(0), // 0 dry, 1 soaked
   uLeaf: uniform(vec4(1, 0, 0, 0)), // deciduous leaf cover, autumn amount, spring freshness
   uNightLights: uniform(0), // radiance of a lit window
+  uLamps: uniform(Array.from({ length: LAMPS }, () => vec4())), // the nearest lamps out of doors, and how strong each is
   uCloudy: uniform(0), // share of the sky hidden by cloud
 };
 
@@ -78,5 +81,20 @@ vec3 skyLight(vec3 n) {
     + 0.858086 * (uSH[4] * n.x * n.y + uSH[5] * n.y * n.z + uSH[7] * n.x * n.z)
     + 0.247708 * uSH[6] * (3.0 * n.z * n.z - 1.0) + 0.429043 * uSH[8] * (n.x * n.x - n.y * n.y);
   return max(e, uSH[0] * 0.05) / PI;
+}
+`;
+
+export const LAMP_GLSL = /* glsl */ `
+uniform vec4 uLamps[${LAMPS}]; uniform float uNightLights;
+// What the lamps at the landmarks throw on the ground at night, as radiance per unit albedo.
+// Solid.lamplight does the same for what is built there.
+vec3 lampLight(vec3 at, vec3 n) {
+  float light = 0.0;
+  if (uNightLights > 0.002) for (int i = 0; i < ${LAMPS}; i++) {
+    vec3 d = uLamps[i].xyz - at;
+    float far = dot(d, d);
+    light += uLamps[i].w * max(0.0, 0.1 + 0.9 * dot(d, n) / sqrt(far + 1e-4)) / (far + 0.4);
+  }
+  return light * uNightLights * vec3(1.0, 0.60, 0.29);
 }
 `;

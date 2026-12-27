@@ -2,7 +2,7 @@
 // treetop heights for shading forest that is too far away to draw tree by tree.
 // Runs in the worker.
 import { gunzip } from './decode.js';
-import { APPLE_ROW, banks, nearLine, orchardRows, worldLine } from './ribbons.js';
+import { APPLE_ROW, nearLine, orchardRows, worldLine } from './ribbons.js';
 
 export const FORM = { dryGum: 0, tallGum: 1, openGum: 2, pine: 3, broadleaf: 4, poplar: 5, cypress: 6, shrub: 7, apple: 8, nut: 9, youngPine: 10, snowGum: 11, wattle: 12 };
 export const WOOD = 0.8; // metres: tree meshes store the radius of a limb as a share of this
@@ -35,7 +35,6 @@ const hash = (a, b) => {
 function orchardTrees(orchards, tiles) {
   const kinds = {
     apple: { form: FORM.apple, row: APPLE_ROW, along: 1.7, height: 3.4, ratio: 4 },
-    grape: { form: FORM.shrub, row: 3.0, along: 1.6, height: 1.8, ratio: 6 },
     nut: { form: FORM.nut, row: 8.5, along: 8.5, height: 8, ratio: 7 },
   };
   for (const o of orchards) {
@@ -53,12 +52,17 @@ function orchardTrees(orchards, tiles) {
   }
 }
 
-export async function unpackForest({ base, manifest, dem, features, cover, from }, part) {
+export async function unpackForest({ base, manifest, features, cover, from }, part) {
   const { cols, rows } = manifest.trees;
   const raster = new Uint8Array(RASTER.width * RASTER.height);
   const planted = new Map();
   orchardTrees(features.orchards, planted);
-  const ground = banks(features, dem);
+  const { plants, ground } = features.landmarks;
+  for (const [x, z, ...plant] of plants) {
+    const key = `${Math.floor((x + 5120) / 256)},${Math.floor((z + 7680) / 256)}`;
+    if (!planted.has(key)) planted.set(key, []);
+    planted.get(key).push([x, z, ...plant]);
+  }
   // Nothing grows through a road, a bridge or a house.
   const made = nearLine([
     ...[...features.roads, ...features.bridges].map((r) => [worldLine(r.p), r.w / 20]),
@@ -110,15 +114,16 @@ export async function unpackForest({ base, manifest, dem, features, cover, from 
     const tall = new Uint32Array(16); // how many of each tile's trees show from afar
     let i = 0;
     let o = 0;
-    const put = (x, z, h4, form, ratio, low) => {
+    const put = (x, z, h4, form, ratio, low, kept) => {
       const px = Math.min(65535, Math.max(0, Math.round((x - PACK.x0) * PACK.xs)));
       const pz = Math.min(65535, Math.max(0, Math.round((z - PACK.z0) * PACK.zs)));
       const wx = px / PACK.xs + PACK.x0;
       const wz = pz / PACK.zs + PACK.z0;
-      const { y, off, half } = ground(wx, wz);
+      const { y, off, half, yard } = ground(wx, wz);
       if (off < 0.5 && half >= 1.5) return;
-      const m = made(wx, wz);
+      const m = !kept && made(wx, wz);
       if (m && (low || m.d < m.half + 0.2)) return;
+      if (yard && !kept && (low || yard.clear || h4 < 14)) return;
       const crown = (0.05 + 0.05 * ratio) * h4 * 0.25;
       const deck = h4 < 36 && decks(wx, wz);
       if (deck && deck.d < deck.half + 1.4 * crown) return; // or its leaves would come up through the bridge
@@ -159,7 +164,7 @@ export async function unpackForest({ base, manifest, dem, features, cover, from 
           else hidden.push(plant);
         }
       }
-      for (const [x, z, h, form, ratio] of extra[t]) put(x, z, Math.round(h * 4), form, ratio);
+      for (const [x, z, h, form, ratio, kept] of extra[t]) put(x, z, Math.round(h * 4), form, ratio, false, kept);
       tall[t] = o - starts[t];
       for (const plant of hidden) put(...plant);
     }

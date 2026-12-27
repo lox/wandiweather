@@ -3,8 +3,8 @@
     uv run --python 3.13 --with-requirements tools/valley/requirements.txt \\
         python -I tools/valley/build.py [step ...]
 
-Steps: terrain colour wide cover features trees textures heavens. Downloads are cached
-in ~/geo/cache, so a rebuild only repeats the processing.
+Steps: terrain colour wide cover features trees textures signs heavens. Downloads are
+cached in ~/geo/cache, so a rebuild only repeats the processing.
 """
 import datetime
 import functools
@@ -79,12 +79,23 @@ def core_layers():
     return stats, bins, latest, latest_id
 
 
-def classes():
+def classes(today=True):
+    """What grows where, as it is kept today or as the canopy survey found it."""
     import landcover
     import vectors
 
     stats, bins, latest, _ = core_layers()
-    return landcover.classify(CORE, bins, latest, dem_core(), stats[0], stats[1], vectors.osm(CORE))
+    kinds, aux = landcover.classify(CORE, bins, latest, dem_core(), stats[0], stats[1], vectors.osm(CORE))
+    if today:
+        mown = (kinds == landcover.GRASS) & vectors.raster_mask(vectors.mown(vectors.osm(CORE)), CORE)
+        kinds[mown | lawns(CORE) | vectors.raster_mask(vectors.GROUNDS, CORE)] = landcover.GARDEN
+    return kinds, aux
+
+
+def lawns(grid):
+    import vectors
+
+    return vectors.raster_mask(vectors.lawns(vectors.osm(CORE)), grid)
 
 
 @functools.cache
@@ -156,9 +167,10 @@ def step_cover():
     stats, *_ = core_layers()
     kinds, _ = classes()
     kinds[(kinds == lc.SOIL) & roofs()] = lc.GRASS  # a roof, bright and bare, passes for soil
+    grown = ~lawns(CORE)
     # Half-metre canopy tops and sixteenths of cover: finer steps only store survey noise.
-    top = np.clip(np.round(stats[2] * 2), 0, 255)
-    cover = np.round(stats[1] * 15)
+    top = np.clip(np.round(stats[2] * 2), 0, 255) * grown
+    cover = np.round(stats[1] * 15) * grown
     pack.bytes_delta("cover.bin.gz", [kinds, top, cover])
     return {"cover": {**CORE.meta(), "file": "cover.bin.gz", "classes": lc.NAMES}}
 
@@ -167,7 +179,7 @@ def step_features():
     import features
 
     _, _, latest, _ = core_layers()
-    kinds, _ = classes()
+    kinds, _ = classes(today=False)  # mowing a park changes no fence
     data = features.build(CORE, dem_core(), kinds, latest)
     pack.write("features.json.gz", json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode())
     return {"features": "features.json.gz"}
@@ -183,7 +195,7 @@ def step_trees():
     from scipy.ndimage import distance_transform_edt, label
     from shapely.geometry import LineString, shape
 
-    kinds, aux = classes()
+    kinds, aux = classes(today=False)
     stats, _, latest, latest_id = core_layers()
     age = canopy.age(CORE, datetime.date.fromisoformat(latest_id.split("_")[2]))
     elements = vectors.osm(CORE)
@@ -202,6 +214,8 @@ def step_trees():
     cells, height, crown, openness, distinct = trees.detect(chm, kinds, rng, skip)
     del chm
     form, grown, radius = trees.species(cells, height, crown, openness, kinds, aux, dem_core(), road_distance, age, rng)
+    standing = ~lawns(FINE)[cells[:, 0], cells[:, 1]]  # felled last, so that no other tree moves
+    cells, form, grown, radius, distinct = (a[standing] for a in (cells, form, grown, radius, distinct))
 
     # Plantation that was bare or knee-high in the survey and is closed canopy now.
     young = (kinds == lc.PINE) & (stats[0] < 3)
@@ -235,6 +249,7 @@ def step_trees():
     grown = np.concatenate([grown, yh])
     form = np.concatenate([form, np.full(len(yc), trees.YOUNG_PINE, np.uint8)])
     radius = np.concatenate([radius, 0.24 * yh + 0.3])
+    distinct = int(distinct.sum())
     print(f"  {len(cells)} trees: {distinct} distinct crowns, {len(cells) - distinct - len(yc)} infill, {len(yc)} regrowth pines")
     counts = {trees.NAMES[k]: int(n) for k, n in enumerate(np.bincount(form, minlength=12))}
     print("  ", counts)
@@ -253,7 +268,7 @@ def step_trees():
             body = b"".join(p.astype(np.uint8).tobytes() for p in (cells[sel, 1] % 256, cells[sel, 0] % 256, h8[sel], form[sel] | ratio[sel] << 4))
             pack.write(f"trees/{by}-{bx}.bin.gz", n + body)
     return {"trees": {"block": 1024, "tile": 256, "x0": FINE.x0, "y1": FINE.y1, "cols": FINE.width // 1024, "rows": -(-FINE.height // 1024),
-                      "forms": trees.NAMES, "count": int(len(cells)), "distinct": int(distinct)}}
+                      "forms": trees.NAMES, "count": int(len(cells)), "distinct": distinct}}
 
 
 def step_heavens():
@@ -277,7 +292,13 @@ def step_textures():
     return textures.step()
 
 
-STEPS = {"terrain": step_terrain, "colour": step_colour, "wide": step_far_colour, "cover": step_cover, "features": step_features, "trees": step_trees, "textures": step_textures, "heavens": step_heavens}
+def step_signs():
+    import signs
+
+    return signs.step()
+
+
+STEPS = {"terrain": step_terrain, "colour": step_colour, "wide": step_far_colour, "cover": step_cover, "features": step_features, "trees": step_trees, "textures": step_textures, "signs": step_signs, "heavens": step_heavens}
 
 
 def main(names):

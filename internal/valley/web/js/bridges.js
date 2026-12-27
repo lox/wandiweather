@@ -317,7 +317,7 @@ function gate(m, { at, turn }, middle, floor, low) {
 
 // Barrel tiles from an eave to the line above it. eaveAt and topAt give the two
 // edges for a distance along the eave, which runs from -reach to reach.
-function tiles(m, reach, eaveAt, topAt, up, along) {
+export function tiles(m, reach, eaveAt, topAt, up, along) {
   const period = 0.155;
   const height = 0.033;
   const k = (2 * Math.PI) / period;

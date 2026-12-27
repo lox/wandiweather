@@ -5,7 +5,7 @@ import { buildBridges } from './bridges.js';
 import { decodeLine } from './decode.js';
 import { earcut } from './earcut.js';
 import { random } from './grow.js';
-import { APPLE_ROW, banks, creekLevel, creekSpeed, orchardRows, sideways, worldLine } from './ribbons.js';
+import { APPLE_ROW, creekLevel, creekSpeed, orchardRows, sideways, worldLine } from './ribbons.js';
 import { MATERIAL, Solid, STEEL, TIMBER, skin } from './solid.js';
 
 const BLOCK = 1024;
@@ -271,11 +271,11 @@ export function buildStructures(features, dem) {
     for (let i = 0; i < n; i++) cables.push(...at(i / n), ...at((i + 1) / n), width);
   };
 
-  const footprints = [];
-  for (const b of features.buildings) building(block(b.r[0][0] / 10, -b.r[0][1] / 10), b, dem, b.n >= 0 ? features.names[b.n] : '', footprints);
+  const { made, solids, footprints, decks, stones, lamps, ground: bank } = features.landmarks;
+  for (const s of stones) tile(s[0], s[2]).stones.push(...s);
+  for (const b of features.buildings) if (!made.has(b)) building(block(b.r[0][0] / 10, -b.r[0][1] / 10), b, dem, b.n >= 0 ? features.names[b.n] : '', footprints);
 
   // Property boundaries. Out of town they are post and wire; in it, a mix.
-  const bank = banks(features, dem);
   const post = (p, kind, h) => tile(p[0], p[2]).posts.push(p[0], p[1], p[2], kind + Math.min(0.99, h / 10));
   const wire = (a, b, kind) => tile(a[0], a[2]).wires.push(...a, ...b, kind);
   features.fences.forEach((f, id) => {
@@ -285,7 +285,7 @@ export function buildStructures(features, dem) {
       const colour = [0.21 + 0.1 * style, 0.18 + 0.08 * style, 0.145 + 0.05 * style];
       let along = 0;
       run(line, 2.4, dem, (p, last) => {
-        if (!last) return;
+        if (!last || bank((p[0] + last[0]) / 2, (p[2] + last[2]) / 2).yard) return;
         const l = Math.hypot(p[0] - last[0], p[2] - last[2]);
         const n = [(p[2] - last[2]) / l, 0, -(p[0] - last[0]) / l];
         const s = skin(MATERIAL.palings, colour, { span: [l, 1.55] });
@@ -296,8 +296,8 @@ export function buildStructures(features, dem) {
     }
     let from = null;
     run(line, 4, dem, (p, last, i, corner) => {
-      const { y, off, half } = bank(p[0], p[2]);
-      if (off < 0.8 && half >= 1.5) {
+      const { y, off, half, yard } = bank(p[0], p[2]);
+      if (yard || (off < 0.8 && half >= 1.5)) {
         from = null;
         return;
       }
@@ -387,16 +387,17 @@ export function buildStructures(features, dem) {
     }
   }
 
-  const { decks, cables: hung } = buildBridges(features, bank, block);
-  cables.push(...hung);
+  const spans = buildBridges(features, bank, block);
+  cables.push(...spans.cables);
 
   return {
-    solids: [...blocks].map(([key, m]) => ({ key: key.split(',').map((v) => (Number(v) + 0.5) * BLOCK), ...m.arrays() })),
+    solids: [...[...blocks.values()].map((m) => ({ reach: 9000, ...m.arrays() })), ...solids],
     tiles: [...tiles].map(([key, t]) => ({ key: key.split(',').map((v) => (Number(v) + 0.5) * TILE), posts: new Float32Array(t.posts), wires: new Float32Array(t.wires), stones: new Float32Array(t.stones) })),
     cables: new Float32Array(cables),
     water: buildWater(features),
     footprints: new Float32Array(footprints),
-    decks: new Float32Array(decks),
+    decks: new Float32Array([...decks, ...spans.decks]),
+    lamps,
   };
 }
 
