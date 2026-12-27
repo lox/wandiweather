@@ -88,7 +88,9 @@ export class Weather {
     this.seen = seen;
     this.due = due;
     this.lights = readings.filter((r) => r.sun != null);
-    this.damp = this.soak([...readings.map((r) => r.ms), ...hours.map((h) => h.ms).filter((ms) => ms > this.last)]);
+    // Ten minutes apart from the last reading on, or rain due in an hour would wet the ground now.
+    const ahead = hours.flatMap((h) => [0, 10, 20, 30, 40, 50].map((m) => h.ms + m * MINUTE));
+    this.damp = this.soak([...readings.map((r) => r.ms), ...ahead.filter((ms) => ms > this.last)]);
   }
 
   // How wet the ground is through time: 1 mm soaks it, and it dries in hours.

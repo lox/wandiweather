@@ -251,7 +251,8 @@ vec3 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float 
     float nh = max(dot(n, h), 0.0), nv = max(dot(n, toEye), 0.02), k = nh * nh * (a * a - 1.0) + 1.0;
     float f = 0.02 + 0.98 * pow(1.0 - max(dot(h, toEye), 0.0), 5.0), fv = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
     float d = a * a / (PI * k * k);
-    L += uSunLight * sun * nl * min(d * f * 0.25 / max(nl * nv, 0.05), 40.0) + skyLight(reflect(-toEye, n)) * fv * open * gloss;
+    // The Sun's glint comes in with the wet. Ground that has all but dried must not show pale puddles.
+    L += uSunLight * sun * nl * min(d * f * 0.25 / max(nl * nv, 0.05), 40.0) * smoothstep(0.0, 0.3, gloss) + skyLight(reflect(-toEye, n)) * fv * open * gloss;
   }
   return L;
 }
@@ -424,10 +425,11 @@ void main() {
           gloss = max(gloss, uWet * (0.55 * kind.r + 0.35 * kind.g + 0.4 * kind.b));
         }
       }
-      // Rain darkens and seals; hollows hold water.
-      float soak = uWet * mix(0.55, 0.32, clamp(turf, 0.0, 1.0));
-      made *= 1.0 - soak;
-      float puddle = uWet * smoothstep(0.62, 0.7, fbm(xz * 0.7 + 3.0)) * smoothstep(0.985, 0.998, nGround.y) * (1.0 - kept);
+      // Rain darkens and seals; hollows hold water, and dry from their edges in.
+      float shore = mix(0.86, 0.62, uWet);
+      float puddle = smoothstep(0.0, 0.05, uWet) * smoothstep(shore, shore + mix(0.015, 0.08, uWet), fbm(xz * 0.7 + 3.0)) * smoothstep(0.985, 0.998, nGround.y) * (1.0 - kept);
+      puddle = puddle > noise ? 1.0 : 0.0; // smooth right to its edge, or a half-wet rim would catch the Sun
+      made *= 1.0 - max(uWet, puddle) * mix(0.55, 0.32, clamp(turf, 0.0, 1.0));
       gloss = max(gloss, puddle);
       shift *= 1.0 - puddle;
       if (water > 0.0) { made *= mix(1.0, 0.5, smoothstep(0.0, 0.12, water)); gloss = max(gloss, 0.6); }
