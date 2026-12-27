@@ -329,7 +329,7 @@ export function rotunda(at) {
     for (const t of [0.68, 0.38]) lit.tube([[-R * t * sin, roof(R * t) - 0.08, R * t * cos], [R * t * sin, roof(R * t) - 0.08, R * t * cos]], 0.05, orange, 6);
     if (k) balustrade(s, [-half + 0.1, 0, z], [half - 0.1, 0, z], rails);
     festoon(s, [-half, 2.24, z - 0.12], [half, 2.24, z - 0.12], 0.05, 0.56, 0.5);
-    if (k % 4 === 0) s.floor([0, 0, -z], [0, 0, z], 2.8); // three strips crossing cover it all
+    if (k < n / 2) s.floor([0, 0, -z], [0, 0, z], half); // strips from side to side cover it all
   }
   p.turned(0, 0, [[crown + 0.08, peak - 0.02], [0.1, peak + 0.26]], iron(0.3, 0.3, 0.29, { seed: 200 }), n);
   p.turned(0, 0, [[0.115, peak + 0.2], [0.115, peak + 0.33], [0.095, peak + 0.34], [0.09, peak + 0.44], [0.07, peak + 0.45], [0.065, peak + 0.54], [0.04, peak + 0.55], [0.03, peak + 0.62], [0.001, peak + 0.63]], paint(0.20, 0.045, 0.022), 10);

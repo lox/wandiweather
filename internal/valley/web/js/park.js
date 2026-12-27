@@ -95,7 +95,7 @@ export function bandstand(at) {
     for (const way of [-1, 1]) s.bar([-way * half, top - 0.16, z + way * 0.02], [way * half, top - 0.78, z + way * 0.02], 0.035, 0.075, RAIL, [0, 0, 1]);
     s.face([[-half, 0, z], [half, 0, z], [0, 0, 0]], DECK, { ao: [0.75, 0.75, 0.6] });
     s.box([-half, -0.18, z - 0.03], [half, -0.01, z + 0.05], OLD);
-    if (k % 2 === 0 && k < n / 2) s.floor([0, 0, -z], [0, 0, z], 1.6);
+    if (k < n / 2) s.floor([0, 0, -z], [0, 0, z], half);
     if (k === 0) continue;
     s.box([-half, -1.1, z - 0.02], [half, waist, z + 0.02], CLAD);
     s.box([-half, waist, z - 0.07], [half, waist + 0.05, z + 0.06], RAIL);

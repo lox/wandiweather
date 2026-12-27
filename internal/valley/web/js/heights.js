@@ -173,7 +173,8 @@ export function cairn(at) {
     const [u, v] = edge[(i + 1) % edge.length];
     p.face([[u * 0.96, -0.6, v * 0.96], [x * 0.96, -0.6, z * 0.96], [x, 0, z], [u, 0, v]], old, { ao: [0.4, 0.4, 0.9, 0.9] });
   });
-  p.floor([-1.1, 0, 0], [2.1, 0, 0], 1.05);
+  p.floor([-0.83, 0, 0], [1.87, 0, 0], 0.75);
+  p.floor([0.52, 0, -0.8], [0.52, 0, 0.8], 1.2);
   const [r, high, slope] = [0.54, 1.08, 0.12];
   const round = (far, y, t) => [far * Math.sin(t), y, far * Math.cos(t)];
   const mortar = skin(MATERIAL.concrete, [0.23, 0.185, 0.13]);
