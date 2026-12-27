@@ -110,12 +110,14 @@ test('low direct sunlight warms the air and surfaces together, leaving noon, ove
   for (const colour of [light(60), light(10, 1), light(-15), light(10, 0, false)]) assert.deepEqual(colour.toArray(), [1, 1, 1]);
 });
 
-test('the last gaps in an overcast deck close gradually without leaking direct light', () => {
+test('cloud and contact shadows follow the same direct beam until the last cloud gaps close', () => {
   const air = atmosphere();
   const state = weather();
   const light = (cover) => {
     air.setWeather({ ...state, cover, high: 0 });
-    return air.shade.uniforms.uDirect.value;
+    const beam = air.shade.uniforms.uDirect.value;
+    assert.equal(air.march.uniforms.uDirect?.value, beam, `contact shadows at ${cover * 100}% cover`);
+    return beam;
   };
   assert.equal(light(0), 1);
   assert.ok(light(0.9) > light(0.95));

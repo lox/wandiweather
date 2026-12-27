@@ -256,7 +256,7 @@ export const SURFACE_GLSL = /* glsl */ `
 vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss, float wet, vec3 extra) {
   float nl = max(dot(n, uSunDir), 0.0);
   vec3 direct = uSunLight * nl * sun / PI, sky = skyLight(n) * open;
-  vec3 L = albedo * (direct + sky);
+  vec3 L = albedo * (direct + sky), sunGlint = vec3(0.0);
   // The Sun glints on anything that shines when dry, but only comes in slowly with the wet: ground
   // that has all but dried must not show pale puddles.
   float glint = smoothstep(0.0, 0.3, max(10.0 * gloss, wet));
@@ -267,9 +267,10 @@ vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float 
     float nh = max(dot(n, h), 0.0), nv = max(dot(n, toEye), 0.02), k = nh * nh * (a * a - 1.0) + 1.0;
     float f = 0.02 + 0.98 * pow(1.0 - max(dot(h, toEye), 0.0), 5.0), fv = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
     float d = a * a / (PI * k * k);
-    L += uSunLight * sun * nl * min(d * f * 0.25 / max(nl * nv, 0.05), 40.0) * glint + skyLight(reflect(-toEye, n)) * fv * open * gloss;
+    sunGlint = uSunLight * sun * nl * min(d * f * 0.25 / max(nl * nv, 0.05), 40.0) * glint;
+    L += sunGlint + skyLight(reflect(-toEye, n)) * fv * open * gloss;
   }
-  return contactLight(L + extra, albedo * sky, albedo * direct);
+  return contactLight(L + extra, albedo * sky, albedo * direct + sunGlint);
 }
 `;
 

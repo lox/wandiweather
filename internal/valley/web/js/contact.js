@@ -46,7 +46,9 @@ float blocked(ivec2 at, vec3 p, vec3 eye, vec3 n, vec2 axis, vec2 normal, float 
 // shadow maps. Only a thin layer behind a visible surface can block light.
 float contactSun(vec3 p, vec3 n, float pixel, float jitter) {
   float facing = dot(n, uSunDir);
-  if (facing <= 0.0 || uSunDir.y <= 0.0 || uCloudy >= 0.999) return 0.0;
+  // The receiver already accounts for cloud shade. Skip the ray only
+  // when no direct beam can reach it, even through a gap in the clouds.
+  if (facing <= 0.0 || uSunDir.y <= 0.0 || uDirect <= 0.0) return 0.0;
   vec4 start = uViewProj * vec4(p + n * (pixel + 0.003), 1.0);
   vec4 toward = uViewProj * vec4(uSunDir, 0.0);
   float hit = 0.0;

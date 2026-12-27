@@ -53,6 +53,7 @@ const CLOUD_GLSL = /* glsl */ `
 uniform highp sampler3D uCloudNoise;
 uniform vec4 uCloud; // threshold, base (m), thickness (m), heaped 0..1
 uniform vec4 uCloudDrift; // x, z the pattern has moved, extinction per metre, high thin cloud
+uniform float uDirect; // direct beam through a gap in the clouds
 // Cloud in a cubic metre at world p, where y is height above the sea.
 float cloudAt(vec3 p, float detail) {
   float h = (p.y - uCloud.y) / uCloud.z;
@@ -79,7 +80,6 @@ float cloudAt(vec3 p, float detail) {
 const SHADE_FILL = /* glsl */ `
 uniform vec4 uCloudSheet;
 uniform vec3 uSunDir;
-uniform float uDirect;
 out vec4 o;
 void main() {
   vec2 xz = uCloudSheet.xy + vUv / uCloudSheet.z;
@@ -375,11 +375,11 @@ export class Air {
     }
     fill.dispose();
 
-    this.cloud = { uCloudNoise: uniform(t), uCloud: uniform(vec4(1, 2000, 800, 1)), uCloudDrift: uniform(vec4(0, 0, 0.03, 0)) };
+    this.cloud = { uCloudNoise: uniform(t), uCloud: uniform(vec4(1, 2000, 800, 1)), uCloudDrift: uniform(vec4(0, 0, 0.03, 0)), uDirect: uniform(1) };
     this.shadeMap = target(SHADE.size, SHADE.size, { type: THREE.UnsignedByteType });
     this.shared = shared; // uCloudShade and uCloudSheet, which every lit material holds
     shared.uCloudShade.value = this.shadeMap.texture;
-    this.shade = pass({ fragment: CLOUD_GLSL + SHADE_FILL, uniforms: { ...this.cloud, uCloudSheet: shared.uCloudSheet, uDirect: uniform(1), ...pick('uSunDir') } });
+    this.shade = pass({ fragment: CLOUD_GLSL + SHADE_FILL, uniforms: { ...this.cloud, uCloudSheet: shared.uCloudSheet, ...pick('uSunDir') } });
 
     this.floor = floor;
     const { data, size } = floor;
@@ -428,7 +428,7 @@ ${MARCH}`,
     this.cloud.uCloudDrift.value.z = density;
     this.cloud.uCloudDrift.value.w = high;
     // Even thin ice cloud dims the beam. Close the last gaps in a full deck.
-    this.shade.uniforms.uDirect.value = (1 - 0.35 * high) * smoothstep(1, 0.88, cover);
+    this.cloud.uDirect.value = (1 - 0.35 * high) * smoothstep(1, 0.88, cover);
     this.fog.value.set(fog, fogDepth, fogTop, creekMist);
     // Rain dims the view: about 6 km through 5 mm an hour.
     this.rain.value = rain > 0 ? 0.00024 * rain ** 0.63 : 0;
