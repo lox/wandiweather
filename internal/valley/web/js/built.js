@@ -223,10 +223,9 @@ void main() {
   albedo *= 1.0 - 0.35 * uWet * (material == 0 || material == 3 ? 0.3 : 1.0);
   // What reaches the underside of a thing has come off walls and paths as well as grass.
   vec3 under = skyLight(n); albedo *= mix(vec3(1.0), dot(under, vec3(0.3, 0.5, 0.2)) / max(under, vec3(1e-6)), 0.6 * max(-n.y, 0.0));
-  gloss = max(gloss, uWet * 0.45 * max(n.y, 0.0));
   glow += albedo * vec3(1.0, 0.60, 0.29) * uNightLights * vLamp;
   if (cloth) glow += albedo * 0.4 * (uSunLight / PI * max(-dot(n, uSunDir), 0.0) * sun + skyLight(-n)); // light comes through cloth
-  o = vec4(lightSurface(albedo, n, toEye, sun, ao, gloss) + albedo * dapple + glow, 1.0);
+  o = vec4(lightSurface(albedo, n, toEye, sun, ao, gloss, uWet * 0.45 * max(n.y, 0.0)) + albedo * dapple + glow, 1.0);
 }`;
 
 const THIN_COMMON = /* glsl */ `

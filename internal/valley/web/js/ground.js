@@ -240,19 +240,22 @@ void mapAt(vec2 xz, out vec3 colour, out vec3 normal, out float inCore) {
 }
 `;
 
-// Direct and sky light on a surface, with a damp sheen when it is wet.
+// Direct and sky light on a surface. gloss is the sheen it has when dry, and wet the sheen water gives it.
 export const SURFACE_GLSL = /* glsl */ `
-vec3 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss) {
+vec3 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss, float wet) {
   float nl = max(dot(n, uSunDir), 0.0);
   vec3 L = albedo * (uSunLight * nl * sun / PI + skyLight(n) * open);
+  // The Sun glints on anything that shines when dry, but only comes in slowly with the wet: ground
+  // that has all but dried must not show pale puddles.
+  float glint = smoothstep(0.0, 0.3, max(10.0 * gloss, wet));
+  gloss = max(gloss, wet);
   if (gloss > 0.01) {
     float a = mix(0.7, 0.08, gloss); a *= a;
     vec3 h = normalize(toEye + uSunDir);
     float nh = max(dot(n, h), 0.0), nv = max(dot(n, toEye), 0.02), k = nh * nh * (a * a - 1.0) + 1.0;
     float f = 0.02 + 0.98 * pow(1.0 - max(dot(h, toEye), 0.0), 5.0), fv = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
     float d = a * a / (PI * k * k);
-    // The Sun's glint comes in with the wet. Ground that has all but dried must not show pale puddles.
-    L += uSunLight * sun * nl * min(d * f * 0.25 / max(nl * nv, 0.05), 40.0) * smoothstep(0.0, 0.3, gloss) + skyLight(reflect(-toEye, n)) * fv * open * gloss;
+    L += uSunLight * sun * nl * min(d * f * 0.25 / max(nl * nv, 0.05), 40.0) * glint + skyLight(reflect(-toEye, n)) * fv * open * gloss;
   }
   return L;
 }
@@ -446,7 +449,7 @@ void main() {
       float near = nearSun(vWorld, n, eye, noise);
       s *= near < 1.0 || eye < uNearReach ? near : canopySun(xz, 0.3, slope, noise);
     }
-    L = lightSurface(colour, nGround, toEye, s, open, gloss) + colour * (dapple + lampLight(vWorld, nGround));
+    L = lightSurface(colour, nGround, toEye, s, open, 0.0, gloss) + colour * (dapple + lampLight(vWorld, nGround));
   }
   if (shell > 0.0) {
     // Forest beyond the last drawn tree: crowns shaded from the same survey.
