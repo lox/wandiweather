@@ -87,18 +87,40 @@ export class Stones {
       const g = unbounded(new THREE.InstancedBufferGeometry());
       g.setAttribute('position', position);
       g.setIndex(index);
-      const b = new THREE.InstancedInterleavedBuffer(stones, 6);
+      const b = new THREE.InstancedInterleavedBuffer(new Float32Array(stones.length), 6).setUsage(THREE.DynamicDrawUsage);
       g.setAttribute('stone', new THREE.InterleavedBufferAttribute(b, 4, 0));
       g.setAttribute('more', new THREE.InterleavedBufferAttribute(b, 2, 4));
-      g.instanceCount = stones.length / 6;
       const mesh = new THREE.Mesh(g, material);
       mesh.frustumCulled = false;
       this.group.add(mesh);
-      return { x, z, mesh };
+      return { x, z, mesh, stones, buffer: b };
     });
   }
 
-  select(eye, clearance) {
-    for (const { x, z, mesh } of this.tiles) mesh.visible = Math.hypot(Math.max(0, Math.abs(x - eye.x) - 128), Math.max(0, Math.abs(z - eye.z) - 128), clearance) < REACH;
+  select(eye, clearance, frustum, perRadian) {
+    const ball = new THREE.Sphere();
+    // Allow a pixel for temporal jitter and a centimetre for curvature and rounding.
+    const margin = REACH / perRadian + 0.01;
+    for (const { x, z, mesh, stones, buffer } of this.tiles) {
+      mesh.visible = false;
+      const dx = Math.max(0, Math.abs(x - eye.x) - 128);
+      const dz = Math.max(0, Math.abs(z - eye.z) - 128);
+      if (dx * dx + dz * dz + clearance * clearance >= REACH * REACH) continue;
+      let used = 0;
+      for (let i = 0; i < stones.length; i += 6) {
+        ball.center.fromArray(stones, i).sub(eye);
+        if (ball.center.lengthSq() > (REACH + 0.01) ** 2) continue;
+        // The four bumps in the vertex shader add at most 0.36 to the unit radius.
+        ball.radius = stones[i + 3] * 1.36 + margin;
+        if (!frustum.intersectsSphere(ball)) continue;
+        for (let j = 0; j < 6; j++) buffer.array[used++] = stones[i + j];
+      }
+      if (!used) continue;
+      mesh.visible = true;
+      mesh.geometry.instanceCount = used / 6;
+      buffer.clearUpdateRanges();
+      buffer.addUpdateRange(0, used);
+      buffer.needsUpdate = true;
+    }
   }
 }

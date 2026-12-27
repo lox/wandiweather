@@ -142,6 +142,7 @@ export class Viewer {
       this.trees.addBlock(block);
       if (block.raster) this.ground.setCanopy(block.raster);
       this.near.forget();
+      this.selection = null;
     }).finally(() => this.worker.terminate());
     this.resize();
     addEventListener('resize', () => this.resize());
@@ -172,6 +173,7 @@ export class Viewer {
     depth.minFilter = depth.magFilter = THREE.NearestFilter;
     this.buffer.depthTexture = depth;
     this.air.resize(this.size);
+    this.selection = null;
     this.post.reset = true;
   }
 
@@ -312,7 +314,23 @@ export class Viewer {
     frame.uCamera.value.copy(camera.position);
     const p = camera.projectionMatrix.elements;
     frame.uDepthParams.value.set(p[10], p[14], this.reversed ? 1 : 2, this.reversed ? 0 : -1);
-    this.frustum = new THREE.Frustum().setFromProjectionMatrix(this.viewProj, THREE.WebGLCoordinateSystem, this.reversed);
+  }
+
+  // Visibility uses the unjittered camera. Lighting, shadows and wind still
+  // change on every frame, even when the same geometry stays in view.
+  selectScene() {
+    const { camera, viewProj, clearance, selection } = this;
+    const eye = camera.position;
+    if (selection && selection.eye.equals(eye) && selection.view.equals(viewProj)) return;
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(viewProj, THREE.WebGLCoordinateSystem, this.reversed);
+    const perRadian = this.size.y / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    this.lightLamps();
+    this.terrain.select(eye, clearance, frustum);
+    this.trees.select(eye, frustum);
+    this.built.select(eye, frustum, clearance, perRadian);
+    this.stones.select(eye, clearance, frustum, perRadian);
+    this.meadow.select(clearance, perRadian, viewProj, this.size.x);
+    this.selection = { eye: eye.clone(), view: viewProj };
   }
 
   render(dt = 1 / 60) {
@@ -325,18 +343,12 @@ export class Viewer {
     this.blow(dt);
     this.updateCamera();
     this.updateLight();
-    this.lightLamps();
     this.air.castShadows(this.camera.position);
     this.ground.shared.uClearance.value = this.clearance;
     this.ground.paint.update(camera.position);
     if (this.clearance < 30) this.ground.paint.readLift(camera.position.x, camera.position.z);
-    this.terrain.select(camera.position, this.clearance, this.frustum);
     this.near.update(camera.position, camera.getWorldDirection(vec3()), (x, z) => this.dem.at(x, z), this.clearance, frame.uSunDir.value.toArray(), (c) => { this.trees.cast(c); this.built.cast(c); }, 4);
-    this.trees.select(camera.position, this.frustum);
-    const perRadian = this.size.y / (2 * Math.tan((camera.fov * Math.PI) / 360));
-    this.built.select(camera.position, this.frustum, this.clearance, perRadian);
-    this.stones.select(camera.position, this.clearance);
-    this.meadow.select(this.clearance, perRadian);
+    this.selectScene();
     this.sky.uniforms.uPixel.value = Math.max(1, this.size.y / 1080);
     renderer.setRenderTarget(this.buffer);
     renderer.autoClear = false;

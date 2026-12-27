@@ -9,14 +9,18 @@ import { FERN, TUSSOCK } from './leaves.js';
 import { SHADOW_GLSL } from './shadows.js';
 import { LEAF_LIGHT_GLSL, WIND_GLSL } from './trees.js';
 
+const STRIP = 16; // cells drawn together in a row, preserving the original draw order
+
 // Cover classes: 1 grass, 2 garden, 3 orchard, 4 vineyard, 5 soil, 6 clearfell, 7 pine,
 // 8 dry forest, 9 damp forest, 10 riparian, 11 exotic, 12 shrub, 13 water, 14 built.
 const SPOT_GLSL = /* glsl */ `
+in float stripStart;
 uniform sampler2D uGroundMap, uAlbedo, uNormalCore;
 uniform int uCount; uniform float uCell, uReach;
 struct Spot { vec3 at; vec3 r; vec3 tone; vec3 up; int kind; float canopy; float eye; float fade; };
 bool spot(out Spot s) {
-  ivec2 id = ivec2(gl_InstanceID % uCount, gl_InstanceID / uCount), cell = ivec2(floor(uCamera.xz / uCell)) + id - uCount / 2;
+  int index = int(stripStart) + gl_InstanceID % ${STRIP};
+  ivec2 id = ivec2(index % uCount, index / uCount), cell = ivec2(floor(uCamera.xz / uCell)) + id - uCount / 2;
   s.r = hash23(cell);
   vec2 xz = (vec2(cell) + s.r.xy) * uCell, uv = (xz - vec2(-5120.0, -7680.0)) / vec2(10240.0, 17920.0);
   if (any(lessThan(uv, vec2(0.002))) || any(greaterThan(uv, vec2(0.998)))) return false;
@@ -288,7 +292,12 @@ export class Meadow {
       uniforms.uCell.value = cell;
       uniforms.uReach.value = reach;
       uniforms.uCount.value = count;
-      mesh.geometry.instanceCount = count * count;
+      // The first call is at full detail, so this holds every smaller grid too.
+      if (!mesh.geometry.hasAttribute('stripStart')) {
+        const capacity = Math.ceil(count * count / STRIP);
+        const starts = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1, false, STRIP);
+        mesh.geometry.setAttribute('stripStart', starts.setUsage(THREE.DynamicDrawUsage));
+      }
     };
     set(this.close, 0.115 / Math.sqrt(detail), 5 * Math.sqrt(detail));
     set(this.blades, 0.2 / Math.sqrt(detail), 11 * Math.sqrt(detail));
@@ -300,7 +309,7 @@ export class Meadow {
     this.beyond.value = 24 * Math.sqrt(detail);
   }
 
-  select(clearance, perRadian) {
+  select(clearance, perRadian, view, width) {
     this.perRadian.value = perRadian;
     this.close.mesh.visible = clearance < 4;
     this.blades.mesh.visible = clearance < 9;
@@ -308,5 +317,45 @@ export class Meadow {
     this.sward.mesh.visible = clearance < 60;
     this.ferns.mesh.visible = clearance < 30;
     this.wood.mesh.visible = clearance < 20;
+    for (const mesh of this.group.children) {
+      if (mesh.visible) selectStrips(mesh, view.elements, width);
+    }
   }
+}
+
+// Skip a strip only when every cell would fail spot()'s distance or view test.
+// Expand by a cell for the eye's position within it and a pixel for camera jitter.
+function selectStrips({ geometry, material }, m, width) {
+  const { uCount, uCell, uReach } = material.uniforms;
+  const count = uCount.value, cell = uCell.value;
+  const half = (STRIP / 2 + 1) * cell;
+  const radius = Math.hypot(half, cell);
+  const reach2 = (uReach.value + radius) ** 2;
+  const close2 = (3 + radius) ** 2;
+  const padX = half * Math.abs(m[0]) + cell * Math.abs(m[8]);
+  const padW = half * Math.abs(m[3]) + cell * Math.abs(m[11]);
+  const starts = geometry.attributes.stripStart;
+  let n = 0;
+  const cells = count * count;
+  for (let start = 0; start < cells; start += STRIP) {
+    const col = start % count;
+    // Keep strips that wrap to the next row. Their cells are far apart.
+    if (col + STRIP <= count) {
+      const x = (col + STRIP / 2 - (count >> 1)) * cell;
+      const z = (Math.floor(start / count) - (count >> 1)) * cell;
+      const d2 = x * x + z * z;
+      if (d2 > reach2) continue;
+      if (d2 > close2) {
+        const w = m[3] * x - 1.5 * m[7] + m[11] * z + m[15] + padW;
+        const side = m[0] * x - 1.5 * m[4] + m[8] * z + m[12];
+        if (w < 0 || Math.abs(side) > w * (1.35 + 1 / width) + 2 + padX) continue;
+      }
+    }
+    starts.array[n++] = start;
+  }
+  // An incomplete final strip always passes the wrap check above.
+  geometry.instanceCount = n * STRIP - (STRIP - cells % STRIP) % STRIP;
+  starts.clearUpdateRanges();
+  starts.addUpdateRange(0, n);
+  starts.needsUpdate = true;
 }

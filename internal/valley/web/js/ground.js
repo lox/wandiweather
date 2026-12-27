@@ -139,13 +139,17 @@ class GroundPaint {
 
   readLift(x, z) {
     if (this.reading) return;
-    this.reading = true;
     const { x: cx, z: cz } = this.windows[0];
     const cell = 128 / (this.size / 2);
     const corner = [x - cx + 64, z - cz + 64].map((v) => clamp(Math.round(v / cell) - PATCH_SIZE / 2, 0, this.size / 2 - PATCH_SIZE));
+    // Road and creek heights are fixed in world space, even when the texture scrolls.
+    const left = cx - 64 + corner[0] * cell;
+    const top = cz - 64 + corner[1] * cell;
+    if (this.patch && left === this.patch.window[0] && top === this.patch.window[1]) return;
+    this.reading = true;
     const values = new Uint16Array(PATCH_SIZE * PATCH_SIZE * 4);
     this.renderer.readRenderTargetPixelsAsync(this.rt, corner[0], corner[1], PATCH_SIZE, PATCH_SIZE, values, undefined, 1).then(() => {
-      this.patch = { window: [cx - 64 + corner[0] * cell, cz - 64 + corner[1] * cell], values };
+      this.patch = { window: [left, top], values };
     }).finally(() => { this.reading = false; });
   }
 
@@ -206,7 +210,14 @@ Cover coverAt(vec2 xz) {
     vec4 t = texelFetch(uGroundMap, i + o, 0) * 255.0;
     float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
     int kind = int(t.r + 0.5);
-    for (int j = 0; j < 15; j++) if (j == kind) c.weight[j] += w; // c.weight[kind] += w does not compile on Direct3D
+    // Each texel belongs to one class. Stop once it has contributed.
+    // Writing to c.weight[kind] directly does not compile on Direct3D.
+    for (int j = 0; j < 15; j++) {
+      if (j == kind) {
+        c.weight[j] += w;
+        break;
+      }
+    }
     sum += t.gba * w;
   }
   c.top = sum.x * 0.5; c.canopy = sum.y / 255.0; c.sky = sum.z / 255.0;
@@ -363,8 +374,8 @@ void main() {
     dapple = leafLight(c, direct);
     vec2 shift = vec2(0.0);
     vec3 made = sat; float kept = 1.0, water = 0.0;
-    float patchy = fbm(xz * 0.35), broad = valueNoise(xz * 0.045 + 9.0);
     if (vShell.y < 1.0 || forest < 0.99) {
+      float patchy = fbm(xz * 0.35), broad = valueNoise(xz * 0.045 + 9.0);
       float turf = c.weight[0] + c.weight[1] + c.weight[2] + c.weight[3] + c.weight[4] + c.weight[14] + 0.8 * c.weight[10] + 0.5 * c.weight[11] + 0.55 * c.weight[12] + 0.15 * c.weight[9];
       float gum = c.weight[8] + 0.85 * c.weight[9], other = 0.3 * c.weight[10] + 0.5 * c.weight[11] + 0.25 * c.weight[12];
       // Leaves lie where there are crowns above. Clearings are grass, but for gum
@@ -400,8 +411,11 @@ void main() {
         made /= max(turf + rubble + soil + litter + needles, 1e-3);
       }
       // Bracken too far off to draw plant by plant.
-      float fern = bracken(xz, min(0.95, 0.4 * c.weight[8] + 0.95 * c.weight[9] + 0.22 * c.weight[10] + 0.35 * c.weight[12] + 0.25 * c.weight[6] + 0.12 * c.weight[7]));
-      made = mix(made, vec3(0.034, 0.047, 0.016) * (0.7 + 0.6 * valueNoise(xz * 1.9)), 0.75 * fern * smoothstep(30.0, 48.0, eye));
+      float share = min(0.95, 0.4 * c.weight[8] + 0.95 * c.weight[9] + 0.22 * c.weight[10] + 0.35 * c.weight[12] + 0.25 * c.weight[6] + 0.12 * c.weight[7]);
+      if (share > 0.0 && eye > 30.0) {
+        float fern = bracken(xz, share);
+        made = mix(made, vec3(0.034, 0.047, 0.016) * (0.7 + 0.6 * valueNoise(xz * 1.9)), 0.75 * fern * smoothstep(30.0, 48.0, eye));
+      }
       float texel; vec2 uv = paintUv(xz, texel);
       if (uv.x >= 0.0) {
         vec4 kind = texture(uPaintKind, uv), shape = texture(uPaintShape, uv);
@@ -429,9 +443,12 @@ void main() {
         }
       }
       // Rain darkens and seals; hollows hold water, and dry from their edges in.
-      float shore = mix(0.86, 0.62, uWet);
-      float puddle = smoothstep(0.0, 0.05, uWet) * smoothstep(shore, shore + mix(0.015, 0.08, uWet), fbm(xz * 0.7 + 3.0)) * smoothstep(0.985, 0.998, nGround.y) * (1.0 - kept);
-      puddle = puddle > noise ? 1.0 : 0.0; // smooth right to its edge, or a half-wet rim would catch the Sun
+      float puddle = 0.0;
+      if (uWet > 0.0 && kept < 1.0 && nGround.y > 0.985) {
+        float shore = mix(0.86, 0.62, uWet);
+        puddle = smoothstep(0.0, 0.05, uWet) * smoothstep(shore, shore + mix(0.015, 0.08, uWet), fbm(xz * 0.7 + 3.0)) * smoothstep(0.985, 0.998, nGround.y) * (1.0 - kept);
+        puddle = puddle > noise ? 1.0 : 0.0; // smooth right to its edge, or a half-wet rim would catch the Sun
+      }
       made *= 1.0 - max(uWet, puddle) * mix(0.55, 0.32, clamp(turf, 0.0, 1.0));
       gloss = max(gloss, puddle);
       shift *= 1.0 - puddle;
@@ -547,7 +564,15 @@ void main() {
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
     });
-    return this.terrain.mesh(this.material, patch);
+    const mesh = this.terrain.mesh(this.material, patch);
+    // Let trees and buildings hide ground before shading it. At equal depth
+    // keep the object on top. Standard depth has too many ties between
+    // distant hills for that rule, so keep the original order there.
+    if (this.renderer.capabilities.reversedDepthBuffer) {
+      mesh.renderOrder = 80; // after tree cards, before the sky
+      this.material.depthFunc = THREE.LessDepth;
+    }
+    return mesh;
   }
 
   setCanopy(raster) {
