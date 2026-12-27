@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Air } from '../../internal/valley/web/js/air.js';
+import { frame } from '../../internal/valley/web/js/frame.js';
+import { vec3 } from '../../internal/valley/web/js/gpu.js';
+import { noClouds } from '../../internal/valley/web/js/shadows.js';
+import { Viewer } from '../../internal/valley/web/js/viewer.js';
+import { Weather } from '../../internal/valley/web/js/weather.js';
+
+function weather({ dewpoint = 11.5, wind_speed = 1, rain_rate = 0, altitude = 6 } = {}) {
+  const time = '2026-04-25T20:00:00Z';
+  const readings = [{ time, temp: 12, dewpoint, wind_speed, wind_dir: 'W', rain_rate }];
+  return new Weather({ readings, hours: [], past: [], current: {}, rain_rate }).at(Date.parse(time), altitude);
+}
+
+function atmosphere() {
+  const renderer = { setRenderTarget() {}, render() {} };
+  return new Air(renderer, {
+    sky: { uniforms: {} }, ridges: {}, floor: { data: new Uint16Array(1), size: 1 }, shared: noClouds(),
+    near: { shared: {} }, ground: { paint: { shared: {} }, terrain: { demUniforms: {} } },
+  });
+}
+
+test('creek mist burns off with the valley fog and stays out of dry, windy and rainy scenes', () => {
+  const dawn = weather();
+  assert.ok(dawn.creekMist > weather({ altitude: 15 }).creekMist);
+  for (const state of [{ altitude: 30 }, { wind_speed: 15 }, { dewpoint: 5 }, { rain_rate: 2 }]) {
+    assert.equal(weather(state).creekMist, 0);
+  }
+  const air = atmosphere();
+  air.setWeather(dawn);
+  assert.ok(air.march.uniforms.uFog.value.w > 0);
+  air.setWeather(weather({ dewpoint: 5 }));
+  assert.equal(air.march.uniforms.uFog.value.w, 0);
+});
+
+test('mist follows the wind and keeps its position across weather changes', () => {
+  const air = atmosphere();
+  const viewer = { air, pace: 1 };
+  air.setWeather(weather());
+  frame.uWind.value.set(1, 0, 1, 1);
+  Viewer.prototype.blow.call(viewer, 2);
+  const first = air.march.uniforms.uMistDrift.value.clone();
+  assert.ok(first.x > 0 && first.y > 0 && first.z === 0);
+  air.setWeather(weather({ dewpoint: 11.3 }));
+  frame.uWind.value.set(0, -1, 1, 1);
+  Viewer.prototype.blow.call(viewer, 1);
+  const second = air.march.uniforms.uMistDrift.value;
+  assert.equal(second.x, first.x);
+  assert.ok(second.z < 0 && second.y > first.y);
+});
+
+test('the cloud shadow sheet covers the ray to a low Sun and stays snapped to whole texels', () => {
+  const air = atmosphere();
+  const eye = vec3(230, 385, -610);
+  const base = 1980;
+  air.setWeather({ ...weather(), base });
+  for (const direction of [[1, 0.06, -0.3], [0, 1, 0], [0, 0, 1]]) {
+    const sun = frame.uSunDir.value.set(...direction).normalize();
+    air.castShadows(eye);
+    const sheet = air.shared.uCloudSheet.value;
+    const slant = (base - eye.y) / Math.max(sun.y, 0.05);
+    const cell = 1 / (sheet.z * air.shadeMap.width);
+    assert.equal(sheet.w, base);
+    for (const [origin, projected] of [[sheet.x, eye.x + sun.x * slant], [sheet.y, eye.z + sun.z * slant]]) {
+      assert.ok(Math.abs(origin + 0.5 / sheet.z - projected) <= cell / 2);
+      assert.equal(origin % cell + 0, 0);
+    }
+  }
+});
+
+test('low direct sunlight warms the air and surfaces together, leaving noon, overcast and moonlight alone', () => {
+  const air = atmosphere();
+  const light = (altitude, cover = 0) => {
+    const white = { value: vec3(1, 1, 1) };
+    const sky = {
+      update() {}, sun: { altitude, dir: [0, Math.sin(altitude * Math.PI / 180), 1] }, moon: { dir: [0, 1, 0] },
+      sunLight: [1, 1, 1], moonLight: [1, 1, 1], useMoon: altitude < -3.3, exposure: 1,
+      uniforms: { uSunTop: white, uMoonTop: white },
+    };
+    Viewer.prototype.updateLight.call({
+      sky, air, clouds: { cover }, camera: { position: vec3() }, ridges: { update() {} },
+      post: { finish: { uniforms: { uWhite: { value: vec3() } } } },
+    });
+    assert.deepEqual(white.value.toArray(), [1, 1, 1]);
+    assert.deepEqual(air.lightTop.value, frame.uSunLight.value);
+    return frame.uSunLight.value.clone();
+  };
+  const gold = light(10);
+  assert.ok(gold.x > gold.y && gold.y > gold.z);
+  for (const colour of [light(60), light(10, 1), light(-15)]) assert.deepEqual(colour.toArray(), [1, 1, 1]);
+});
+
+test('the last gaps in an overcast deck close gradually without leaking direct light', () => {
+  const air = atmosphere();
+  const state = weather();
+  const light = (cover) => {
+    air.setWeather({ ...state, cover, high: 0 });
+    return air.shade.uniforms.uDirect.value;
+  };
+  assert.equal(light(0), 1);
+  assert.ok(light(0.9) > light(0.95));
+  assert.ok(light(0.95) > 0);
+  assert.equal(light(1), 0);
+});

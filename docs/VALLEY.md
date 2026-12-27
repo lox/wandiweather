@@ -52,7 +52,9 @@ To add a landmark, write a function that builds it with the parts in [`joinery.j
 - **Rain** uses the same between-tips rate as the front page.
 - **Wind** at the station moves the trees and grass, and fills the windsocks at the flying sites.
 
-Individual clouds are invented. Their amount, height and drift are not.
+The weather sets cloud amount, height and drift. [`air.js`](../internal/valley/web/js/air.js) shapes individual clouds with noise and uses the same shapes to cast their shadows. At low sun angles the shadow map follows the line from the viewer to the Sun, which can meet the clouds kilometres away.
+
+Fog pools over the valley floor. Where the creek bed holds water, a thinner layer of mist rises and drifts with the wind. Its strength follows the same calm, damp conditions as valley fog. The exact banks of mist and gaps in the clouds are simulated. Shafts of light follow the shadows of clouds, ridges and nearby trees.
 
 ## Rebuilding the model
 

@@ -119,7 +119,7 @@ export class Viewer {
     tell(0.65);
     this.ground.paint.add(await this.ask('ribbons'));
     const clouds = noClouds();
-    this.air = new Air(this.renderer, { sky: this.sky, ridges: this.ridges, floor, shared: clouds });
+    this.air = new Air(this.renderer, { sky: this.sky, ridges: this.ridges, near: this.near, ground: this.ground, floor, shared: clouds });
     const shared = { ...this.ridges.shared, ...this.near.shared, ...this.near.toLight, ...clouds };
     this.trees.materials({ ...shared, uAlbedo: this.ground.shared.uAlbedo, uCanopy: this.ground.shared.uCanopy, uNormalCore: this.ground.shared.uNormalCore, uShell: this.ground.shared.uShell });
     this.scene.add(this.ground.mesh(shared, 32), this.trees.group, this.sky.group);
@@ -218,7 +218,11 @@ export class Viewer {
     const aloft = (4 + 2 * speed) * dt * this.pace;
     cloud.x += x * aloft;
     cloud.y += y * aloft;
-    this.air.fog.value.w += 0.4 * (0.3 + speed) * dt * this.pace;
+    const drift = this.air.mistDrift.value;
+    const slow = 0.4 * speed * dt * this.pace;
+    drift.x += x * slow;
+    drift.z += y * slow;
+    drift.y += 0.16 * dt * this.pace;
     frame.uGusts.value.x += x * (1.5 + speed) * dt;
     frame.uGusts.value.y += y * (1.5 + speed) * dt;
   }
@@ -231,6 +235,15 @@ export class Viewer {
     frame.uSunLight.value.set(...(sky.useMoon ? sky.moonLight : sky.sunLight));
     this.air.lightTop.value.copy(sky.useMoon ? sky.uniforms.uMoonTop.value : sky.uniforms.uSunTop.value);
     this.air.afterglow.value.set(sky.useMoon ? sky.exposure : 0, sky.sun.dir[1]);
+    // Hold a little more amber in the direct beam at grazing angles. Keep
+    // skylight independent so slopes out of the Sun stay cool.
+    const altitude = sky.sun.altitude;
+    const amber = smoothstep(-2, 5, altitude) * smoothstep(28, 10, altitude) * smoothstep(0.9, 0.45, this.clouds.cover);
+    if (amber > 0) {
+      const tint = vec3(1 + 0.22 * amber, 1 - 0.06 * amber, 1 - 0.35 * amber);
+      frame.uSunLight.value.multiply(tint);
+      this.air.lightTop.value.multiply(tint);
+    }
     const sh = frame.uSH.value;
     if (sky.clearSky) {
       for (let n = 0; n < 9; n++) sh[n].fromArray(sky.clearSky, n * 3).multiplyScalar(sky.exposure);
@@ -258,7 +271,7 @@ export class Viewer {
     // By day the eye takes Sun and sky together as white; low Sun stays golden.
     const total = [0, 1, 2].map((c) => sun.getComponent(c) * down + Math.max(0, 0.886227 * sh[0].getComponent(c) + 1.023328 * sh[1].getComponent(c)));
     const mean = (total[0] + total[1] + total[2]) / 3;
-    const trust = 0.75 * smoothstep(2, 30, sky.sun.altitude);
+    const trust = 0.75 * smoothstep(2, 30, altitude) * (1 - amber);
     this.post.finish.uniforms.uWhite.value.set(...total.map((t) => (mean / Math.max(t, 1e-9)) ** trust));
   }
 

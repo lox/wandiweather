@@ -1,10 +1,12 @@
 // Everything between the eye and the hills: haze with the ridges' shadows in it,
 // valley fog, clouds and rain. Marched at reduced size, then laid over the scene.
 import { THREE, dataTexture, draw, pass, target, uniform, vec2, vec3, vec4 } from './gpu.js';
-import { clamp } from './maths.js';
+import { clamp, smoothstep } from './maths.js';
 import { DEPTH_GLSL, EARTH_RADIUS, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { ATMOSPHERE_GLSL } from './sky.js';
-import { CLOUD_SUN_GLSL } from './shadows.js';
+import { CANOPY_GLSL, CLOUD_SUN_GLSL } from './shadows.js';
+import { HEIGHT_GLSL } from './dem.js';
+import { PAINT_GLSL } from './ground.js';
 
 const NOISE_SIZE = 96;
 const SHADE = { size: 320, extent: 26000 }; // cloud shadow map, metres across
@@ -40,7 +42,10 @@ void main() {
   for (int k = 0; k < 4; k++) { n += a * perlin(p, f); a *= 0.52; f *= 2; }
   n = clamp(n * 0.62 + 0.5, 0.0, 1.0);
   float w = worleys(p, 4);
-  o = vec4(clamp((n - (w - 1.0)) / (2.0 - w), 0.0, 1.0), worleys(p, 6), worleys(p, 12), worleys(p, 3));
+  // Bake the small eddies once. A single sample then carries everything
+  // from the broad lobes in alpha down to the torn fringe in blue.
+  float fringe = mix(worleys(p, 12), worley(p, 31), 0.38);
+  o = vec4(clamp((n - (w - 1.0)) / (2.0 - w), 0.0, 1.0), worleys(p, 6), fringe, worleys(p, 3));
 }`;
 
 const CLOUD_GLSL = /* glsl */ `
@@ -48,40 +53,42 @@ uniform highp sampler3D uCloudNoise;
 uniform vec4 uCloud; // threshold, base (m), thickness (m), heaped 0..1
 uniform vec4 uCloudDrift; // x, z the pattern has moved, extinction per metre, high thin cloud
 // Cloud in a cubic metre at world p, where y is height above the sea.
-float cloudAt(vec3 p, bool fine) {
+float cloudAt(vec3 p, float detail) {
   float h = (p.y - uCloud.y) / uCloud.z;
   if (h <= 0.0 || h >= 1.0) return 0.0;
   vec3 q = vec3(p.x - uCloudDrift.x, p.y * 1.25, p.z - uCloudDrift.y);
   float broad = textureLod(uCloudNoise, vec3(q.xz / 31000.0, 0.37), 0.0).a;
   vec4 n = textureLod(uCloudNoise, q / 6100.0, 0.0);
-  float rise = smoothstep(0.0, 0.10, h), body = mix(smoothstep(1.0, 0.72, h), smoothstep(1.02, 0.22, h) , uCloud.w);
+  float rise = smoothstep(0.0, 0.10, h), body = mix(1.0 - smoothstep(0.72, 1.0, h), 1.0 - smoothstep(0.22, 1.02, h), uCloud.w);
   // Heaps are flat below and domed above; sheets are even all through.
   float d = n.r * mix(0.55, 1.0, n.g) + (broad - 0.5) * 0.45;
   d = d * mix(1.0, 0.45 + 0.55 * body, uCloud.w) * rise * mix(body, 1.0, uCloud.w) - uCloud.x;
   if (d <= 0.0) return 0.0;
-  d = min(d * 3.2, 1.0);
-  if (fine) {
-    vec4 m = textureLod(uCloudNoise, q / 1050.0 + 0.31, 0.0);
-    float wisp = m.g * 0.6 + m.b * 0.4;
-    wisp = mix(1.0 - wisp, wisp, clamp(h * 6.0, 0.0, 1.0));
-    d = clamp((d - wisp * 0.42) / 0.62, 0.0, 1.0);
+  // Carve scallops into the outline, then tear the edges into smaller tufts.
+  // Shadow rays and distant clouds keep the mean erosion as detail fades.
+  d = d * 3.2 - 0.23 + (n.b - 0.47) * 0.23;
+  if (detail > 0.0) {
+    vec4 m = textureLod(uCloudNoise, q / 1040.0 + 0.31, 0.0);
+    d += detail * dot(m.gba - 0.47, vec3(0.37, 0.43, 0.19));
   }
-  return d;
+  return clamp(d / 0.62, 0.0, 1.0);
 }
 `;
 
 const SHADE_FILL = /* glsl */ `
 uniform vec4 uCloudSheet;
 uniform vec3 uSunDir;
+uniform float uDirect;
 out vec4 o;
 void main() {
   vec2 xz = uCloudSheet.xy + vUv / uCloudSheet.z;
   float depth = 0.0, ds = uCloud.z / 9.0;
   vec3 d = uSunDir / max(uSunDir.y, 0.05);
-  for (int k = 0; k < 9; k++) depth += cloudAt(vec3(xz.x, uCloud.y, xz.y) + d * (float(k) + 0.5) * ds, false);
+  for (int k = 0; k < 9; k++) depth += cloudAt(vec3(xz.x, uCloud.y, xz.y) + d * (float(k) + 0.5) * ds, 0.0);
   // Part of the light a cloud stops still arrives, scattered but from the same way.
   depth *= ds * uCloudDrift.z / max(uSunDir.y, 0.15);
-  o = vec4(max(exp(-depth), 0.0) * (1.0 - 0.35 * uCloudDrift.w), 0.0, 0.0, 1.0);
+  float light = 0.74 * exp(-depth) + 0.26 * exp(-0.22 * depth);
+  o = vec4(light * uDirect, 0.0, 0.0, 1.0);
 }`;
 
 // A distance as half floats can hold it, with the sky as the furthest.
@@ -95,7 +102,8 @@ uniform vec2 uAfterglow; // sunlight above the air when the Moon lights the scen
 uniform vec2 uFull; // size of the depth buffer
 uniform vec2 uPick; // which of each block of pixels to look at this frame
 uniform float uFrame, uFarZ, uRain, uSteps, uDivide, uCloudy;
-uniform vec4 uFog; // extinction per metre, depth over the valley floor, highest top, drift
+uniform vec4 uFog; // extinction per metre, depth over the valley floor, highest top, creek mist
+uniform vec3 uMistDrift; // metres east, up, south
 layout(location = 0) out vec4 oAir; // light added, share of the scene still seen
 layout(location = 1) out vec4 oWhere; // distance to the surface, as in seen()
 const float EARTH = ${EARTH_RADIUS.toFixed(1)};
@@ -112,15 +120,37 @@ float shaded(vec3 p) {
   float w = 22.0 + 0.0055 * s.y;
   return smoothstep(-w, w, p.y - s.x);
 }
+// The ground paint records bed lift and water depth. Together they give
+// water level even where the cut creek lies below the elevation grid.
+float creekMist(vec3 p, float t) {
+  if (uFog.w <= 0.0 || t >= 150.0) return 0.0;
+  float texel;
+  vec2 uv = paintUv(p.xz, texel);
+  vec3 bed = textureLod(uPaintShape, uv, 0.0).rgb;
+  if (bed.b < 0.02) return 0.0;
+  float above = p.y - (demHeight(p.xz) + bed.r + bed.b);
+  if (above >= 4.0) return 0.0;
+  vec3 q = (p - uMistDrift) / vec3(22.0, 13.0, 22.0);
+  vec4 n = textureLod(uCloudNoise, q, 0.0);
+  float curl = smoothstep(0.36, 0.73, n.g * 0.7 + n.b * 0.3);
+  float veil = 1.0 - smoothstep(0.0, 0.6 + 3.4 * curl, above);
+  return 0.13 * uFog.w * veil * curl * smoothstep(0.02, 0.35, bed.b) * (1.0 - smoothstep(75.0, 150.0, t));
+}
 // Fog at a point, and how far under the top of it that is.
-float fogAt(vec3 p, out float under) {
+float fogAt(vec3 p, float t, out float under) {
   under = 0.0;
   if (uFog.x <= 0.0 || p.y > uFog.z + 60.0) return 0.0;
   float low = textureLod(uFloor, (p.xz - vec2(-30720.0, -29720.0)) / 61440.0, 0.0).r;
-  vec4 n = textureLod(uCloudNoise, vec3(p.x - uFog.w, p.y * 2.2, p.z - uFog.w * 0.4) / 2300.0, 0.0);
-  float depth = low + uFog.y * (0.55 + 0.9 * n.r) - p.y;
+  vec3 q = p - uMistDrift;
+  vec4 n = textureLod(uCloudNoise, vec3(q.x, p.y * 2.2, q.z) / 2300.0, 0.0);
+  // Thin banks trail across the top of the cold pool. Keep the mean
+  // depth close to fogOver(), which sets the light reaching the ground.
+  vec4 eddy = textureLod(uCloudNoise, q / vec3(520.0, 172.0, 520.0), 0.0);
+  float depth = low + uFog.y * (1.0 + 1.3 * (n.r - 0.67) + 0.42 * (eddy.g - 0.47)) - p.y;
   under = max(depth, 0.0);
-  return uFog.x * smoothstep(-6.0, 0.4 * uFog.y + 12.0, depth) * (0.45 + 1.1 * n.g) * smoothstep(uFog.z + 60.0, uFog.z - 60.0, p.y);
+  float banks = 0.26 + 1.45 * smoothstep(0.26, 0.7, 0.6 * n.g + 0.4 * eddy.g);
+  float pool = uFog.x * banks * smoothstep(-10.0, 0.36 * uFog.y + 9.0, depth);
+  return (pool + creekMist(p, t)) * (1.0 - smoothstep(uFog.z - 60.0, uFog.z + 60.0, p.y));
 }
 float spaced(float x) { return mix(x, x * x, 0.88); } // steps closest together near the eye
 vec3 greyed(vec3 c) { return mix(c, vec3(dot(c, vec3(0.3333))) * vec3(0.97, 1.0, 1.05), 0.3 + 0.6 * uCloudy); }
@@ -154,20 +184,24 @@ void main() {
       for (float k = 0.0; k < n; k++) {
         float t = t0 + (k + noise) * ds;
         vec3 p = vec3(uCamera.x, 0.0, uCamera.z) + d * t; p.y = y0 + up * t + t * t * (1.0 - up * up) / (2.0 * EARTH);
-        float s = cloudAt(p, t < 24000.0);
+        float s = cloudAt(p, 1.0 - smoothstep(9000.0, 24000.0, t));
         if (s <= 0.0) continue;
         s *= uCloudDrift.z;
         // How much cloud lies between here and the Sun.
         float through = 0.0, last = 0.0;
         for (int j = 1; j <= 5; j++) {
           float r = uCloud.z * 0.05 * exp2(float(j) * 0.92);
-          through += cloudAt(p + uSunDir * 0.5 * (r + last), false) * (r - last);
+          through += cloudAt(p + uSunDir * 0.5 * (r + last), 0.0) * (r - last);
           last = r;
         }
         through *= uCloudDrift.z;
         float hs = clamp((p.y - base) / uCloud.z, 0.0, 1.0);
-        vec3 S = sunAt * (exp(-through) * phase0 + 0.5 * exp(-through * 0.36) * phase1 + 0.28 * exp(-through * 0.12) * phase2)
-          + (mix(skyDown * 1.4, skyUp, 0.25 + 0.75 * hs) * mix(0.42, 1.0, hs)) * 0.32;
+        // Sunlit rims retain the colour of direct light. Deep inside the
+        // cloud, diffuse light from the sky fills the cooler, flatter base.
+        float direct = exp(-through);
+        float scatter = 0.48 * exp(-through * 0.38) * phase1 + 0.24 * exp(-through * 0.13) * phase2;
+        vec3 ambient = mix(skyDown, skyUp, 0.28 + 0.72 * hs) * mix(0.12, 0.32, hs);
+        vec3 S = sunAt * (direct * phase0 + scatter) + ambient;
         float step_ = exp(-s * ds);
         Lc += Tc * S * (1.0 - step_) * 1.55;
         seenAt += t * Tc * (1.0 - step_); seen += Tc * (1.0 - step_);
@@ -213,7 +247,14 @@ void main() {
     vec3 p = vec3(uCamera.x, 0.0, uCamera.z) + d * t; p.y = y0 + up * t + t * t * (1.0 - up * up) / (2.0 * EARTH);
     vec3 ra, ex; float mi;
     airAt(max(p.y, 0.0) * 0.001, ra, mi, ex);
+    // A shallow aerosol layer separates successive ridges. Leave clear
+    // sky rays to the sky table, which already accounts for their full path.
+    float haze = min(mi * 0.55, 0.012) * (1.0 - smoothstep(550.0, 1700.0, p.y)) * (sky ? 1.0 - Tc : 1.0);
+    mi += haze;
+    ex += haze * 1.09; // same extinction per unit of aerosol as airAt
     float lit = shaded(p) * cloudSun(p), wetAir = p.y < base ? uRain : 0.0;
+    // A little diffuse light still reaches air under the canopy.
+    if (uAfterglow.y > 0.0 && lit > 0.0) lit *= mix(0.14, 1.0, canopySun(p, t));
     vec3 sunAt = uLightTop * sunTransmittance(R_GROUND + p.y * 0.001, uSunDir.y);
     vec3 multi = (uLightTop * scatteredAgain(uSunDir.y, p.y * 0.001) + uAfterglow.x * scatteredAgain(uAfterglow.y, p.y * 0.001)) * (ra + mi);
     multi = mix(multi * mix(0.45, 1.0, cloudSun(p + vec3(0.0, 400.0, 0.0))), skyAll * 0.62 * (ra + mi), uCloudy);
@@ -221,7 +262,7 @@ void main() {
     vec3 gain = (1.0 - step_) / ex;
     Lh += T * Tf * (one * lit + multi) * gain;
     bare += T * (one + multi) * gain;
-    float under, f = fogAt(p, under) + wetAir;
+    float under, f = fogAt(p, t, under) + wetAir;
     if (f > 0.0) {
       float fogStep = exp(-f * ds);
       // A low Sun fades on its slant through the fog. What bounces around inside is all
@@ -294,7 +335,7 @@ void main() {
 const HAZE_STEPS = 16;
 
 export class Air {
-  constructor(renderer, { sky, ridges, floor, shared }) {
+  constructor(renderer, { sky, ridges, near, ground, floor, shared }) {
     this.renderer = renderer;
     this.noise = new THREE.WebGL3DRenderTarget(NOISE_SIZE, NOISE_SIZE, NOISE_SIZE, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
     const t = this.noise.texture;
@@ -311,7 +352,7 @@ export class Air {
     this.shadeMap = target(SHADE.size, SHADE.size, { type: THREE.UnsignedByteType });
     this.shared = shared; // uCloudShade and uCloudSheet, which every lit material holds
     shared.uCloudShade.value = this.shadeMap.texture;
-    this.shade = pass({ fragment: CLOUD_GLSL + SHADE_FILL, uniforms: { ...this.cloud, uCloudSheet: shared.uCloudSheet, ...pick('uSunDir') } });
+    this.shade = pass({ fragment: CLOUD_GLSL + SHADE_FILL, uniforms: { ...this.cloud, uCloudSheet: shared.uCloudSheet, uDirect: uniform(1), ...pick('uSunDir') } });
 
     this.floor = floor;
     const { data, size } = floor;
@@ -319,15 +360,17 @@ export class Air {
     this.lightTop = uniform(vec3());
     this.afterglow = uniform(vec2());
     this.fog = uniform(vec4(0, 60, 500, 0));
+    this.mistDrift = uniform(vec3());
     this.rain = uniform(0);
     this.march = pass({
       defines: { STEPS: HAZE_STEPS },
-      fragment: `${NOISE_GLSL}${LIGHT_GLSL}${DEPTH_GLSL}${ATMOSPHERE_GLSL}${CLOUD_GLSL}${CLOUD_SUN_GLSL}
+      fragment: `${NOISE_GLSL}${LIGHT_GLSL}${DEPTH_GLSL}${ATMOSPHERE_GLSL}${CLOUD_GLSL}${CLOUD_SUN_GLSL}${CANOPY_GLSL}${PAINT_GLSL}${HEIGHT_GLSL}
 float n0(vec2 p) { return textureLod(uCloudNoise, vec3(p / 47000.0, 0.1), 0.0).g * 0.8; }
 ${MARCH}`,
       uniforms: {
         ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uFrame', 'uFarZ', 'uCloudy'),
         ...this.cloud, uCloudShade: shared.uCloudShade, uCloudSheet: shared.uCloudSheet, uTransmittance, uMultiscatter, uMie,
+        ...ground.paint.shared, ...ground.terrain.demUniforms, ...near.shared, uMistDrift: this.mistDrift,
         uShadowTop: ridges.top, uFloor: uniform(dataTexture(data, size, size, { format: THREE.RedFormat, type: THREE.HalfFloatType })),
         uDepth: uniform(null), uDivide: uniform(2), uFull: uniform(vec2()), uPick: uniform(vec2()), uLightTop: this.lightTop, uAfterglow: this.afterglow, uFog: this.fog, uRain: this.rain, uSteps: uniform(44),
       },
@@ -351,11 +394,13 @@ ${MARCH}`,
 
   // cover is the share of sky hidden by low cloud; the threshold that gives it was
   // measured from the noise itself.
-  setWeather({ cover, base, thick, heap, density, high, fog, fogDepth, fogTop, rain }) {
+  setWeather({ cover, base, thick, heap, density, high, fog, fogDepth, fogTop, creekMist, rain }) {
     this.cloud.uCloud.value.set(cover < 0.02 ? 1 : threshold(cover, heap), base, thick, heap);
     this.cloud.uCloudDrift.value.z = density;
     this.cloud.uCloudDrift.value.w = high;
-    this.fog.value.set(fog, fogDepth, fogTop, this.fog.value.w);
+    // Even thin ice cloud dims the beam. Close the last gaps in a full deck.
+    this.shade.uniforms.uDirect.value = (1 - 0.35 * high) * smoothstep(1, 0.88, cover);
+    this.fog.value.set(fog, fogDepth, fogTop, creekMist);
     // Rain dims the view: about 6 km through 5 mm an hour.
     this.rain.value = rain > 0 ? 0.00024 * rain ** 0.63 : 0;
   }
@@ -370,13 +415,17 @@ ${MARCH}`,
     return density * Math.max(0, Math.min(low + depth, highest) - y);
   }
 
-  // Shadows of the clouds on the valley, around the eye.
+  // Centre the sheet where the ray from the eye reaches cloud base. In the
+  // evening that can be tens of kilometres away, well outside a map at the eye.
   castShadows(eye) {
     const { extent, size } = SHADE;
     const cell = extent / size;
-    const x = Math.round(eye.x / cell) * cell - extent / 2;
-    const z = Math.round(eye.z / cell) * cell - extent / 2;
-    this.shared.uCloudSheet.value.set(x, z, 1 / extent, this.cloud.uCloud.value.y);
+    const sun = this.shade.uniforms.uSunDir.value;
+    const base = this.cloud.uCloud.value.y;
+    const slant = Math.max(base - eye.y, 0) / Math.max(sun.y, 0.05); // as in cloudSun
+    const x = Math.round((eye.x + sun.x * slant) / cell) * cell - extent / 2;
+    const z = Math.round((eye.z + sun.z * slant) / cell) * cell - extent / 2;
+    this.shared.uCloudSheet.value.set(x, z, 1 / extent, base);
     draw(this.renderer, this.shade, this.shadeMap);
   }
 
