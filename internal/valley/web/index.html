@@ -61,6 +61,16 @@ button { background: none; border: 0; cursor: pointer; }
 .chrome > * { pointer-events: auto; }
 .top { inset: max(12px, env(safe-area-inset-top)) var(--edge) auto; display: flex; justify-content: space-between; gap: 8px; }
 .top nav { display: flex; gap: 8px; }
+#fps {
+  position: absolute; top: calc(100% + 12px); right: 0; pointer-events: none;
+  display: grid; grid-template-columns: auto auto; gap: 2px 8px;
+  width: 9.75rem; padding: 8px 10px; border-radius: 14px;
+  font-size: 0.75rem; font-weight: 500; white-space: nowrap;
+}
+#fps :nth-child(even) { text-align: right; }
+#fps span:nth-child(odd) { color: var(--soft); }
+#fps strong { font-size: 0.82rem; }
+.top:has(#fps:not([hidden])) + .now { max-width: calc(100% - 2 * var(--edge) - 10.75rem); }
 
 .now { top: calc(max(12px, env(safe-area-inset-top)) + 56px); left: calc(var(--edge) + 4px); text-shadow: 0 1px 10px rgb(0 0 0 / 0.45), 0 0 2px rgb(0 0 0 / 0.3); }
 .now * { pointer-events: none; }
@@ -172,6 +182,13 @@ dialog a { color: #a8d5ff; }
     <button class="button glass" id="names" aria-pressed="true" aria-label="Names"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11V4h7l10 10-7 7z"/><circle cx="7.500" cy="8.500" r="1.200" fill="currentColor"/></svg><span>Names</span></button>
     <button class="button round glass" id="open-help" aria-label="How to get about, and where the data comes from"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9a3 3 0 1 1 4.200 2.800c-.8.4-1.200 1-1.200 1.900v.6"/><path d="M12 18v.01"/></svg></button>
   </nav>
+  <div class="glass" id="fps" hidden>
+    <strong id="rate">– FPS</strong><strong id="frame-ms">–</strong>
+    <span>GPU</span><span id="gpu-ms">–</span>
+    <span>Draw calls</span><span id="draw-calls">–</span>
+    <span>Window</span><span id="window-size">–</span>
+    <span>Render</span><span id="render-size">–</span>
+  </div>
 </div>
 
 <div class="chrome now">
@@ -216,6 +233,7 @@ dialog a { color: #a8d5ff; }
     <dt>E and C</dt><dd>Up and down. Go up from the ground to take off</dd>
     <dt>Scroll</dt><dd>Move ahead or back</dd>
     <dt>Double-click</dt><dd>Go to that spot</dd>
+    <dt>F</dt><dd>Show or hide FPS, GPU time, draw calls and resolution</dd>
   </dl>
   <dl class="keys" id="keys-touch" hidden>
     <dt>Left thumb</dt><dd>Move</dd>

@@ -5,6 +5,7 @@ import { STALE, Weather } from './weather.js';
 import { Timeline } from './timeline.js';
 import { Labels } from './labels.js';
 import { Quality } from './quality.js';
+import { FrameStats } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
 
 const MINUTE = 60e3;
@@ -42,6 +43,37 @@ function choices(list, items, choose) {
     row.append(button);
     return row;
   }));
+}
+
+function debugPanel(viewer, enabled) {
+  const fps = $('fps');
+  fps.hidden = !enabled;
+  let stats;
+  const reset = () => {
+    stats?.dispose();
+    stats = fps.hidden || document.hidden ? null : new FrameStats(viewer);
+    say($('rate'), '– FPS');
+    for (const id of ['frame-ms', 'gpu-ms', 'draw-calls', 'window-size', 'render-size']) say($(id), '–');
+  };
+  reset();
+  document.addEventListener('visibilitychange', reset);
+  addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyF' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('dialog[open]')) return;
+    fps.hidden = !fps.hidden;
+    reset();
+  });
+  return (now, dt) => {
+    if (!stats) return viewer.render(dt);
+    const sample = stats.render(now, dt);
+    if (!sample) return;
+    const windowSize = `${canvas.clientWidth}×${canvas.clientHeight}`;
+    say($('rate'), `${sample.fps} FPS`);
+    say($('frame-ms'), `${sample.frameMs.toFixed(1)} ms`);
+    say($('gpu-ms'), sample.gpuMs === null ? '–' : `${sample.gpuMs.toFixed(1)} ms`);
+    say($('draw-calls'), sample.calls.toLocaleString('en-AU'));
+    say($('window-size'), windowSize);
+    say($('render-size'), `${viewer.size.x}×${viewer.size.y}`);
+  };
 }
 
 async function boot() {
@@ -191,7 +223,8 @@ async function boot() {
   viewer.setSeason(timeline.time);
   setInterval(() => document.hidden || refresh(), REFRESH);
   document.addEventListener('visibilitychange', () => document.hidden || (Date.now() - asked > REFRESH && refresh()));
-  if (new URLSearchParams(location.search).has('still')) return; // captures draw their own frames
+  const params = new URLSearchParams(location.search);
+  if (params.has('still')) return; // captures draw their own frames
 
   // Draw behind the cover until the shaders are built and the nearest trees are in.
   $('progress').value = 0.85;
@@ -204,6 +237,7 @@ async function boot() {
   quality.start();
   detail();
 
+  const draw = debugPanel(viewer, params.has('debug'));
   let last = performance.now();
   let told = 0;
   const loop = (now) => {
@@ -213,7 +247,7 @@ async function boot() {
     timeline.tick(dt);
     explorer.update(dt);
     const state = show();
-    viewer.render(dt);
+    draw(now, dt);
     labels.update();
     quality.watch(dt);
     if (now - told < 100) return;
