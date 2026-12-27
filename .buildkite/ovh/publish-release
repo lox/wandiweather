@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Keep release manifests and signatures out of the node verifier's bounded image index.
+set -euo pipefail
+images=$1 build=$2 digest=$3 key=$4
+app=${images##*/}
+repo=${images%/candidate/*}/releases/$app
+[[ $app =~ ^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$ && $build =~ ^[1-9][0-9]{0,14}$ && $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+oras_flags=() cosign_flags=()
+if [[ ${5:-} == --plain-http ]]; then
+  oras_flags=(--plain-http)
+  cosign_flags=(--allow-http-registry)
+fi
+[[ $(oras resolve "${oras_flags[@]}" "$images:image-$build") == "$digest" ]]
+cat >image.yaml <<YAML
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: $app-image
+  namespace: flux-system
+  labels: {reconcile.fluxcd.io/watch: Enabled}
+data: {digest: $digest}
+YAML
+tar -czf release.tar.gz image.yaml
+artifact=$(oras push "${oras_flags[@]}" --format go-template='{{.digest}}' "$repo" \
+  release.tar.gz:application/vnd.cncf.flux.content.v1.tar+gzip)
+[[ $artifact =~ ^sha256:[a-f0-9]{64}$ ]]
+echo '{"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json","rekorTlogConfig":{},"tsaConfig":{}}' >offline.json
+cosign sign "${cosign_flags[@]}" --yes --key "$key" --signing-config offline.json "$repo@$artifact"
+oras tag "${oras_flags[@]}" "$repo@$artifact" "1.0.$build"
+[[ $(oras resolve "${oras_flags[@]}" "$repo:1.0.$build") == "$artifact" ]]
+echo "Published $repo:1.0.$build@$artifact"
