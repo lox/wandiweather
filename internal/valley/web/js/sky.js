@@ -215,6 +215,22 @@ void main() { float r = length(gl_PointCoord - 0.5) * 2.0; o = vec4(vColour * sm
 // Radiance of a sky table folded into nine spherical-harmonic coefficients.
 const SKY_W = 256;
 const SKY_H = 128;
+const HORIZON = SKY_H / 2;
+
+// The view table always covers the same directions, even when the eye turns.
+// Only the upper hemisphere lights the scene. Offsets are into that half alone.
+const samples = [];
+for (let y = HORIZON; y < SKY_H; y += 2) {
+  const v = ((y + 0.5) / SKY_H) * 2 - 1;
+  const el = v * v * 0.5 * Math.PI;
+  const dEl = v * Math.PI * (4 / SKY_H);
+  const weight = Math.cos(el) * dEl * ((2 * Math.PI) / (SKY_W / 4));
+  for (let x = 0; x < SKY_W; x += 4) {
+    const az = ((x + 0.5) / SKY_W - 0.5) * 2 * Math.PI;
+    const d = [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)];
+    samples.push({ offset: ((y - HORIZON) * SKY_W + x) * 4, weight, basis: basis(d) });
+  }
+}
 
 // Light left in the sky with the Sun so many degrees down, as powers of ten
 // below sunset: 400 lux then, 3.4 at 6 degrees, 0.0006 at 18.
@@ -377,43 +393,39 @@ export class Sky {
       draw(renderer, this.transmittancePass, this.transmittance);
       draw(renderer, this.multiPass, this.multi);
     }
-    draw(renderer, this.viewPass, this.view);
+    // A paused timeline can reuse the table until the air or the eye's height changes.
+    const last = this.lastView;
+    if (!last || ms !== last.ms || cameraHeight !== last.height || mie !== last.mie) {
+      draw(renderer, this.viewPass, this.view);
+      this.lastView = { ms, height: cameraHeight, mie, exposure: this.exposure };
+    }
     this.requestAmbient();
   }
 
   // The sky table comes back from the GPU a few frames late; ambient light changes slowly.
   requestAmbient() {
-    if (this.pending) return;
+    const view = this.lastView;
+    if (this.pending || this.ambientView === view) return;
     this.pending = true;
-    const exposure = this.exposure;
-    const buffer = (this.skyRaw ||= new Uint16Array(SKY_W * SKY_H * 4));
-    this.ready = this.renderer.readRenderTargetPixelsAsync(this.view, 0, 0, SKY_W, SKY_H, buffer).then(() => {
-      this.project(buffer, exposure);
-      this.pending = false;
-    }).catch(() => { this.pending = false; });
+    const buffer = (this.skyRaw ||= new Uint16Array(SKY_W * (SKY_H - HORIZON) * 4));
+    this.ready = this.renderer.readRenderTargetPixelsAsync(this.view, 0, HORIZON, SKY_W, SKY_H - HORIZON, buffer).then(() => {
+      this.project(buffer, view.exposure);
+      this.ambientView = view;
+    }).catch((error) => {
+      console.warn('Could not read the sky light, retrying next frame', error);
+    }).finally(() => { this.pending = false; });
   }
 
   project(raw, exposure) {
     const half = THREE.DataUtils.fromHalfFloat;
-    const c = new Float64Array(27);
-    for (let y = 0; y < SKY_H; y += 2) {
-      const v = ((y + 0.5) / SKY_H) * 2 - 1;
-      const el = Math.sign(v) * v * v * 0.5 * Math.PI;
-      if (el < 0) continue;
-      const dEl = 2 * Math.abs(v) * 0.5 * Math.PI * (4 / SKY_H);
-      const weight = Math.cos(el) * dEl * ((2 * Math.PI) / (SKY_W / 4));
-      for (let x = 0; x < SKY_W; x += 4) {
-        const az = ((x + 0.5) / SKY_W - 0.5) * 2 * Math.PI;
-        const d = [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)];
-        const i = (y * SKY_W + x) * 4;
-        const b = basis(d);
-        for (let k = 0; k < 3; k++) {
-          const L = (half(raw[i + k]) / exposure) * weight;
-          for (let n = 0; n < 9; n++) c[n * 3 + k] += L * b[n];
-        }
+    const c = (this.clearSky ||= new Float64Array(27));
+    c.fill(0);
+    for (const { offset, weight, basis } of samples) {
+      for (let k = 0; k < 3; k++) {
+        const L = (half(raw[offset + k]) / exposure) * weight;
+        for (let n = 0; n < 9; n++) c[n * 3 + k] += L * basis[n];
       }
     }
-    this.clearSky = c; // per unit exposure
   }
 }
 

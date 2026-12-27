@@ -375,7 +375,6 @@ export class Trees {
     this.group = new THREE.Group();
     this.casters = new THREE.Group();
     this.detail = 1; // scales the distances at which detail drops
-    this.reach = 4800;
   }
 
   async load({ shapes, leaves }, { barkSize, frame: cell }) {
@@ -489,6 +488,7 @@ export class Trees {
     const common = { ...this.shared, ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWind', 'uGusts', 'uTime', 'uFrame', 'uWet') };
     this.ranges = [uniform(vec4()), uniform(vec4())];
     this.cardRange = uniform(vec2());
+    this.shell = shared.uShell.value;
     this.setDetail(this.detail);
     const mesh = (shape, lod) => {
       const uniforms = { ...common, uNominal: uniform(shape.height), uRange: this.ranges[lod] };
@@ -677,6 +677,7 @@ void main() { vec2 size; if (textureLod(uPictureA, pictureUv(vUv, vView.xy, vSha
     const ball = new THREE.Sphere();
     const t = {};
     const far = this.cardRange.value.y;
+    const reach2 = this.shell.y ** 2;
     const mid = this.ranges[0].value.w;
     const mids = this.ranges[0].value.z;
     for (const { full, light } of this.near) full.count = light.count = 0;
@@ -684,15 +685,16 @@ void main() { vec2 size; if (textureLod(uPictureA, pictureUv(vUv, vView.xy, vSha
       const dx = Math.max(tile.x - eye.x, 0, eye.x - tile.x - 256);
       const dz = Math.max(tile.z - eye.z, 0, eye.z - tile.z - 256);
       const dy = Math.max(tile.lo - eye.y, 0, eye.y - tile.hi);
-      const near = Math.hypot(dx, dz, dy);
+      const distance2 = dx * dx + dz * dz + dy * dy;
       if (tile.card) tile.card.visible = false;
-      if (near > this.reach) continue;
+      if (distance2 > reach2) continue;
       box.min.set(tile.x - 8 - eye.x, tile.lo - 2 - eye.y, tile.z - 8 - eye.z);
       box.max.set(tile.x + 264 - eye.x, tile.hi - eye.y, tile.z + 264 - eye.z);
       if (!frustum.intersectsBox(box)) continue;
       const card = this.tileObject(tile, 'card', this.cardMaterial);
       if (!card.parent) this.group.add(card);
       card.visible = true;
+      const near = Math.sqrt(distance2);
       card.renderOrder = 10 + near * 0.01;
       if (near > far) continue;
       for (let i = tile.start; i < tile.start + tile.count; i++) {

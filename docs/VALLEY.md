@@ -79,6 +79,10 @@ Press **F** to toggle the performance panel, or open `/valley?debug` to start wi
 
 **Window** is the view in CSS pixels. **Render** is the scene in actual pixels, after applying the screen's pixel ratio (up to 2×) and the detail setting. At Full, a 1280×800 view on a 2× screen renders at 2560×1600.
 
+For repeatable comparisons, use the same view, time, window size and fixed detail level. At every level, individual trees fade into the continuous canopy between 3.9 and 4.8 km. Run `node --test tools/valley/*.test.mjs` with Node 22.7+ to check the renderer and performance counters without a GPU.
+
+With a reversed depth buffer, the valley draws the ground after trees and buildings so their pixels can skip the cost of shading the terrain behind them. A strict depth test keeps objects visible where they touch the ground. With standard depth, distant hills can share a depth value, so the ground keeps its earlier place in the draw order. Check both paths when changing terrain rendering.
+
 Browsers on Windows translate the shaders to Direct3D, whose compiler refuses some GLSL that other systems accept, such as writing to an array at a computed index or `textureLod` on a shadow map. Look at shader changes on Windows too.
 
 [`three-entry.js`](../tools/valley/three-entry.js) lists the parts of three.js in use and how to rebuild the vendored bundle.
