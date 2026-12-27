@@ -127,6 +127,7 @@ function steep(p, { x0, x1, half, foot, ridge, clip, short, cut }) {
     const ends = [[a, 1], [clip ? b : x1, -1]].map(([x, way]) => (clip ? [[x, clip, s * hc], [x + way * short, ridge, 0]] : [[x, ridge, 0]]));
     const [left, right] = [[a, foot, s * half], [cut ?? b, foot, s * half]];
     p.face(s > 0 ? [left, right, ...ends[1], ...[...ends[0]].reverse()] : [right, left, ...ends[0], ...[...ends[1]].reverse()], ROOF);
+    p.roof([left, right, ends[1].at(-1), ends[0].at(-1)]);
     for (const [x, way] of clip ? [[a, 1], [b, -1]] : [[a, 1]]) { // a board up each side of the gable, boxed in underneath
       const top = [x, (clip ?? ridge) - 0.1, s * hc];
       p.bar([x, foot - 0.2, s * (half + 0.1)], top, 0.045, 0.3, WHITE, [0, Math.cos(pitch), s * Math.sin(pitch)]);

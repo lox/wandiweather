@@ -127,6 +127,7 @@ export class Viewer {
     const [structures, signs] = await Promise.all([this.ask('structures'), loadTexture(`${this.model}/${manifest.signs.file}`, { anisotropy: 8 })]);
     tell(0.75);
     this.footprints = structures.footprints;
+    this.roofs = structures.roofs;
     this.decks = structures.decks;
     this.lamps = structures.lamps;
     const { uCanopy, uGroundA, uGroundMean, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
