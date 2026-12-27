@@ -265,8 +265,8 @@ export class Explorer extends EventTarget {
     this.route = null;
   }
 
-  // Height to stand at: the ground with its roads and creeks, or a bridge deck
-  // that is not above the feet.
+  // Height to stand at: the ground with its roads and creeks, or a floor or the deck
+  // of a bridge that is not above the feet.
   floor(x, z, feet) {
     const { dem, ground, decks } = this.viewer;
     let y = dem.at(x, z) + ground.paint.lift(x, z);
@@ -275,11 +275,11 @@ export class Explorer extends EventTarget {
       const az = decks[i + 2];
       const dx = decks[i + 3] - ax;
       const dz = decks[i + 5] - az;
-      const l2 = dx * dx + dz * dz;
-      const t = ((x - ax) * dx + (z - az) * dz) / l2;
-      if (t < -0.15 || t > 1.15) continue;
-      const off = Math.abs((x - ax) * dz - (z - az) * dx) / Math.sqrt(l2);
-      const deck = lerp(decks[i + 1], decks[i + 4], clamp(t));
+      const l = Math.hypot(dx, dz);
+      const along = ((x - ax) * dx + (z - az) * dz) / l;
+      if (along < -0.4 || along > l + 0.4) continue; // no gap opens between two pieces where a bridge bends
+      const off = Math.abs((x - ax) * dz - (z - az) * dx) / l;
+      const deck = lerp(decks[i + 1], decks[i + 4], clamp(along / l));
       if (off < decks[i + 6] + 0.2 && deck > y && deck < feet + 0.9) y = deck;
     }
     return y;
