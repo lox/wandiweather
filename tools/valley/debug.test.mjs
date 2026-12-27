@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FrameStats } from '../../internal/valley/web/js/debug.js';
+import { FrameStats, WEATHER_SCENES, WeatherPreview } from '../../internal/valley/web/js/debug.js';
+import { Ephemeris } from '../../internal/valley/web/js/ephemeris.js';
+import { vec3, vec4 } from '../../internal/valley/web/js/gpu.js';
 
 function viewer(gl) {
   const info = { render: { calls: 0 } };
@@ -54,4 +56,67 @@ test('GPU samples wait for completion, skip invalid timings and release the quer
   assert.equal(active, false);
   stats.dispose();
   assert.equal(deleted, true);
+});
+
+function preview() {
+  const viewer = {
+    camera: { position: vec3(1, 400, 2) }, clearance: 12, yaw: Math.PI / 2, pitch: 0,
+    sky: { ephemeris: new Ephemeris(-36.78, 146.98) },
+    air: { cloud: { uCloudDrift: { value: vec4(50, 60, 0, 0) } }, mistDrift: { value: vec3(7, 8, 9) } },
+    post: {}, setSeason(ms) { this.season = ms; }, setWeather(state) { this.weather = state; },
+  };
+  const explorer = {
+    mode: 'walk',
+    jump(view, mode) { this.view = view; this.mode = mode; },
+  };
+  return new WeatherPreview(viewer, explorer);
+}
+
+test('each weather test isolates its effect at a fixed time and viewpoint', () => {
+  const p = preview();
+  const checks = {
+    rays: (w) => w.sunbeams !== false && w.fog > 0,
+    mist: (w) => w.creekMist > 0,
+    fog: (w) => w.fog > 0,
+    clouds: (w) => w.cover > 0 || w.high > 0,
+    gold: (w) => w.warmSun !== false,
+    rain: (w) => w.rain > 0,
+  };
+  assert.deepEqual(WEATHER_SCENES.map((s) => s.id).sort(), Object.keys(checks).sort());
+  for (const scene of WEATHER_SCENES) {
+    p.start(scene);
+    const { time, weather } = p.viewer;
+    assert.ok(checks[scene.id](weather), scene.id);
+    assert.equal(time, p.viewer.season);
+    assert.ok(p.viewer.sky.ephemeris.sun(time).altitude > 0);
+    const view = p.explorer.view;
+    p.toggle();
+    assert.equal(checks[scene.id](p.viewer.weather), false, scene.id);
+    assert.equal(p.state, p.viewer.weather);
+    if (scene.id === 'mist') assert.equal(p.viewer.weather.fog, weather.fog);
+    assert.equal(p.viewer.time, time);
+    assert.equal(p.explorer.view, view);
+    p.toggle();
+    assert.deepEqual(p.viewer.weather, weather);
+  }
+});
+
+test('changing tests and resetting the view keep the original return point and weather drift', () => {
+  const p = preview();
+  const drift = p.viewer.air.mistDrift.value;
+  p.start(WEATHER_SCENES[0]);
+  assert.equal(p.explorer.mode, 'fly');
+  p.viewer.camera.position.set(5, 6, 7);
+  p.start(WEATHER_SCENES[1]);
+  p.toggle();
+  drift.set(4, 5, 6);
+  p.resetView();
+  assert.equal(p.enabled, false);
+  assert.deepEqual(drift.toArray(), [0, 0, 0]);
+  p.stop();
+  assert.equal(p.scene, null);
+  assert.equal(p.explorer.mode, 'walk');
+  assert.deepEqual(p.explorer.view, [1, 2, 12, 90, 0]);
+  assert.deepEqual(drift.toArray(), [7, 8, 9]);
+  assert.deepEqual(p.viewer.air.cloud.uCloudDrift.value.toArray().slice(0, 2), [50, 60]);
 });

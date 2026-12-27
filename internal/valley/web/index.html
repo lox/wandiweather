@@ -70,6 +70,13 @@ button { background: none; border: 0; cursor: pointer; }
 #fps :nth-child(even) { text-align: right; }
 #fps span:nth-child(odd) { color: var(--soft); }
 #fps strong { font-size: 0.82rem; }
+#open-weather { grid-column: 1 / -1; pointer-events: auto; margin-top: 6px; height: 32px; font-size: 0.8rem; background: rgb(255 255 255 / 0.16); }
+#open-weather:hover { background: rgb(255 255 255 / 0.28); }
+#weather-controls { justify-self: center; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; padding: 5px; }
+#weather-controls .button { padding: 0 12px; height: 36px; }
+#weather-controls .button:not([aria-pressed="true"]) { background: rgb(255 255 255 / 0.12); }
+#weather-controls .button:hover { box-shadow: inset 0 0 0 1px var(--line); }
+#open-seasons:disabled { opacity: 0.55; cursor: default; }
 .top:has(#fps:not([hidden])) + .now { max-width: calc(100% - 2 * var(--edge) - 10.75rem); }
 
 .now { top: calc(max(12px, env(safe-area-inset-top)) + 56px); left: calc(var(--edge) + 4px); text-shadow: 0 1px 10px rgb(0 0 0 / 0.45), 0 0 2px rgb(0 0 0 / 0.3); }
@@ -159,6 +166,7 @@ dialog a { color: #a8d5ff; }
   .top nav .button { padding: 0; width: 40px; }
 }
 @media (max-width: 480px) { .temp { font-size: 3.7rem; } .detail { font-size: 0.84rem; } }
+@media (max-width: 380px) { #weather-controls .button { padding: 0 8px; font-size: 0.78rem; } }
 @media (max-height: 520px) {
   .temp { font-size: 2.9rem; } .detail, .source { font-size: 0.76rem; }
   .deck { grid-template-columns: auto minmax(0, 1fr) auto; }
@@ -188,6 +196,7 @@ dialog a { color: #a8d5ff; }
     <span>Draw calls</span><span id="draw-calls">–</span>
     <span>Window</span><span id="window-size">–</span>
     <span>Render</span><span id="render-size">–</span>
+    <button class="button" id="open-weather" aria-haspopup="dialog">Test weather</button>
   </div>
 </div>
 
@@ -203,7 +212,7 @@ dialog a { color: #a8d5ff; }
     <button id="walk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4.200" r="1.700" fill="currentColor" stroke="none"/><path d="M12.500 8.500L11 14l3 3 1 4.500M11 14l-1.500 3.500L7 21M12.500 8.500L9 10l-1.500 3M12.500 8.500l2.500 3 3 .8"/></svg>Walk</button>
     <button id="fly" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8c4-3 7 0 9 4 2-4 5-7 9-4"/><path d="M9.500 17l2.500-5 2.500 5"/></svg>Fly</button>
   </div>
-  <div class="time glass">
+  <div class="time glass" id="timeline">
     <div class="row">
       <button class="button round" id="play" aria-pressed="false" aria-label="Play the day"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.500v13l11-6.500z"/></svg></button>
       <output id="clock"></output>
@@ -211,8 +220,19 @@ dialog a { color: #a8d5ff; }
     </div>
     <div class="strip"><canvas id="strip"></canvas><input type="range" id="when" aria-label="Time" step="300000"></div>
   </div>
+  <div class="time glass" id="weather-controls" role="group" aria-label="Weather preview" hidden>
+    <button class="button" id="weather-effect" aria-pressed="true"></button>
+    <button class="button" id="weather-reset">Reset view</button>
+    <button class="button" id="weather-exit">Exit</button>
+  </div>
   <div class="where glass"><svg class="dial" id="dial" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="16" fill="rgb(255 255 255 / 0.1)"/><g><path d="M17 4.500l3.600 12.500h-7.200z" fill="#ff7a59"/><path d="M17 29.500l3.600-12.500h-7.200z" fill="rgb(255 255 255 / 0.75)"/></g></svg><div><span id="facing"></span><small id="height"></small></div></div>
 </div>
+
+<dialog id="weather-tests" class="glass" aria-labelledby="weather-title">
+  <header><h2 id="weather-title">Test weather</h2><form method="dialog"><button class="button" aria-label="Close">Close</button></form></header>
+  <p>Jump to a simulated scene, then switch the effect on and off. Exit returns you to your previous view and weather.</p>
+  <ul class="places" id="weather-list"></ul>
+</dialog>
 
 <dialog id="places" class="glass" aria-labelledby="places-title">
   <header><h2 id="places-title">Places</h2><form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
@@ -233,7 +253,7 @@ dialog a { color: #a8d5ff; }
     <dt>E and C</dt><dd>Up and down. Go up from the ground to take off</dd>
     <dt>Scroll</dt><dd>Move ahead or back</dd>
     <dt>Double-click</dt><dd>Go to that spot</dd>
-    <dt>F</dt><dd>Show or hide FPS, GPU time, draw calls and resolution</dd>
+    <dt>F</dt><dd>Show performance stats and Test weather. Press again to exit.</dd>
   </dl>
   <dl class="keys" id="keys-touch" hidden>
     <dt>Left thumb</dt><dd>Move</dd>

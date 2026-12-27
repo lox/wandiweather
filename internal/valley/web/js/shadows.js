@@ -223,11 +223,29 @@ vec4 castPosition(vec3 world) {
 }
 `;
 
-const NEAR_GLSL = /* glsl */ `
+const NEAR_MAP = /* glsl */ `
 uniform highp sampler2DShadow uNear;
 uniform mat4 uNearMatrix[4];
 uniform vec4 uNearOn;
 uniform float uNearReach, uNearSign;
+`;
+
+// Fog only needs a single filtered comparison. The second cascade covers the
+// nearby canopy without paying for surface penumbrae at every step in the air.
+export const CANOPY_GLSL = /* glsl */ `${NEAR_MAP}
+float canopySun(vec3 p, float eye) {
+  if (uNearOn.y < 0.5 || eye >= 120.0) return 1.0;
+  vec3 q = (uNearMatrix[1] * vec4(p, 1.0)).xyz;
+  vec3 edge = min(q, 1.0 - q);
+  float inside = min(min(edge.x, edge.y), edge.z);
+  if (inside <= 0.002) return 1.0;
+  float ref = uNearSign > 0.0 ? q.z : 1.0 - q.z;
+  float light = texture(uNear, vec3((q.xy + vec2(1.0, 0.0)) * 0.5, ref));
+  return mix(1.0, light, smoothstep(0.002, 0.12, inside) * (1.0 - smoothstep(75.0, 120.0, eye)));
+}
+`;
+
+const NEAR_GLSL = /* glsl */ `${NEAR_MAP}
 float nearSun(vec3 p, vec3 n, float eye, float noise) {
   float light = 1.0;
   for (int k = 0; k < 4; k++) {

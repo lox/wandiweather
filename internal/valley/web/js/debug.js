@@ -1,3 +1,5 @@
+import { Weather } from './weather.js';
+
 // Only active while the debug panel is visible. Keep a single timer query in
 // flight and sample at most ten frames per second without waiting for the GPU.
 export class FrameStats {
@@ -64,5 +66,78 @@ export class FrameStats {
     };
     this.reset(now);
     return stats;
+  }
+}
+
+// Times are local to the valley in summer. The five view numbers are the
+// arguments to Viewer.stand: east, south, height, bearing and tilt.
+export const WEATHER_SCENES = [
+  { id: 'rays', name: 'Sunbeams', place: 'Chinese Swing Bridge', at: '07:06', view: [-119, -627, 3.7, 116, 4], cloud: 10, dewpoint: 11.05, off: { sunbeams: false } },
+  { id: 'mist', name: 'Creek mist', place: 'Morses Creek', at: '06:58', view: [-129, -616, 2.25, 150, -7], cloud: 8, dewpoint: 11.42, off: { creekMist: 0 } },
+  { id: 'fog', name: 'Valley fog', place: 'Above the village', at: '06:37', view: [-420, -760, 122, 176, -9], cloud: 30, dewpoint: 11.6, off: { fog: 0, creekMist: 0 } },
+  { id: 'clouds', name: 'Clouds', place: 'Above Mystic', at: '13:00', view: [-1100, -2250, 120, 152, -1], cloud: 40, off: { cover: 0, high: 0, gloom: 0 } },
+  { id: 'gold', name: 'Golden light', place: 'Western ridges', at: '19:26', view: [-420, -760, 165, 181, -5], cloud: 26, off: { warmSun: false } },
+  { id: 'rain', name: 'Rain', place: 'Wandi Pub', at: '13:30', view: [268, -189, 1.7, 281, 3], cloud: 98, dewpoint: 11.58, rain: 8, off: { rain: 0 } },
+].map(({ at, ...scene }) => ({ ...scene, time: `2026-12-27T${at}:00+11:00` }));
+
+export class WeatherPreview {
+  constructor(viewer, explorer) {
+    this.viewer = viewer;
+    this.explorer = explorer;
+    this.scene = null;
+  }
+
+  start(scene) {
+    const { viewer, explorer } = this;
+    const { cloud, mistDrift } = viewer.air;
+    if (!this.scene) {
+      const { x, z } = viewer.camera.position;
+      const degrees = 180 / Math.PI;
+      this.saved = {
+        view: [x, z, viewer.clearance, viewer.yaw * degrees, viewer.pitch * degrees], mode: explorer.mode,
+        cloud: cloud.uCloudDrift.value.clone(), mist: mistDrift.value.clone(),
+      };
+    }
+    // Keep test readings out of the station history and forecast.
+    const { time, rain = 0 } = scene;
+    const weather = new Weather({
+      readings: [{ time, temp: 12, dewpoint: scene.dewpoint, wind_speed: 2, wind_dir: 'NW', rain_rate: rain }],
+      hours: [{ time, cloud_cover: scene.cloud }], past: [], rain_rate: rain, inversion: { active: true, strength: 3 },
+    });
+    this.scene = scene;
+    this.enabled = true;
+    viewer.time = Date.parse(time);
+    viewer.pace = 1;
+    viewer.setSeason(viewer.time);
+    this.on = weather.at(viewer.time, viewer.sky.ephemeris.sun(viewer.time).altitude);
+    this.off = { ...this.on, ...scene.off };
+    viewer.setWeather(this.state);
+    this.resetView();
+  }
+
+  resetView() {
+    const { cloud, mistDrift } = this.viewer.air;
+    cloud.uCloudDrift.value.x = cloud.uCloudDrift.value.y = 0;
+    mistDrift.value.set(0, 0, 0);
+    this.explorer.jump(this.scene.view, 'fly');
+  }
+
+  get state() {
+    return this.enabled ? this.on : this.off;
+  }
+
+  toggle() {
+    this.enabled = !this.enabled;
+    this.viewer.setWeather(this.state);
+    this.viewer.post.reset = true;
+  }
+
+  // The regular timeline supplies the time, season and weather again on exit.
+  stop() {
+    const { view, mode, cloud, mist } = this.saved;
+    this.viewer.air.cloud.uCloudDrift.value.copy(cloud);
+    this.viewer.air.mistDrift.value.copy(mist);
+    this.explorer.jump(view, mode);
+    this.scene = null;
   }
 }

@@ -153,6 +153,18 @@ export class Explorer extends EventTarget {
     this.dispatchEvent(new CustomEvent('leave'));
   }
 
+  // A test view is an immediate cut. Leave no momentum or image history
+  // from the previous view, even if a tour was in progress.
+  jump(view, mode) {
+    this.leave();
+    this.velocity.fill(0);
+    this.turn.fill(0);
+    this.fall = 0;
+    this.viewer.stand(...view);
+    this.setMode(mode);
+    this.viewer.post.reset = true;
+  }
+
   // Comes down from flight to stand on the ground below.
   land() {
     const { x, z } = this.viewer.camera.position;

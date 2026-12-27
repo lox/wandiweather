@@ -52,7 +52,9 @@ To add a landmark, write a function that builds it with the parts in [`joinery.j
 - **Rain** uses the same between-tips rate as the front page.
 - **Wind** at the station moves the trees and grass, and fills the windsocks at the flying sites.
 
-Individual clouds are invented. Their amount, height and drift are not.
+The weather sets cloud amount, height and drift. [`air.js`](../internal/valley/web/js/air.js) shapes individual clouds with noise and uses the same shapes to cast their shadows. At low sun angles the shadow map follows the line from the viewer to the Sun, which can meet the clouds kilometres away.
+
+Fog pools over the valley floor. Where the creek bed holds water, a thinner layer of mist rises and drifts with the wind. Its strength follows the same calm, damp conditions as valley fog. The exact banks of mist and gaps in the clouds are simulated. Shafts of light follow the shadows of clouds, ridges and nearby trees.
 
 ## Rebuilding the model
 
@@ -74,6 +76,8 @@ Run one build at a time: the steps share `manifest.json`. Downloads and slow ste
 The page needs WebGL2 with float render targets, and a real GPU. It picks its own detail level and keeps adjusting, and touch screens get smaller textures. The address keeps your place: `#east,north,height,bearing,tilt`. Add `?still` to stop the frame loop for screenshots; `window.valley` is the viewer.
 
 Press **F** to toggle the performance panel, or open `/valley?debug` to start with it visible. It averages FPS, time between frames and draw calls per frame over half a second, and resets when you switch tabs.
+
+Choose **Test weather** in the panel to jump to a viewpoint with simulated conditions. Click the effect at the bottom to switch it on and off at the same time of day. **Reset view** brings you back to the starting point. **Exit** or **F** restores your previous view and timeline. To open a scene directly, use `/valley?debug=rays` for sunbeams, or replace `rays` with `mist`, `fog`, `clouds`, `gold` or `rain`.
 
 **GPU** averages the browser's WebGL timer readings for up to ten sampled frames per second. This can exceed the interval between frames. Use it to compare GPU work across views and detail settings. A dash means the browser has no valid timing yet or does not support GPU timers.
 

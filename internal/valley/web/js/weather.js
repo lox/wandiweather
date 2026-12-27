@@ -189,6 +189,7 @@ export class Weather {
       density: 0.028 + 0.012 * clamp(gloom),
       high: Math.min(1, veil),
       fog: 0.007 * Math.max(fog, scud),
+      creekMist: fog, // the shallow layer over water needs calm, saturated air even when there is scud
       fogDepth: fog >= scud ? 45 + 10 * Math.min(this.inversion, 7) : 170,
       fogTop: fog >= scud ? 620 : 900,
       haze: clamp(0.92 * this.haze * swell, 2, 160),
