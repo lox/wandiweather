@@ -29,15 +29,32 @@ export class Labels {
     item.width = item.node.offsetWidth;
   }
 
-  // Nothing but open air between the eye and a point.
+  // Nothing but open air between the eye and a point: no hill, and no building.
   open(item) {
-    const { camera, dem } = this.viewer;
+    const { camera, dem, footprints } = this.viewer;
     const { x, y, z } = camera.position;
+    const [dx, dy, dz] = [item.x - x, item.y - y, item.z - z];
+    const far = Math.hypot(dx, dz);
     for (let k = 1; k < 40; k++) {
       const t = k / 40;
-      const far = Math.hypot(item.x - x, item.z - z);
       const sag = (far * far * t * (1 - t)) / (2 * EARTH_RADIUS); // the Earth bulges between them
-      if (dem.at(x + (item.x - x) * t, z + (item.z - z) * t) + sag > y + (item.y - y) * t) return false;
+      if (dem.at(x + dx * t, z + dz * t) + sag > y + dy * t) return false;
+    }
+    for (let i = 0; i < footprints.length; i += 6) {
+      const ox = x - footprints[i];
+      const oz = z - footprints[i + 1];
+      const a = footprints[i + 2];
+      const b = footprints[i + 3];
+      if (Math.abs(ox * dz - oz * dx) > (a + b) * far) continue; // well to one side
+      const c = Math.cos(footprints[i + 4]);
+      const s = Math.sin(footprints[i + 4]);
+      let from = 0; // the share of the way that lies over the building
+      let to = 1;
+      for (const [p, d, half] of [[ox * c - oz * s, dx * c - dz * s, a], [ox * s + oz * c, dx * s + dz * c, b]]) {
+        from = Math.max(from, Math.min((-half - p) / d, (half - p) / d));
+        to = Math.min(to, Math.max((-half - p) / d, (half - p) / d));
+      }
+      if (from < to && y + dy * (dy > 0 ? from : to) < footprints[i + 5]) return false;
     }
     return true;
   }
