@@ -29,8 +29,15 @@
         {{if .AirQuality}}
         <span class="pill{{if .HasAirWarning}} tone-warn{{end}}"><i class="dot aq-{{.AirQuality.CategoryClass}}"></i>{{if .AirQuality.HasRealTimeAQI}}Air {{.AirQuality.Category}} · AQI {{.AirQuality.RealTimeAQI}}{{else}}PM2.5 {{printf "%.1f" .AirQuality.PM25}} µg/m³{{end}}</span>
         {{end}}
-        {{if and .TodayForecast .TodayForecast.UVMax (not .IsNight)}}
-        <span class="pill uv-{{.TodayForecast.UVCategory}}">UV {{printf "%.0f" (deref .TodayForecast.UVMax)}} {{template "uv-label" .TodayForecast.UVCategory}}</span>
+        {{if not .IsNight}}
+        {{if and .Primary .Primary.UV.Valid}}
+        <span class="pill uv-{{.UVNowCategory}}" data-uv-until="{{.UVValidUntil.UnixMilli}}">UV now {{rounded .Primary.UV.Float64}} · {{template "uv-label" .UVNowCategory}}</span>
+        {{else}}
+        <span class="pill">UV now {{if .UVValidUntil}}stale{{else}}unavailable{{end}}</span>
+        {{end}}
+        {{if and .TodayForecast .TodayForecast.UVMax}}
+        <span class="pill uv-{{.TodayForecast.UVCategory}}">UV forecast peak {{rounded .TodayForecast.UVMax}} · {{template "uv-label" .TodayForecast.UVCategory}}{{with .TodayForecast.UVPeakTime}} around {{.Format "3 pm"}}{{end}}</span>
+        {{end}}
         {{end}}
         {{if and .Inversion .Inversion.Active}}
         <span class="pill tone-inv">Inversion {{printf "%+.1f" .Inversion.Strength}}° · Valley {{printf "%.1f" .Inversion.ValleyAvg}}° / Upper {{printf "%.1f" .Inversion.UpperAvg}}°</span>
@@ -109,8 +116,8 @@
                 {{end}}
                 {{with .TodayForecast.UVMax}}
                 <div class="range-item">
-                    <span class="range-value uv-text-{{$.TodayForecast.UVCategory}}">{{printf "%.0f" (deref .)}}</span>
-                    <span class="range-label">UV {{template "uv-label" $.TodayForecast.UVCategory}}{{if and $.TodayForecast.UVStartTime $.TodayForecast.UVEndTime}} · {{$.TodayForecast.UVStartTime.Format "3:04 PM"}}–{{$.TodayForecast.UVEndTime.Format "3:04 PM"}}{{end}}</span>
+                    <span class="range-value uv-text-{{$.TodayForecast.UVCategory}}">{{rounded .}}</span>
+                    <span class="range-label">UV forecast peak · {{template "uv-label" $.TodayForecast.UVCategory}}{{if and $.TodayForecast.UVStartTime $.TodayForecast.UVEndTime}}<br>Sun protection {{$.TodayForecast.UVStartTime.Format "3:04 PM"}}–{{$.TodayForecast.UVEndTime.Format "3:04 PM"}}{{end}}</span>
                 </div>
                 {{end}}
             </div>
@@ -203,11 +210,13 @@
             <article class="card tile">
                 <div class="card-title">{{template "icon" "sun"}}UV index</div>
                 {{if and .Primary .Primary.UV.Valid}}
-                <div class="tile-value">{{printf "%.0f" .Primary.UV.Float64}} <small>now</small></div>
-                <div class="spectrum uv" style="--pos: {{printf "%.1f" .Primary.UV.Float64}}" aria-hidden="true"><i></i></div>
+                <div id="uv-reading">
+                    <div class="tile-value">{{rounded .Primary.UV.Float64}} <small>now</small></div>
+                    <div class="spectrum uv" style="--pos: {{printf "%.1f" .Primary.UV.Float64}}" aria-hidden="true"><i></i></div>
+                </div>
                 {{end}}
                 {{if and .TodayForecast .TodayForecast.UVMax}}
-                <div class="tile-sub">{{if eq .TodayForecast.Period "tonight"}}Peaked{{else}}Peaks{{end}} {{printf "%.0f" (deref .TodayForecast.UVMax)}}, {{template "uv-label" .TodayForecast.UVCategory}}{{if and .TodayForecast.UVStartTime .TodayForecast.UVEndTime}}<br>Sun protection {{.TodayForecast.UVStartTime.Format "3:04 PM"}}–{{.TodayForecast.UVEndTime.Format "3:04 PM"}}{{end}}</div>
+                <div class="tile-sub">Forecast peak {{rounded .TodayForecast.UVMax}} · {{template "uv-label" .TodayForecast.UVCategory}}{{if and .TodayForecast.UVStartTime .TodayForecast.UVEndTime}}<br>Sun protection {{.TodayForecast.UVStartTime.Format "3:04 PM"}}–{{.TodayForecast.UVEndTime.Format "3:04 PM"}}{{end}}</div>
                 {{end}}
             </article>
             {{end}}

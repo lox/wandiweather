@@ -90,7 +90,9 @@ struct ValleyDashboardView: View {
                                 offlineCachedBanner(updatedAt: w.updatedAt, theme: theme)
                             }
 
-                            floatingHero(w: w)
+                            TimelineView(.everyMinute) { _ in
+                                floatingHero(w: w)
+                            }
 
                             if !urgentAlerts.isEmpty {
                                 urgentAlertsSection(urgentAlerts)
@@ -236,7 +238,8 @@ struct ValleyDashboardView: View {
 
     private func floatingHero(w: WidgetResponse) -> some View {
         let fade = Double(max(0.15, 1 - collapseProgress * 0.9))
-        let pills = w.dashboardPills
+        // A minute timeline's first date can predate the cached reading's expiry.
+        let pills = w.dashboardPills(at: .now)
         let hasElevatedFirePill = pills.contains { $0.id == "fire" }
 
         return VStack(spacing: 5) {

@@ -416,21 +416,27 @@ public struct LockScreenRectangularView: View {
 // MARK: - Lock Screen UV Circular Badge
 
 public struct LockScreenUVCircularView: View {
-    public let response: WidgetResponse
-    public init(response: WidgetResponse) { self.response = response }
+    let uv: UVSummary
 
     public var body: some View {
-        let uv = response.uvSummary
-        Gauge(value: uv.gaugeValue, in: 0...UVSummary.scaleMax) {
-            Text("UV")
-                .font(.system(size: 10, weight: .bold, design: .rounded))
-        } currentValueLabel: {
-            Text(uv.displayValue)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .monospacedDigit()
+        ZStack {
+            if uv.liveUV != nil {
+                Gauge(value: uv.gaugeValue, in: 0...UVSummary.scaleMax) { EmptyView() }
+                    .gaugeStyle(.accessoryCircular)
+                    .tint(uv.isNight ? Gradient(colors: [.secondary]) : UVCategory.spectrumGradient)
+            }
+            VStack(spacing: 0) {
+                Text(uv.displayValue)
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                Text(uv.badgeLabel)
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
         }
-        .gaugeStyle(.accessoryCircular)
-        .tint(uv.isNight ? Gradient(colors: [.secondary]) : UVCategory.spectrumGradient)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(uv.badgeLabel)
+        .accessibilityValue(uv.liveUV == nil ? "" : uv.displayValue)
     }
 }
 

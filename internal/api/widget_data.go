@@ -67,20 +67,21 @@ type WidgetPalette struct {
 }
 
 type WidgetCurrent struct {
-	Temp           *float64 `json:"temp,omitempty"`
-	ValleyTemp     *float64 `json:"valley_temp,omitempty"`
-	FeelsLike      *float64 `json:"feels_like,omitempty"`
-	TempChangeRate *float64 `json:"temp_change_rate,omitempty"`
-	Humidity       *int64   `json:"humidity,omitempty"`
-	Dewpoint       *float64 `json:"dewpoint,omitempty"`
-	Pressure       *float64 `json:"pressure,omitempty"`
-	WindSpeed      *float64 `json:"wind_speed,omitempty"`
-	WindGust       *float64 `json:"wind_gust,omitempty"`
-	WindDir        string   `json:"wind_dir,omitempty"`
-	UV             *float64 `json:"uv,omitempty"`
-	PrecipRate     *float64 `json:"precip_rate,omitempty"`
-	PrecipToday    *float64 `json:"precip_today,omitempty"`
-	IsRaining      bool     `json:"is_raining"`
+	Temp           *float64   `json:"temp,omitempty"`
+	ValleyTemp     *float64   `json:"valley_temp,omitempty"`
+	FeelsLike      *float64   `json:"feels_like,omitempty"`
+	TempChangeRate *float64   `json:"temp_change_rate,omitempty"`
+	Humidity       *int64     `json:"humidity,omitempty"`
+	Dewpoint       *float64   `json:"dewpoint,omitempty"`
+	Pressure       *float64   `json:"pressure,omitempty"`
+	WindSpeed      *float64   `json:"wind_speed,omitempty"`
+	WindGust       *float64   `json:"wind_gust,omitempty"`
+	WindDir        string     `json:"wind_dir,omitempty"`
+	UV             *float64   `json:"uv,omitempty"`
+	UVValidUntil   *time.Time `json:"uv_valid_until,omitempty"`
+	PrecipRate     *float64   `json:"precip_rate,omitempty"`
+	PrecipToday    *float64   `json:"precip_today,omitempty"`
+	IsRaining      bool       `json:"is_raining"`
 }
 
 type WidgetToday struct {
@@ -95,6 +96,7 @@ type WidgetToday struct {
 	ForecastUVMax     *float64   `json:"forecast_uv_max,omitempty"`
 	UVCategory        string     `json:"uv_category,omitempty"`
 	UVStartTime       *time.Time `json:"uv_start_time,omitempty"`
+	UVPeakTime        *time.Time `json:"uv_peak_time,omitempty"`
 	UVEndTime         *time.Time `json:"uv_end_time,omitempty"`
 	PrecipChance      int64      `json:"precip_chance"`
 	PrecipDisplay     string     `json:"precip_display,omitempty"`
@@ -266,6 +268,7 @@ func (s *Server) getWidgetData(hourlyHours int, localTemps bool) (*WidgetRespons
 
 	// Current observations
 	wc := WidgetCurrent{
+		UVValidUntil:   current.UVValidUntil,
 		Temp:           current.DisplayTemp(),
 		FeelsLike:      current.FeelsLike,
 		TempChangeRate: current.TempChangeRate,
@@ -327,6 +330,7 @@ func (s *Server) getWidgetData(hourlyHours int, localTemps bool) (*WidgetRespons
 			wt.ForecastMax = &maxT
 			wt.ForecastUVMax = current.TodayForecast.UVMax
 			wt.UVCategory = current.TodayForecast.UVCategory
+			wt.UVPeakTime = current.TodayForecast.UVPeakTime
 			wt.UVStartTime = current.TodayForecast.UVStartTime
 			wt.UVEndTime = current.TodayForecast.UVEndTime
 			wt.PrecipChance = current.TodayForecast.PrecipChance
