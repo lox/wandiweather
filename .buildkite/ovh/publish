@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Vendor this file and sign-image together from a reviewed lox/ops revision.
+# Vendor the complete .buildkite/ovh directory from a reviewed lox/ops revision.
 set -euo pipefail
 umask 077
 app=$BUILDKITE_PIPELINE_SLUG
@@ -41,7 +41,10 @@ chmod +x cosign
 export PATH="$tmp:$PATH"
 oidc() { buildkite-agent oidc request-token --audience "$1" --lifetime 300; }
 oidc "urn:lox:$app:sign" > aws.jwt
-digest=$(AWS_REGION=ap-southeast-2 AWS_ROLE_ARN="arn:aws:iam::005820773040:role/${app}ReleaseSigner" \
+role=${app}ReleaseSigner
+# Keep the original case-sensitive IAM role and its existing OIDC trust.
+if [[ $app == yotobox ]]; then role=YotoBoxReleaseSigner; fi
+digest=$(AWS_REGION=ap-southeast-2 AWS_ROLE_ARN="arn:aws:iam::005820773040:role/$role" \
   AWS_WEB_IDENTITY_TOKEN_FILE="$tmp/aws.jwt" "$kit/sign-image" layout "awskms:///$OVH_KEY_ARN")
 rm aws.jwt
 tailscaled --state=mem: --tun=userspace-networking --socket="$tmp/ts.sock" \
@@ -63,3 +66,10 @@ target="$registry/candidate/$app:image-$BUILDKITE_BUILD_NUMBER"
 registry_client cp --recursive --from-oci-layout "layout@$digest" "$target"
 [[ $(registry_client resolve "$target") == "$digest" ]]
 echo "Published $target at $digest"
+
+# A large image upload can outlive either short-lived token. Route only registry traffic via Tailscale.
+oidc urn:lox:zot:trial-live | registry_client login --username oidc --password-stdin "$registry"
+oidc "urn:lox:$app:sign" > aws.jwt
+env -u no_proxy -u https_proxy NO_PROXY=amazonaws.com HTTPS_PROXY=http://127.0.0.1:19081 DOCKER_CONFIG="$tmp/auth" \
+  AWS_REGION=ap-southeast-2 AWS_ROLE_ARN="arn:aws:iam::005820773040:role/$role" AWS_WEB_IDENTITY_TOKEN_FILE="$tmp/aws.jwt" \
+  "$kit/publish-release" "$registry/candidate/$app" "$BUILDKITE_BUILD_NUMBER" "$digest" "awskms:///$OVH_KEY_ARN"
