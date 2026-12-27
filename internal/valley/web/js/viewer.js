@@ -323,7 +323,8 @@ export class Viewer {
     this.jitter = vec2(halton(k, 2) - 0.5, halton(k, 3) - 0.5);
     const shift = new THREE.Matrix4().makeTranslation((2 * this.jitter.x) / this.size.x, (2 * this.jitter.y) / this.size.y, 0);
     frame.uViewProj.value.multiplyMatrices(shift, this.viewProj);
-    frame.uInvViewProj.value.copy(this.viewProj).invert();
+    // Sky and air look through the same jittered pixels as the terrain.
+    frame.uInvViewProj.value.copy(frame.uViewProj.value).invert();
     frame.uCamera.value.copy(camera.position);
     const p = camera.projectionMatrix.elements;
     frame.uDepthParams.value.set(p[10], p[14], this.reversed ? 1 : 2, this.reversed ? 0 : -1);

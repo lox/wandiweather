@@ -155,9 +155,11 @@ float fogAt(vec3 p, float t, out float under) {
 float spaced(float x) { return mix(x, x * x, 0.88); } // steps closest together near the eye
 vec3 greyed(vec3 c) { return mix(c, vec3(dot(c, vec3(0.3333))) * vec3(0.97, 1.0, 1.05), 0.3 + 0.6 * uCloudy); }
 void main() {
-  ivec2 at = min(ivec2(floor(gl_FragCoord.xy) * uDivide + uPick), ivec2(uFull) - 1);
+  // Keep the sample grid regular even in a partial block at the far edge.
+  vec2 pixel = floor(gl_FragCoord.xy) * uDivide + uPick;
+  ivec2 at = min(ivec2(pixel), ivec2(uFull) - 1);
   float stored = texelFetch(uDepth, at, 0).r, noise = dither(gl_FragCoord.xy, uFrame);
-  vec2 uv = (vec2(at) + 0.5) / uFull;
+  vec2 uv = (pixel + 0.5) / uFull;
   bool sky = abs(stored - uFarZ) < 1e-7;
   vec4 h = uInvViewProj * vec4(uv * 2.0 - 1.0, sky ? 0.5 : stored * uDepthParams.z + uDepthParams.w, 1.0);
   vec3 ray = h.xyz / h.w;
@@ -292,7 +294,8 @@ const COMPOSE = /* glsl */ `${SEEN_GLSL}
 uniform sampler2D uColour, uDepth, uAir, uWhere;
 uniform mat4 uInvViewProj;
 uniform vec3 uCamera;
-uniform float uFarZ;
+uniform float uFarZ, uDivide;
+uniform vec2 uPick;
 out vec4 o;
 // How badly air measured to one distance suits another. Sky takes the haze off again
 // that it holds already, so its air suits nothing else.
@@ -304,7 +307,10 @@ void main() {
   bool sky = abs(stored - uFarZ) < 1e-7;
   vec4 h = uInvViewProj * vec4(vUv * 2.0 - 1.0, sky ? 0.5 : stored * uDepthParams.z + uDepthParams.w, 1.0);
   vec3 ray = h.xyz / h.w; float reach = seen(sky, length(ray));
-  vec2 size = vec2(textureSize(uAir, 0)), p = vUv * size - 0.5; ivec2 i = ivec2(floor(p)); vec2 f = p - vec2(i);
+  // Invert the march's pixel mapping. Assuming every sample was taken at
+  // the centre of its block would move the sky every time uPick advances.
+  vec2 size = vec2(textureSize(uAir, 0)), p = (gl_FragCoord.xy - 0.5 - uPick) / uDivide;
+  ivec2 i = ivec2(floor(p)); vec2 f = p - vec2(i);
   vec4 sum = vec4(0.0); float total = 0.0, nearest = 1e9;
   for (int k = 0; k < 4; k++) {
     ivec2 q = clamp(i + ivec2(k & 1, k >> 1), ivec2(0), ivec2(size) - 1);
@@ -362,6 +368,7 @@ export class Air {
     this.fog = uniform(vec4(0, 60, 500, 0));
     this.mistDrift = uniform(vec3());
     this.rain = uniform(0);
+    const grid = { uDivide: uniform(2), uPick: uniform(vec2()) };
     this.march = pass({
       defines: { STEPS: HAZE_STEPS },
       fragment: `${NOISE_GLSL}${LIGHT_GLSL}${DEPTH_GLSL}${ATMOSPHERE_GLSL}${CLOUD_GLSL}${CLOUD_SUN_GLSL}${CANOPY_GLSL}${PAINT_GLSL}${HEIGHT_GLSL}
@@ -372,12 +379,12 @@ ${MARCH}`,
         ...this.cloud, uCloudShade: shared.uCloudShade, uCloudSheet: shared.uCloudSheet, uTransmittance, uMultiscatter, uMie,
         ...ground.paint.shared, ...ground.terrain.demUniforms, ...near.shared, uMistDrift: this.mistDrift,
         uShadowTop: ridges.top, uFloor: uniform(dataTexture(data, size, size, { format: THREE.RedFormat, type: THREE.HalfFloatType })),
-        uDepth: uniform(null), uDivide: uniform(2), uFull: uniform(vec2()), uPick: uniform(vec2()), uLightTop: this.lightTop, uAfterglow: this.afterglow, uFog: this.fog, uRain: this.rain, uSteps: uniform(44),
+        ...grid, uDepth: uniform(null), uFull: uniform(vec2()), uLightTop: this.lightTop, uAfterglow: this.afterglow, uFog: this.fog, uRain: this.rain, uSteps: uniform(44),
       },
     });
     this.compose = pass({
       fragment: DEPTH_GLSL + COMPOSE,
-      uniforms: { ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uFarZ'), uColour: uniform(null), uDepth: uniform(null), uAir: uniform(null), uWhere: uniform(null) },
+      uniforms: { ...grid, ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uFarZ'), uColour: uniform(null), uDepth: uniform(null), uAir: uniform(null), uWhere: uniform(null) },
     });
     this.divide = 2;
   }

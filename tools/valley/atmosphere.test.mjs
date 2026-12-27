@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Air } from '../../internal/valley/web/js/air.js';
 import { frame } from '../../internal/valley/web/js/frame.js';
-import { vec3 } from '../../internal/valley/web/js/gpu.js';
+import { THREE, vec3 } from '../../internal/valley/web/js/gpu.js';
 import { noClouds } from '../../internal/valley/web/js/shadows.js';
 import { Viewer } from '../../internal/valley/web/js/viewer.js';
 import { Weather } from '../../internal/valley/web/js/weather.js';
@@ -102,4 +102,34 @@ test('the last gaps in an overcast deck close gradually without leaking direct l
   assert.ok(light(0.9) > light(0.95));
   assert.ok(light(0.95) > 0);
   assert.equal(light(1), 0);
+});
+
+test('the sky ray projects back onto the same pixel as the terrain through every jitter phase', () => {
+  const camera = new THREE.PerspectiveCamera(55, 1.5, 0.1, 90000);
+  const viewer = { camera, yaw: 2.6, pitch: -0.12, size: { x: 1280, y: 720 }, dem: { at: () => 0 } };
+  const air = atmosphere();
+  for (let i = 0; i < 16; i++) {
+    viewer.frameIndex = i;
+    Viewer.prototype.updateCamera.call(viewer);
+    const pixel = vec3(0.4, -0.2, 0.5);
+    const world = pixel.clone().applyMatrix4(air.march.uniforms.uInvViewProj.value);
+    assert.ok(world.applyMatrix4(frame.uViewProj.value).distanceTo(pixel) < 1e-9);
+  }
+});
+
+test('air reconstruction tracks the moving sample within each 2×2 or 3×3 block', () => {
+  const air = atmosphere();
+  for (const divide of [2, 3]) {
+    air.divide = divide;
+    air.resize({ x: 641, y: 359 });
+    const phases = new Set();
+    for (let frame = 0; frame < divide ** 2; frame++) {
+      air.run(null, null, frame);
+      const { uPick, uDivide } = air.compose.uniforms;
+      assert.equal(uDivide?.value, divide);
+      assert.deepEqual(uPick.value, air.march.uniforms.uPick.value);
+      phases.add(uPick.value.toArray().join(','));
+    }
+    assert.equal(phases.size, divide ** 2);
+  }
 });

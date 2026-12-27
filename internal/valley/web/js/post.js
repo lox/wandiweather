@@ -153,7 +153,7 @@ export class Post {
     this.temporal = pass({
       fragment: TEMPORAL,
       uniforms: {
-        ...pick('uInvViewProj', 'uDepthParams'),
+        ...pick('uDepthParams'), uInvViewProj: uniform(new THREE.Matrix4()),
         uColour: uniform(null), uDepth: uniform(null), uHistory: uniform(null), uToPrevious: uniform(new THREE.Matrix4()), uMoved: uniform(vec3()),
         uJitter: uniform(vec2()), uSize: uniform(vec2()), uOutput: uniform(vec2()), uBlend: uniform(0),
       },
@@ -186,6 +186,9 @@ export class Post {
     t.uColour.value = colour;
     t.uDepth.value = depth;
     t.uHistory.value = from.texture;
+    // History is already on the output grid. Only the current samples
+    // need the camera jitter, which the temporal filter applies separately.
+    t.uInvViewProj.value.copy(viewProj).invert();
     t.uToPrevious.value.copy(this.previous);
     t.uMoved.value.copy(camera).sub(this.lastCamera);
     t.uJitter.value.copy(jitter);
