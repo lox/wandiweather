@@ -77,6 +77,13 @@ void main() {
     float trust = smoothstep(0.0, 0.5, cloud) * (1.0 - smoothstep(0.25, sky ? 6.0 : 2.0, speed));
     spread += 0.65 * max(m1.x, old.x) * trust;
   }
+  // Air marks nearby surfaces with -1, or -2 if they receive contact
+  // shadows. Where receivers dominate, let the rotating samples settle.
+  // Tighten the clamp again in motion to avoid trails behind edges.
+  bool receiver = parallax < -1.5 * total;
+  if (receiver && recentCloud < 0.0) {
+    spread += 0.16 * m1.x * (1.0 - smoothstep(0.12, 1.6, speed));
+  }
   vec3 lo = m1 - spread, hi = m1 + spread;
   vec3 mid = 0.5 * (lo + hi), half_ = 0.5 * (hi - lo) + 1e-5, off = old - mid;
   vec3 a = abs(off / half_);
@@ -84,7 +91,7 @@ void main() {
   if (over > 1.0) old = mid + off / over;
   float k = (0.05 + 0.10 * smoothstep(0.5, 12.0, speed)) * mix(0.35, 1.0, best);
   // After a cut, average the samples so the first noisy ray doesn't dominate.
-  if (cloud > 0.0) k = max(k, uBlend);
+  if (cloud > 0.0 || receiver) k = max(k, uBlend);
   o = vec4(unsquash(max(toRgb(mix(old, now, k)), 0.0)), cloud);
 }`;
 

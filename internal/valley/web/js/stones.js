@@ -72,7 +72,7 @@ void main() {
   albedo *= 1.0 - 0.5 * wet;
   float sun = ridgeSun(vWorld.xz, 0.4) * cloudSun(vWorld);
   if (sun > 0.001) sun *= nearSun(vWorld, n, eye, noise);
-  o = vec4(lightSurface(albedo, n, toEye, sun, vOpen * mix(0.35, 1.0, smoothstep(-0.5, 0.6, vBall.y)), 0.0, 0.7 * wet), 1.0);
+  o = lightSurface(albedo, n, toEye, sun, vOpen * mix(0.35, 1.0, smoothstep(-0.5, 0.6, vBall.y)), 0.0, 0.7 * wet, vec3(0.0));
 }`;
 
 export class Stones {

@@ -21,6 +21,25 @@ function atmosphere() {
   });
 }
 
+test('contact shadows switch both sampling and reconstruction and reset the lighting history', () => {
+  const air = atmosphere();
+  const viewer = Object.assign(Object.create(Viewer.prototype), { air, post: { reset: false } });
+  assert.equal(viewer.contactShadows, true);
+  viewer.contactShadows = false;
+  assert.equal(viewer.post.reset, true);
+  assert.equal(air.march.uniforms.uContacts.value, false);
+  assert.equal(air.compose.uniforms.uContacts.value, false);
+  viewer.post.reset = false;
+  air.resize({ x: 641, y: 359 });
+  air.setWeather(weather());
+  assert.equal(viewer.contactShadows, false);
+  viewer.contactShadows = false;
+  assert.equal(viewer.post.reset, false);
+  viewer.contactShadows = true;
+  assert.equal(viewer.post.reset, true);
+  assert.equal(air.compose.uniforms.uContacts.value, true);
+});
+
 test('creek mist burns off with the valley fog and stays out of dry, windy and rainy scenes', () => {
   const dawn = weather();
   assert.ok(dawn.creekMist > weather({ altitude: 15 }).creekMist);

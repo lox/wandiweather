@@ -75,6 +75,14 @@ float fbm(vec2 p) {
 
 export const LIGHT_GLSL = /* glsl */ `
 uniform vec3 uSunDir, uSunLight, uSH[9];
+// Store the shares of light that can be blocked by nearby surfaces. Two
+// five-bit weights fit exactly in an unused half-float alpha. Negative
+// distinguishes receivers from glass, water and other unmarked materials.
+vec4 contactLight(vec3 light, vec3 sky, vec3 direct) {
+  const vec3 luma = vec3(0.25, 0.60, 0.15);
+  vec2 share = vec2(dot(sky, luma), dot(direct, luma)) / max(dot(light, luma), 1e-9);
+  return vec4(light, -dot(round(saturate(share) * 31.0), vec2(1.0, 32.0)));
+}
 // Diffuse sky light on a surface facing n, as radiance per unit albedo.
 vec3 skyLight(vec3 n) {
   vec3 e = 0.886227 * uSH[0] + 1.023328 * (uSH[1] * n.y + uSH[2] * n.z + uSH[3] * n.x)

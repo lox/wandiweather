@@ -55,12 +55,26 @@ function debugPanel(viewer, enabled, onHide) {
     say($('rate'), '– FPS');
     for (const id of ['frame-ms', 'gpu-ms', 'draw-calls', 'window-size', 'render-size']) say($(id), '–');
   };
+  const shadows = $('contact-shadows');
+  const setShadows = (enabled) => {
+    viewer.contactShadows = enabled;
+    press(shadows, enabled);
+    say(shadows, `AO + shadows · ${enabled ? 'On' : 'Off'}`);
+  };
+  setShadows(viewer.contactShadows);
+  shadows.addEventListener('click', () => {
+    setShadows(!viewer.contactShadows);
+    reset(); // never average GPU timings from both sides of the comparison
+  });
   reset();
   document.addEventListener('visibilitychange', reset);
   addEventListener('keydown', (e) => {
     if (e.code !== 'KeyF' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('dialog[open]')) return;
     fps.hidden = !fps.hidden;
-    if (fps.hidden) onHide();
+    if (fps.hidden) {
+      setShadows(true);
+      onHide();
+    }
     reset();
   });
   return (now, dt) => {

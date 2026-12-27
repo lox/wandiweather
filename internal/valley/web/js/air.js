@@ -7,6 +7,7 @@ import { ATMOSPHERE_GLSL } from './sky.js';
 import { CANOPY_GLSL, CLOUD_SUN_GLSL } from './shadows.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { PAINT_GLSL } from './ground.js';
+import { CONTACT_GLSL, VISIBILITY_GLSL } from './contact.js';
 
 const NOISE_SIZE = 96;
 const SHADE = { size: 320, extent: 26000 }; // cloud shadow map, metres across
@@ -106,7 +107,8 @@ uniform bool uSunbeams;
 uniform vec4 uFog; // extinction per metre, depth over the valley floor, highest top, creek mist
 uniform vec3 uMistDrift; // metres east, up, south
 layout(location = 0) out vec4 oAir; // light added, share of the scene still seen
-layout(location = 1) out vec4 oWhere; // surface distance and inverse cloud distance
+layout(location = 1) out vec4 oWhere; // surface distance, inverse cloud distance, blocked sky and Sun
+${CONTACT_GLSL}
 const float EARTH = ${EARTH_RADIUS.toFixed(1)};
 float hg(float c, float g) { return (1.0 - g * g) / (12.56637 * pow(max(1.0 + g * g - 2.0 * g * c, 1e-3), 1.5)); }
 // Distance along a ray from height y to a shell at height top, both above the sea.
@@ -291,7 +293,7 @@ void main() {
   // Parallax scales with inverse distance. Use kilometres so even distant
   // clouds fit in half precision. Clear sky has no parallax.
   float parallax = cloudAt_ > 0.0 ? 1000.0 / max(cloudAt_, 1.0) : 0.0;
-  oWhere = vec4(seen(sky, reach), parallax, 0.0, 1.0);
+  oWhere = vec4(seen(sky, reach), parallax, contactShadows(at, ray, reach, h.w, noise));
 }`;
 
 const COMPOSE = /* glsl */ `${SEEN_GLSL}
@@ -300,13 +302,15 @@ uniform mat4 uInvViewProj;
 uniform vec3 uCamera;
 uniform float uFarZ, uDivide;
 uniform vec2 uPick;
+${VISIBILITY_GLSL}
 out vec4 o;
 // How badly air measured to one distance suits another. Sky takes the haze off again
 // that it holds already, so its air suits nothing else.
 float misfit(float a, float b) { return (a > 6.2e4) != (b > 6.2e4) ? 100.0 : abs(a - b) / max(min(a, b), 1.0); }
 void main() {
   ivec2 at = ivec2(gl_FragCoord.xy);
-  vec3 c = texelFetch(uColour, at, 0).rgb;
+  vec4 surface = texelFetch(uColour, at, 0);
+  vec3 c = surface.rgb;
   float stored = texelFetch(uDepth, at, 0).r;
   bool sky = abs(stored - uFarZ) < 1e-7;
   vec4 h = uInvViewProj * vec4(vUv * 2.0 - 1.0, sky ? 0.5 : stored * uDepthParams.z + uDepthParams.w, 1.0);
@@ -324,6 +328,12 @@ void main() {
     w /= 0.02 + off; nearest = min(nearest, off);
     sum += texelFetch(uAir, q, 0) * w; total += w;
     parallax += where.g * w;
+  }
+  // Only shade the surface. The air, mist and light shafts in front of
+  // it are added below. Decode the sky and direct shares from contactLight.
+  bool receiver = uContacts && surface.a < 0.0 && reach < CONTACT_RANGE;
+  if (receiver && nearest < 0.06) {
+    c *= contactVisibility(surface.a, p, ivec2(size) - 1, reach);
   }
   // Sky between leaves, or a twig against it, can lie between samples of the
   // other: take the air from the closest place that is like it.
@@ -344,7 +354,9 @@ void main() {
   }
   // Clouds can hang in front of distant hills. Only exclude the same
   // foreground as the fallback above, where parallax belongs to the surface.
-  o = vec4(max(c * air.a + air.rgb, 0.0), reach < 2000.0 ? -1.0 : parallax / total);
+  // Mark contact receivers separately for temporal filtering in post.js.
+  float nearTag = receiver ? -2.0 : -1.0;
+  o = vec4(max(c * air.a + air.rgb, 0.0), reach < 2000.0 ? nearTag : parallax / total);
 }`;
 
 const HAZE_STEPS = 16;
@@ -377,23 +389,23 @@ export class Air {
     this.fog = uniform(vec4(0, 60, 500, 0));
     this.mistDrift = uniform(vec3());
     this.rain = uniform(0);
-    const grid = { uDivide: uniform(2), uPick: uniform(vec2()) };
+    const samples = { uDivide: uniform(2), uPick: uniform(vec2()), uContacts: uniform(true) };
     this.march = pass({
       defines: { STEPS: HAZE_STEPS },
       fragment: `${NOISE_GLSL}${LIGHT_GLSL}${DEPTH_GLSL}${ATMOSPHERE_GLSL}${CLOUD_GLSL}${CLOUD_SUN_GLSL}${CANOPY_GLSL}${PAINT_GLSL}${HEIGHT_GLSL}
 float n0(vec2 p) { return textureLod(uCloudNoise, vec3(p / 47000.0, 0.1), 0.0).g * 0.8; }
 ${MARCH}`,
       uniforms: {
-        ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uFrame', 'uFarZ', 'uCloudy'),
+        ...pick('uInvViewProj', 'uViewProj', 'uDepthParams', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uFrame', 'uFarZ', 'uCloudy'),
         ...this.cloud, uCloudShade: shared.uCloudShade, uCloudSheet: shared.uCloudSheet, uTransmittance, uMultiscatter, uMie,
         ...ground.paint.shared, ...ground.terrain.demUniforms, ...near.shared, uMistDrift: this.mistDrift, uSunbeams: uniform(true),
         uShadowTop: ridges.top, uFloor: uniform(dataTexture(data, size, size, { format: THREE.RedFormat, type: THREE.HalfFloatType })),
-        ...grid, uDepth: uniform(null), uFull: uniform(vec2()), uLightTop: this.lightTop, uAfterglow: this.afterglow, uFog: this.fog, uRain: this.rain, uSteps: uniform(44),
+        ...samples, uDepth: uniform(null), uFull: uniform(vec2()), uLightTop: this.lightTop, uAfterglow: this.afterglow, uFog: this.fog, uRain: this.rain, uSteps: uniform(44),
       },
     });
     this.compose = pass({
       fragment: DEPTH_GLSL + COMPOSE,
-      uniforms: { ...grid, ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uFarZ'), uColour: uniform(null), uDepth: uniform(null), uAir: uniform(null), uWhere: uniform(null) },
+      uniforms: { ...samples, ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uFarZ'), uColour: uniform(null), uDepth: uniform(null), uAir: uniform(null), uWhere: uniform(null) },
     });
     this.divide = 2;
   }
