@@ -218,6 +218,12 @@ export class Place {
     this.site.decks.push(...this.at(a), ...this.at(b), half);
   }
 
+  // A flat piece of roof, which no name is drawn across. It is kept in pieces of four corners.
+  roof(points) {
+    const last = points.length - 1;
+    for (let i = 1; i < last; i += 2) this.site.roofs.push(...[0, i, i + 1, Math.min(i + 2, last)].flatMap((k) => this.at(points[k])));
+  }
+
   // A block nobody can walk through, up to a height.
   solid(x0, x1, z0, z1, top) {
     const [x, y, z] = this.at([(x0 + x1) / 2, top, (z0 + z1) / 2]);
@@ -362,6 +368,7 @@ function gaps(a, b, holes) {
 // c to d back again. under is its lining, and ao how much light that gets.
 export function sheet(p, [a, b, c, d], look, under = SOFFIT, ao = 0.4) {
   p.face([a, b, c, d], look);
+  p.roof([a, b, c, d]);
   const [, y] = unit(cross(sub(b, a), sub(d, a)));
   const [e, f, g, h] = [a, b, c, d].map((q) => add(q, [0, -0.03 / y, 0])); // straight down, for linings to meet along a ridge
   p.face([f, e, h, g], under, { ao });
@@ -632,6 +639,7 @@ export function umbrella(p, look, { r = 1.5, high = 2.45, drop = 0.55, valance =
       const [y0, y1] = [s, t].map((j) => high - drop * j);
       p.face([at(k, s, y0), at(k + 1, s, y0), ...(t ? [at(k + 1, t, y1), at(k, t, y1)] : [[0, high, 0]])], cloth_);
     });
+    p.roof([at(k, 1, eave), at(k + 1, 1, eave), [0, high, 0]]);
     p.face([at(k, 1, eave - valance), at(k + 1, 1, eave - valance), at(k + 1, 1, eave), at(k, 1, eave)], bands[0]);
     p.small.bar(at(k, 0.98, eave - 0.02), [0, high - 0.03, 0], 0.012, 0.018, GUTTER);
   }

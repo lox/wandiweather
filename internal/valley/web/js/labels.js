@@ -1,6 +1,10 @@
 // Names over places, and each station's temperature where the station stands.
-import { THREE } from './gpu.js';
+import { THREE, vec3 } from './gpu.js';
 import { EARTH_RADIUS } from './frame.js';
+
+const NAME = 30; // pixels from a place up to the middle of its name
+const corners = [vec3(), vec3(), vec3(), vec3()];
+const [line, edge, normal, up, back, text] = Array.from({ length: 6 }, () => vec3());
 
 export class Labels {
   constructor(root, viewer) {
@@ -29,11 +33,11 @@ export class Labels {
     item.width = item.node.offsetWidth;
   }
 
-  // Nothing but open air between the eye and a point: no hill, and no building.
-  open(item) {
-    const { camera, dem, footprints } = this.viewer;
+  // Nothing but open air between the eye and a point: no hill, no building and no roof.
+  open(point) {
+    const { camera, dem, footprints, roofs } = this.viewer;
     const { x, y, z } = camera.position;
-    const [dx, dy, dz] = [item.x - x, item.y - y, item.z - z];
+    const [dx, dy, dz] = [point.x - x, point.y - y, point.z - z];
     const far = Math.hypot(dx, dz);
     for (let k = 1; k < 40; k++) {
       const t = k / 40;
@@ -56,6 +60,17 @@ export class Labels {
       }
       if (from < to && y + dy * (dy > 0 ? from : to) < footprints[i + 5]) return false;
     }
+    line.set(dx, dy, dz);
+    for (let i = 0; i < roofs.length; i += 12) {
+      corners.forEach((c, k) => c.fromArray(roofs, i + 3 * k).sub(camera.position));
+      const [a, b, , d] = corners;
+      normal.subVectors(b, a).cross(edge.subVectors(d, a));
+      const t = normal.dot(a) / normal.dot(line); // the share of the way to the roof's plane
+      if (!(t > 0 && t < 1)) continue;
+      // It goes through the roof if it passes every edge on the same side.
+      const sides = corners.map((c, k) => edge.crossVectors(c, corners[(k + 1) % 4]).dot(line));
+      if (Math.min(...sides) >= 0 || Math.max(...sides) <= 0) return false;
+    }
     return true;
   }
 
@@ -65,10 +80,15 @@ export class Labels {
     const { camera, viewProj, canvas } = this.viewer;
     const [w, h] = [canvas.clientWidth, canvas.clientHeight];
     const list = [...this.items.values()];
-    // Looking for hills in the way is slow, so do a few each frame.
+    // Looking for what is in the way is slow, so do a few each frame. A name is drawn above its
+    // place, so a place in sight under the eaves of a shelter could have its name on the roof.
+    const rise = (NAME * 2 * Math.tan((camera.fov * Math.PI) / 360)) / h; // up the view, for each metre ahead
+    camera.matrixWorld.extractBasis(edge, up, back);
     for (let k = 0; k < 3; k++) {
       const item = list[this.turn++ % list.length];
-      if (item) item.clear = this.open(item);
+      if (!item) continue;
+      text.copy(item).addScaledVector(up, -rise * line.subVectors(item, camera.position).dot(back));
+      item.clear = this.open(item) && this.open(text);
     }
     const taken = [...this.keepOff];
     const p = new THREE.Vector4();

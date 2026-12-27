@@ -117,6 +117,11 @@ function rooms(p) {
   for (const [x0, x1, z0, z1, top] of [[8.65, 16.89, -2.61, 10.79, SOUTH.foot], [-12.88, 8.65, 0.04, 7.42, MAIN.foot], [-13.17, -0.75, 7.19, 14.71, LOWER.foot], [-0.91, 1.72, 7.47, 10.04, 11], [1.72, 8.65, 7.4, 9.6, 3.9]]) p.solid(x0, x1, z0, z1, top);
 }
 
+function clad(p, points) {
+  p.face(points, ROOF);
+  p.roof(points);
+}
+
 // A steep roof with its ridge running from left to right.
 function steep(p, { x0, x1, half, foot, ridge, clip, short, cut }) {
   const pitch = Math.atan2(ridge - foot, half);
@@ -126,7 +131,7 @@ function steep(p, { x0, x1, half, foot, ridge, clip, short, cut }) {
   for (const s of [1, -1]) {
     const ends = [[a, 1], [clip ? b : x1, -1]].map(([x, way]) => (clip ? [[x, clip, s * hc], [x + way * short, ridge, 0]] : [[x, ridge, 0]]));
     const [left, right] = [[a, foot, s * half], [cut ?? b, foot, s * half]];
-    p.face(s > 0 ? [left, right, ...ends[1], ...[...ends[0]].reverse()] : [right, left, ...ends[0], ...[...ends[1]].reverse()], ROOF);
+    clad(p, s > 0 ? [left, right, ...ends[1], ...[...ends[0]].reverse()] : [right, left, ...ends[0], ...[...ends[1]].reverse()]);
     for (const [x, way] of clip ? [[a, 1], [b, -1]] : [[a, 1]]) { // a board up each side of the gable, boxed in underneath
       const top = [x, (clip ?? ridge) - 0.1, s * hc];
       p.bar([x, foot - 0.2, s * (half + 0.1)], top, 0.045, 0.3, WHITE, [0, Math.cos(pitch), s * Math.sin(pitch)]);
@@ -138,7 +143,7 @@ function steep(p, { x0, x1, half, foot, ridge, clip, short, cut }) {
   p.tube([[clip ? a + short : a, ridge + 0.03, 0], [clip ? b - short : x1, ridge + 0.03, 0]], 0.075, GALVANISED, 6);
   if (!clip) return;
   for (const [x, s] of [[b, 1], [a, -1]]) {
-    p.face([[x, clip, s * hc], [x, clip, -s * hc], [x - s * short, ridge, 0]], ROOF);
+    clad(p, [[x, clip, s * hc], [x, clip, -s * hc], [x - s * short, ridge, 0]]);
     p.box([x - 0.03, clip - 0.26, -hc], [x + 0.03, clip - 0.02, hc], WHITE);
     p.box([Math.min(x, x - s * lip), clip - 0.1, -hc], [Math.max(x, x - s * lip), clip - 0.06, hc], WHITE, 0.6);
     p.bar([x + s * 0.06, clip - 0.02, -hc - 0.05], [x + s * 0.06, clip - 0.02, hc + 0.05], 0.1, 0.1, FASCIA);
@@ -262,11 +267,11 @@ function tower(p) {
   const [e, k, top] = [[1.55, 10.7, 1.5], [0.98, 11.17, 1.13], 12.42];
   const g = [k[0] * ((top - 11.85) / (top - k[1])), 11.85, 0.71];
   for (const s of [1, -1]) {
-    p.face([[-s * e[0], e[1], s * e[2]], [s * e[0], e[1], s * e[2]], [s * k[0], k[1], s * k[2]], [-s * k[0], k[1], s * k[2]]], ROOF);
-    p.face([[-s * k[0], k[1], s * k[2]], [s * k[0], k[1], s * k[2]], [s * g[0], g[1], s * g[2]], [-s * g[0], g[1], s * g[2]]], ROOF);
-    p.face([[s * e[0], e[1], s * e[2]], [s * e[0], e[1], -s * e[2]], [s * k[0], k[1], -s * k[2]], [s * k[0], k[1], s * k[2]]], ROOF);
-    p.face([[s * k[0], k[1], s * k[2]], [s * k[0], k[1], -s * k[2]], [s * g[0], g[1], -s * g[2]], [s * g[0], g[1], s * g[2]]], ROOF);
-    p.face([[s * g[0], g[1], s * g[2]], [s * g[0], g[1], -s * g[2]], [0, top, -s * g[2]], [0, top, s * g[2]]], ROOF);
+    clad(p, [[-s * e[0], e[1], s * e[2]], [s * e[0], e[1], s * e[2]], [s * k[0], k[1], s * k[2]], [-s * k[0], k[1], s * k[2]]]);
+    clad(p, [[-s * k[0], k[1], s * k[2]], [s * k[0], k[1], s * k[2]], [s * g[0], g[1], s * g[2]], [-s * g[0], g[1], s * g[2]]]);
+    clad(p, [[s * e[0], e[1], s * e[2]], [s * e[0], e[1], -s * e[2]], [s * k[0], k[1], -s * k[2]], [s * k[0], k[1], s * k[2]]]);
+    clad(p, [[s * k[0], k[1], s * k[2]], [s * k[0], k[1], -s * k[2]], [s * g[0], g[1], -s * g[2]], [s * g[0], g[1], s * g[2]]]);
+    clad(p, [[s * g[0], g[1], s * g[2]], [s * g[0], g[1], -s * g[2]], [0, top, -s * g[2]], [0, top, s * g[2]]]);
     p.face([[-s * g[0], g[1], s * g[2]], [s * g[0], g[1], s * g[2]], [0, top, s * g[2]]], WHITE);
     p.on(0, 0, s * g[2], s > 0 ? 0 : Math.PI).plate(spread(0, 2 * Math.PI, 9).slice(1).map((t) => [0.09 * Math.cos(t), 12.03 + 0.09 * Math.sin(t)]), 0, 0.015, DARK);
     p.bar([-e[0], e[1] - 0.05, s * e[2]], [e[0], e[1] - 0.05, s * e[2]], 0.06, 0.1, WHITE);

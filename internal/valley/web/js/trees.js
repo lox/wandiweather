@@ -273,7 +273,7 @@ const CARD_VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${LIGHT_GLSL
 uniform sampler2D uNormalCore;
 uniform vec2 uCardRange, uShell;
 uniform float uNearReach;
-out vec3 vWorld, vTone; out vec2 vUv; out vec4 vView; out vec2 vShade; flat out vec4 vTree; flat out vec3 vLook; // gloss, thinness, and 1 for a pine
+out vec3 vWorld, vTone; out vec2 vUv; out vec4 vView; out vec2 vShade; flat out vec4 vTree; flat out vec2 vLook;
 void main() {
   Tree t = unpackTree();
   vec3 mid = t.at + vec3(0.0, t.tall * 0.5, 0.0), to = uCamera - mid;
@@ -283,7 +283,7 @@ void main() {
   float w = windAt(t.at.xz);
   vWorld.xz += uWind.xy * 0.00022 * w * w * t.tall * vUv.y * vUv.y * (1.0 + 0.45 * sin(uTime * 5.4 / sqrt(max(t.tall, 2.0)) + t.h * 40.0));
   vTone = leafColour(t.form, t.at.xz, t.h);
-  vLook = vec3(uLeafLook[t.form], t.form == 3 || t.form == 10 ? 1.0 : 0.0);
+  vLook = uLeafLook[t.form];
   vTree = vec4(float(t.shape), t.turn, eye, t.tall);
   // Shade from neighbours, at the crown's foot and top, where no shadow map reaches.
   vShade = vec2(1.0);
@@ -295,22 +295,21 @@ void main() {
 }`;
 
 const CARD_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LEAF_LIGHT_GLSL}${SHADOW_GLSL}${CARD_FRAGMENT_COMMON}
-in vec3 vWorld, vTone; in vec2 vUv; in vec4 vView; in vec2 vShade; flat in vec4 vTree; flat in vec3 vLook;
+in vec3 vWorld, vTone; in vec2 vUv; in vec4 vView; in vec2 vShade; flat in vec4 vTree; flat in vec2 vLook;
 uniform vec3 uCamera;
 uniform vec2 uCardRange, uShell;
 uniform float uFrame, uWet;
 out vec4 o;
 vec2 spin(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(v.x * c - v.y * s, v.x * s + v.y * c); }
 void main() {
-  float noise = dither(gl_FragCoord.xy, uFrame), noise2 = fract(noise * 7.13 + 0.31), eye = vTree.z;
+  // Every tree has noise of its own. If all shared it, ten thin trees in a row would hide no more sky than one.
+  float noise = fract(dither(gl_FragCoord.xy, uFrame) + vTree.y), noise2 = fract(noise * 7.13 + 0.31), eye = vTree.z;
   if (noise > smoothstep(uCardRange.x, uCardRange.y, eye) || noise < smoothstep(mix(uShell.x, uShell.y, 0.35), uShell.y, eye)) discard;
   vec2 size; // choose one of the four nearest baked views; temporal filtering blends them
   vec2 uv = pictureUv(vUv, vView.xy, vTree.x, vec2(step(noise2, fract(vView.x)), step(fract(noise * 3.7 + 0.71), fract(vView.y))), size);
   vec2 gx = dFdx(vUv) * size, gy = dFdy(vUv) * size;
   vec4 a = textureGrad(uPictureA, uv, gx, gy);
-  // A pine's boughs lie in layers. From afar they would blur into the sky between, and leave a ghost of a tree.
-  float solid = 1.0 - pow(1.0 - a.a, 1.0 + 2.5 * vLook.z * smoothstep(0.01, 0.035, length(vec2(gx.y, gy.y)) / size.y));
-  if (solid < 0.1 + 0.75 * fract(noise + 0.37)) discard;
+  if (a.a < 0.1 + 0.75 * fract(noise + 0.37)) discard;
   // Shrunken pictures average in the empty background; take it back out.
   vec4 b = textureGrad(uPictureB, uv, gx, gy) / max(a.a, 0.04);
   a.rgb /= max(a.a, 0.04);
@@ -323,7 +322,7 @@ void main() {
   float sun = ridgeSun(vWorld.xz, vTree.w * 0.5) * cloudSun(vWorld);
   if (sun > 0.001) sun *= eye < uNearReach ? min(nearSun(vWorld, n, eye, noise), mix(1.0, vShade.x, smoothstep(0.75, 1.0, eye / max(uNearReach, 1.0)))) : vShade.x;
   vec3 c = a.rgb * a.rgb;
-  vec3 L = b.a > 0.5 ? lightLeaf(c / 0.35 * vTone, n, toEye, sun, b.z, vLook.xy * vec2(1.0 + uWet, 1.0)) : c * (1.0 - 0.45 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n) * b.z);
+  vec3 L = b.a > 0.5 ? lightLeaf(c / 0.35 * vTone, n, toEye, sun, b.z, vLook * vec2(1.0 + uWet, 1.0)) : c * (1.0 - 0.45 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n) * b.z);
   o = vec4(L, 1.0);
 }`;
 

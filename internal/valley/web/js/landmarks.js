@@ -58,7 +58,7 @@ const LANDMARKS = [
 export function buildLandmarks(features, dem, signs) {
   const { buildings } = features;
   const yards = [];
-  const out = { made: new Set(), solids: [], footprints: [], decks: [], yards, ground: banks(features, yards, dem), plants: [], stones: [], lamps: [] };
+  const out = { made: new Set(), solids: [], footprints: [], roofs: [], decks: [], yards, ground: banks(features, yards, dem), plants: [], stones: [], lamps: [] };
   for (const { build, at: [x, north], faces, instead } of LANDMARKS) {
     for (const [u, v] of instead) out.made.add(buildings.reduce((a, b) => (off(a, u, v) < off(b, u, v) ? a : b)));
     const site = { ...out, coarse: new Solid(), fine: new Solid(), lamps: [], signs };

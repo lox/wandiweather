@@ -271,7 +271,7 @@ export function buildStructures(features, dem) {
     for (let i = 0; i < n; i++) cables.push(...at(i / n), ...at((i + 1) / n), width);
   };
 
-  const { made, solids, footprints, decks, stones, lamps, ground: bank } = features.landmarks;
+  const { made, solids, footprints, roofs, decks, stones, lamps, ground: bank } = features.landmarks;
   for (const s of stones) tile(s[0], s[2]).stones.push(...s);
   for (const b of features.buildings) if (!made.has(b)) building(block(b.r[0][0] / 10, -b.r[0][1] / 10), b, dem, b.n >= 0 ? features.names[b.n] : '', footprints);
 
@@ -396,6 +396,7 @@ export function buildStructures(features, dem) {
     cables: new Float32Array(cables),
     water: buildWater(features),
     footprints: new Float32Array(footprints),
+    roofs: new Float32Array(roofs),
     decks: new Float32Array([...decks, ...spans.decks]),
     lamps,
   };
