@@ -225,7 +225,7 @@ void main() {
   vec3 under = skyLight(n); albedo *= mix(vec3(1.0), dot(under, vec3(0.3, 0.5, 0.2)) / max(under, vec3(1e-6)), 0.6 * max(-n.y, 0.0));
   glow += albedo * vec3(1.0, 0.60, 0.29) * uNightLights * vLamp;
   if (cloth) glow += albedo * 0.4 * (uSunLight / PI * max(-dot(n, uSunDir), 0.0) * sun + skyLight(-n)); // light comes through cloth
-  o = vec4(lightSurface(albedo, n, toEye, sun, ao, gloss, uWet * 0.45 * max(n.y, 0.0)) + albedo * dapple + glow, 1.0);
+  o = lightSurface(albedo, n, toEye, sun, ao, gloss, uWet * 0.45 * max(n.y, 0.0), albedo * dapple + glow);
 }`;
 
 const THIN_COMMON = /* glsl */ `
@@ -283,7 +283,9 @@ void main() {
   else if (vKind == 9) albedo *= 1.0 - 0.6 * smoothstep(0.3, 0.9, sin((vShow.y / 0.034 + 0.45 * vShow.z) * 6.2832)) * smoothstep(0.014, 0.005, fwidth(vShow.y));
   float sun = ridgeSun(vWorld.xz, 1.0) * cloudSun(vWorld);
   if (sun > 0.001) sun *= nearSun(vWorld, n, distance(uCamera, vWorld), noise);
-  o = vec4(albedo * (1.0 - 0.3 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n) * (0.55 + 0.45 * vUp)), 1.0);
+  vec3 direct = uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun, sky = skyLight(n) * (0.55 + 0.45 * vUp);
+  albedo *= 1.0 - 0.3 * uWet;
+  o = contactLight(albedo * (direct + sky), albedo * sky, albedo * direct);
 }`;
 
 const REACH = { posts: 300, wires: 130 };

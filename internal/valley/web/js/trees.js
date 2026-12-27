@@ -218,10 +218,11 @@ void main() {
     float near = nearSun(vWorld, n, eye, noise);
     sun *= vLeaf == 1 ? within * mix(0.5 * vNormal.w, 1.0, near) : near;
   }
-  vec3 L;
-  if (vLeaf == 1) L = lightLeaf(albedo, n, toEye, sun, ao, vLook.xy * vec2(1.0 + uWet, 1.0));
-  else L = albedo * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n) * ao);
-  o = vec4(L, 1.0);
+  if (vLeaf == 1) o = vec4(lightLeaf(albedo, n, toEye, sun, ao, vLook.xy * vec2(1.0 + uWet, 1.0)), 1.0);
+  else {
+    vec3 direct = uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun, sky = skyLight(n) * ao;
+    o = contactLight(albedo * (direct + sky), albedo * sky, albedo * direct);
+  }
 }`;
 
 const CARD_VERTEX_COMMON = /* glsl */ `

@@ -253,9 +253,10 @@ void mapAt(vec2 xz, out vec3 colour, out vec3 normal, out float inCore) {
 
 // Direct and sky light on a surface. gloss is the sheen it has when dry, and wet the sheen water gives it.
 export const SURFACE_GLSL = /* glsl */ `
-vec3 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss, float wet) {
+vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss, float wet, vec3 extra) {
   float nl = max(dot(n, uSunDir), 0.0);
-  vec3 L = albedo * (uSunLight * nl * sun / PI + skyLight(n) * open);
+  vec3 direct = uSunLight * nl * sun / PI, sky = skyLight(n) * open;
+  vec3 L = albedo * (direct + sky), sunGlint = vec3(0.0);
   // The Sun glints on anything that shines when dry, but only comes in slowly with the wet: ground
   // that has all but dried must not show pale puddles.
   float glint = smoothstep(0.0, 0.3, max(10.0 * gloss, wet));
@@ -266,9 +267,10 @@ vec3 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float 
     float nh = max(dot(n, h), 0.0), nv = max(dot(n, toEye), 0.02), k = nh * nh * (a * a - 1.0) + 1.0;
     float f = 0.02 + 0.98 * pow(1.0 - max(dot(h, toEye), 0.0), 5.0), fv = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
     float d = a * a / (PI * k * k);
-    L += uSunLight * sun * nl * min(d * f * 0.25 / max(nl * nv, 0.05), 40.0) * glint + skyLight(reflect(-toEye, n)) * fv * open * gloss;
+    sunGlint = uSunLight * sun * nl * min(d * f * 0.25 / max(nl * nv, 0.05), 40.0) * glint;
+    L += sunGlint + skyLight(reflect(-toEye, n)) * fv * open * gloss;
   }
-  return L;
+  return contactLight(L + extra, albedo * sky, albedo * direct + sunGlint);
 }
 `;
 
@@ -458,7 +460,7 @@ void main() {
     colour = mix(sat, made, inCore);
   }
 
-  vec3 L = vec3(0.0);
+  vec4 surface = vec4(0.0);
   float shell = smoothstep(0.1, 0.9, vShell.y * smoothstep(0.35, 0.6, canopy + 0.25 * noise));
   if (shell < 1.0) {
     float s = direct;
@@ -466,7 +468,7 @@ void main() {
       float near = nearSun(vWorld, n, eye, noise);
       s *= near < 1.0 || eye < uNearReach ? near : canopySun(xz, 0.3, slope, noise);
     }
-    L = lightSurface(colour, nGround, toEye, s, open, 0.0, gloss) + colour * (dapple + lampLight(vWorld, nGround));
+    surface = lightSurface(colour, nGround, toEye, s, open, 0.0, gloss, colour * (dapple + lampLight(vWorld, nGround)));
   }
   if (shell > 0.0) {
     // Forest beyond the last drawn tree: crowns shaded from the same survey.
@@ -479,9 +481,9 @@ void main() {
     // The survey colour already includes the shade between crowns at midday.
     vec3 leaf = sat * mix(1.0, 1.4, fine);
     vec3 C = leaf * (uSunLight * wrap * s / PI + skyLight(normalize(nc + vec3(0.0, 0.6, 0.0))) * mix(0.85, 1.0, fine) * (0.55 + 0.45 * smoothstep(0.0, 18.0, h)));
-    L = mix(L, C, shell);
+    surface.rgb = mix(surface.rgb, C, shell);
   }
-  o = vec4(L, 1.0);
+  o = surface;
 }`;
 
 export class Ground {

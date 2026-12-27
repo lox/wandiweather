@@ -77,6 +77,10 @@ The page needs WebGL2 with float render targets, and a real GPU. It picks its ow
 
 Press **F** to toggle the performance panel, or open `/valley?debug` to start with it visible. It averages FPS, time between frames and draw calls per frame over half a second, and resets when you switch tabs.
 
+Use **AO + shadows** to compare ambient occlusion and short contact shadows from the same spot. Try the benches and posts at `/valley?debug#253,187,1.7,272,-8`. Each switch restarts the counters. Closing the panel restores both effects.
+
+[`contact.js`](../internal/valley/web/js/contact.js) estimates how much skylight nearby surfaces block and traces the first half metre towards the Sun. It uses the depth of visible objects, so objects outside the frame cannot contribute. The effect fades out between 40 and 80 metres. The existing air pass samples these shadows, applies them to surfaces before adding haze and fog, and leaves the final smoothing to temporal antialiasing.
+
 Choose **Test weather** in the panel to jump to a viewpoint with simulated conditions. Click the effect at the bottom to switch it on and off at the same time of day. **Reset view** brings you back to the starting point. **Exit** or **F** restores your previous view and timeline. To open a scene directly, use `/valley?debug=rays` for sunbeams, or replace `rays` with `mist`, `fog`, `clouds`, `gold` or `rain`.
 
 **GPU** averages the browser's WebGL timer readings for up to ten sampled frames per second. This can exceed the interval between frames. Use it to compare GPU work across views and detail settings. A dash means the browser has no valid timing yet or does not support GPU timers.

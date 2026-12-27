@@ -201,6 +201,16 @@ export class Viewer {
     if (this.loaded) this.trees.bake(this.pixels.tree);
   }
 
+  get contactShadows() {
+    return this.air.march.uniforms.uContacts.value;
+  }
+
+  set contactShadows(enabled) {
+    if (this.contactShadows === enabled) return;
+    this.air.march.uniforms.uContacts.value = enabled;
+    this.post.reset = true;
+  }
+
   // Shows a state from weather.js.
   setWeather(w) {
     this.clouds = { cover: w.cover, gloom: w.gloom };

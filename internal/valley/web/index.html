@@ -70,8 +70,9 @@ button { background: none; border: 0; cursor: pointer; }
 #fps :nth-child(even) { text-align: right; }
 #fps span:nth-child(odd) { color: var(--soft); }
 #fps strong { font-size: 0.82rem; }
-#open-weather { grid-column: 1 / -1; pointer-events: auto; margin-top: 6px; height: 32px; font-size: 0.8rem; background: rgb(255 255 255 / 0.16); }
-#open-weather:hover { background: rgb(255 255 255 / 0.28); }
+#fps button { grid-column: 1 / -1; pointer-events: auto; margin-top: 4px; height: 32px; padding: 0 6px; font-size: 0.75rem; }
+#fps button:not([aria-pressed="true"]) { background: rgb(255 255 255 / 0.16); }
+#fps button:hover { box-shadow: inset 0 0 0 1px var(--line); }
 #weather-controls { justify-self: center; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; padding: 5px; }
 #weather-controls .button { padding: 0 12px; height: 36px; }
 #weather-controls .button:not([aria-pressed="true"]) { background: rgb(255 255 255 / 0.12); }
@@ -168,6 +169,8 @@ dialog a { color: #a8d5ff; }
 @media (max-width: 480px) { .temp { font-size: 3.7rem; } .detail { font-size: 0.84rem; } }
 @media (max-width: 380px) { #weather-controls .button { padding: 0 8px; font-size: 0.78rem; } }
 @media (max-height: 520px) {
+  #fps { top: calc(100% + 6px); gap: 0 6px; }
+  #fps button { height: 28px; }
   .temp { font-size: 2.9rem; } .detail, .source { font-size: 0.76rem; }
   .deck { grid-template-columns: auto minmax(0, 1fr) auto; }
   .deck .time { grid-column: auto; order: 0; }
@@ -196,6 +199,7 @@ dialog a { color: #a8d5ff; }
     <span>Draw calls</span><span id="draw-calls">–</span>
     <span>Window</span><span id="window-size">–</span>
     <span>Render</span><span id="render-size">–</span>
+    <button class="button" id="contact-shadows" aria-label="AO + shadows" aria-pressed="true" title="Ambient occlusion and contact shadows"></button>
     <button class="button" id="open-weather" aria-haspopup="dialog">Test weather</button>
   </div>
 </div>
@@ -253,7 +257,7 @@ dialog a { color: #a8d5ff; }
     <dt>E and C</dt><dd>Up and down. Go up from the ground to take off</dd>
     <dt>Scroll</dt><dd>Move ahead or back</dd>
     <dt>Double-click</dt><dd>Go to that spot</dd>
-    <dt>F</dt><dd>Show performance stats and Test weather. Press again to exit.</dd>
+    <dt>F</dt><dd>Show performance stats, compare contact shadows and test weather. Press again to restore normal lighting and exit.</dd>
   </dl>
   <dl class="keys" id="keys-touch" hidden>
     <dt>Left thumb</dt><dd>Move</dd>
