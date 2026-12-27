@@ -4,7 +4,7 @@ import { EARTH_RADIUS } from './frame.js';
 
 const NAME = 30; // pixels from a place up to the middle of its name
 const corners = [vec3(), vec3(), vec3(), vec3()];
-const [line, edge, normal] = [vec3(), vec3(), vec3()];
+const [line, edge, normal, up, back, text] = Array.from({ length: 6 }, () => vec3());
 
 export class Labels {
   constructor(root, viewer) {
@@ -33,14 +33,12 @@ export class Labels {
     item.width = item.node.offsetWidth;
   }
 
-  // Nothing but open air between the eye and a place, or a point over it by so many metres for
-  // each metre it is away: no hill, no building and no roof.
-  open(item, over = 0) {
+  // Nothing but open air between the eye and a point: no hill, no building and no roof.
+  open(point) {
     const { camera, dem, footprints, roofs } = this.viewer;
     const { x, y, z } = camera.position;
-    const [dx, dz] = [item.x - x, item.z - z];
+    const [dx, dy, dz] = [point.x - x, point.y - y, point.z - z];
     const far = Math.hypot(dx, dz);
-    const dy = item.y - y + over * far;
     for (let k = 1; k < 40; k++) {
       const t = k / 40;
       const sag = (far * far * t * (1 - t)) / (2 * EARTH_RADIUS); // the Earth bulges between them
@@ -84,10 +82,13 @@ export class Labels {
     const list = [...this.items.values()];
     // Looking for what is in the way is slow, so do a few each frame. A name is drawn above its
     // place, so a place in sight under the eaves of a shelter could have its name on the roof.
-    const over = (NAME * 2 * Math.tan((camera.fov * Math.PI) / 360)) / h;
+    const rise = (NAME * 2 * Math.tan((camera.fov * Math.PI) / 360)) / h; // up the view, for each metre ahead
+    camera.matrixWorld.extractBasis(edge, up, back);
     for (let k = 0; k < 3; k++) {
       const item = list[this.turn++ % list.length];
-      if (item) item.clear = this.open(item) && this.open(item, over);
+      if (!item) continue;
+      text.copy(item).addScaledVector(up, -rise * line.subVectors(item, camera.position).dot(back));
+      item.clear = this.open(item) && this.open(text);
     }
     const taken = [...this.keepOff];
     const p = new THREE.Vector4();
