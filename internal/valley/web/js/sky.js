@@ -46,9 +46,11 @@ vec3 sunTransmittance(float r, float mu) {
   return textureLod(uTransmittance, transmittanceUv(r, mu), 0.0).rgb * smoothstep(-0.0047, 0.0047, mu - horizon);
 }
 // Light scattered more than once, at km above the sea. The table is densest where the
-// Sun is near the horizon, or daylight would leak into dusk.
+// Sun is near the horizon, or daylight would leak into dusk. It holds fourth roots: late
+// twilight is too faint for a half float, and would stop at a line across the sky.
 vec3 scatteredAgain(float mu, float km) {
-  return textureLod(uMultiscatter, vec2(0.5 + 0.5 * sign(mu) * sqrt(abs(mu)), clamp(km / 100.0, 0.0, 1.0)), 0.0).rgb;
+  vec3 root = textureLod(uMultiscatter, vec2(0.5 + 0.5 * sign(mu) * sqrt(abs(mu)), clamp(km / 100.0, 0.0, 1.0)), 0.0).rgb;
+  return root * root * root * root;
 }
 `;
 
@@ -72,9 +74,13 @@ const MULTISCATTER = /* glsl */ `
 out vec4 o;
 void main() {
   float x = vUv.x * 2.0 - 1.0, mus = x * abs(x), r = R_GROUND + 0.01 + vUv.y * (R_TOP - R_GROUND - 0.02);
+  float horizon = -sqrt(1.0 - (R_GROUND / r) * (R_GROUND / r));
   vec3 sun = vec3(sqrt(1.0 - mus * mus), mus, 0.0), sumL = vec3(0.0), sumF = vec3(0.0);
-  for (int i = 0; i < 8; i++) for (int j = 0; j < 8; j++) {
-    float ct = 1.0 - 2.0 * (float(i) + 0.5) / 8.0, st = sqrt(1.0 - ct * ct), ph = 2.0 * PI * (float(j) + 0.5) / 8.0;
+  // Look out on one side of the Sun, as the other mirrors it, and most closely at the
+  // horizon: once the Sun is down, all the light comes from there.
+  for (int i = 0; i < 20; i++) for (int j = 0; j < 4; j++) {
+    float e = 1.0 - (float(i) + 0.5) / 10.0, span = sign(e) - horizon, ct = horizon + span * e * e, share = e * span / 40.0;
+    float st = sqrt(1.0 - ct * ct), ph = PI * (float(j) + 0.5) / 4.0;
     vec3 d = vec3(st * cos(ph), ct, st * sin(ph));
     float ground = toSphere(r, d.y, R_GROUND), top = toSphere(r, d.y, R_TOP);
     bool hits = ground > 0.0 && d.y < 0.0;
@@ -93,9 +99,9 @@ void main() {
       vec3 up = normalize(vec3(0.0, r, 0.0) + d * len);
       L += T * sunTransmittance(R_GROUND, dot(up, sun)) * max(0.0, dot(up, sun)) * 0.12 / PI;
     }
-    sumL += L / 64.0; sumF += F / 64.0;
+    sumL += L * share; sumF += F * share;
   }
-  o = vec4(sumL / (1.0 - sumF), 1.0);
+  o = vec4(sqrt(sqrt(sumL / (1.0 - sumF))), 1.0);
 }`;
 
 export const SKYVIEW_GLSL = /* glsl */ `
