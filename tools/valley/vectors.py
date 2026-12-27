@@ -122,6 +122,7 @@ def streams(elements, names):
         name = e["tags"].get("name", "").upper()
         if e["type"] == "way" and e["tags"].get("waterway") in ("river", "stream") and name in out:
             out[name].append(way_points(e))
+    assert all(out.values()), f"OSM has no creek named {', '.join(name for name in names if not out[name])}"
     return out
 
 
