@@ -106,7 +106,7 @@ uniform bool uSunbeams;
 uniform vec4 uFog; // extinction per metre, depth over the valley floor, highest top, creek mist
 uniform vec3 uMistDrift; // metres east, up, south
 layout(location = 0) out vec4 oAir; // light added, share of the scene still seen
-layout(location = 1) out vec4 oWhere; // distance to the surface, as in seen()
+layout(location = 1) out vec4 oWhere; // surface distance and inverse cloud distance
 const float EARTH = ${EARTH_RADIUS.toFixed(1)};
 float hg(float c, float g) { return (1.0 - g * g) / (12.56637 * pow(max(1.0 + g * g - 2.0 * g * c, 1e-3), 1.5)); }
 // Distance along a ray from height y to a shell at height top, both above the sea.
@@ -288,7 +288,10 @@ void main() {
     A = Ts * Tf * Tc;
   }
   oAir = vec4(L, A);
-  oWhere = vec4(seen(sky, reach), 0.0, 0.0, 1.0);
+  // Parallax scales with inverse distance. Use kilometres so even distant
+  // clouds fit in half precision. Clear sky has no parallax.
+  float parallax = cloudAt_ > 0.0 ? 1000.0 / max(cloudAt_, 1.0) : 0.0;
+  oWhere = vec4(seen(sky, reach), parallax, 0.0, 1.0);
 }`;
 
 const COMPOSE = /* glsl */ `${SEEN_GLSL}
@@ -312,21 +315,24 @@ void main() {
   // the centre of its block would move the sky every time uPick advances.
   vec2 size = vec2(textureSize(uAir, 0)), p = (gl_FragCoord.xy - 0.5 - uPick) / uDivide;
   ivec2 i = ivec2(floor(p)); vec2 f = p - vec2(i);
-  vec4 sum = vec4(0.0); float total = 0.0, nearest = 1e9;
+  vec4 sum = vec4(0.0); float total = 0.0, nearest = 1e9, parallax = 0.0;
   for (int k = 0; k < 4; k++) {
     ivec2 q = clamp(i + ivec2(k & 1, k >> 1), ivec2(0), ivec2(size) - 1);
-    float off = misfit(texelFetch(uWhere, q, 0).r, reach);
+    vec2 where = texelFetch(uWhere, q, 0).rg;
+    float off = misfit(where.r, reach);
     float w = ((k & 1) == 1 ? f.x : 1.0 - f.x) * ((k >> 1) == 1 ? f.y : 1.0 - f.y) + 1e-3;
     w /= 0.02 + off; nearest = min(nearest, off);
     sum += texelFetch(uAir, q, 0) * w; total += w;
+    parallax += where.g * w;
   }
   // Sky between leaves, or a twig against it, can lie between samples of the
   // other: take the air from the closest place that is like it.
   for (int r = 1; r <= 16 && nearest > 0.5; r *= 2) for (int k = 0; k < 8; k++) {
     ivec2 way = ivec2(k == 0 || k == 1 || k == 7 ? 1 : k == 2 || k == 6 ? 0 : -1, k > 0 && k < 4 ? 1 : k == 0 || k == 4 ? 0 : -1);
     ivec2 q = clamp(ivec2(p + 0.5) + way * r, ivec2(0), ivec2(size) - 1);
-    float off = misfit(texelFetch(uWhere, q, 0).r, reach);
-    if (off < nearest) { nearest = off; sum = texelFetch(uAir, q, 0); total = 1.0; }
+    vec2 where = texelFetch(uWhere, q, 0).rg;
+    float off = misfit(where.r, reach);
+    if (off < nearest) { nearest = off; sum = texelFetch(uAir, q, 0); parallax = where.g; total = 1.0; }
   }
   if (!sky && nearest > (reach < 2000.0 ? 0.5 : 99.0)) { sum = vec4(0.0, 0.0, 0.0, 1.0); total = 1.0; }
   vec4 air = sum / total;
@@ -336,7 +342,9 @@ void main() {
     float len = abs(dy) < 1.0 ? reach * exp(-y0 / H) : reach * H * (exp(-y0 / H) - exp(-y1 / H)) / dy;
     c *= exp(-(vec3(5.802, 13.558, 33.1) - 17.487) * 1e-6 * len);
   }
-  o = vec4(max(c * air.a + air.rgb, 0.0), 1.0);
+  // Clouds can hang in front of distant hills. Only exclude the same
+  // foreground as the fallback above, where parallax belongs to the surface.
+  o = vec4(max(c * air.a + air.rgb, 0.0), reach < 2000.0 ? -1.0 : parallax / total);
 }`;
 
 const HAZE_STEPS = 16;

@@ -8,21 +8,25 @@ const TEMPORAL = /* glsl */ `
 uniform sampler2D uColour, uDepth, uHistory;
 uniform mat4 uInvViewProj, uToPrevious;
 uniform vec3 uMoved; // camera movement since the last frame
+uniform vec3 uCloudMoved; // camera movement relative to the clouds
+uniform bool uTrackClouds;
 uniform vec2 uJitter; // in render pixels
 uniform vec2 uSize, uOutput;
-uniform float uBlend;
+uniform float uBlend, uFarZ;
 ${DEPTH_GLSL}
 out vec4 o;
 vec3 toYcc(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 toRgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
 vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 unsquash(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3); }
-vec3 history(vec2 uv) { // Catmull-Rom in five taps keeps the history sharp
+vec3 history(vec2 uv, out float recentCloud) { // Catmull-Rom in five taps keeps the history sharp
   vec2 p = uv * uOutput, c = floor(p - 0.5) + 0.5, f = p - c;
   vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
   vec2 w12 = w1 + w2, t0 = (c - 1.0) / uOutput, t3 = (c + 2.0) / uOutput, t12 = (c + w2 / w12) / uOutput;
+  vec4 centre = texture(uHistory, t12);
+  recentCloud = centre.a;
   vec4 r = vec4(texture(uHistory, vec2(t12.x, t0.y)).rgb, 1.0) * w12.x * w0.y + vec4(texture(uHistory, vec2(t0.x, t12.y)).rgb, 1.0) * w0.x * w12.y
-    + vec4(texture(uHistory, t12).rgb, 1.0) * w12.x * w12.y + vec4(texture(uHistory, vec2(t3.x, t12.y)).rgb, 1.0) * w3.x * w12.y
+    + vec4(centre.rgb, 1.0) * w12.x * w12.y + vec4(texture(uHistory, vec2(t3.x, t12.y)).rgb, 1.0) * w3.x * w12.y
     + vec4(texture(uHistory, vec2(t12.x, t3.y)).rgb, 1.0) * w12.x * w3.y;
   return max(r.rgb / r.a, 0.0);
 }
@@ -30,38 +34,58 @@ void main() {
   vec2 pixel = vUv * uSize + uJitter;
   ivec2 centre = ivec2(floor(pixel)), top = ivec2(uSize) - 1;
   vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0);
-  float total = 0.0, best = 0.0, front = -1.0;
-  ivec2 frontAt = centre;
+  float total = 0.0, best = 0.0, stored = uFarZ;
+  float parallax = 0.0;
+  bool distant = true;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec2 q = clamp(centre + ivec2(x, y), ivec2(0), top);
-    vec3 c = toYcc(squash(texelFetch(uColour, q, 0).rgb));
+    vec4 sample_ = texelFetch(uColour, q, 0);
+    vec3 c = toYcc(squash(sample_.rgb));
     vec2 d = vec2(centre + ivec2(x, y)) + 0.5 - pixel;
     float w = exp(-2.3 * dot(d, d));
+    distant = distant && sample_.a >= 0.0;
+    parallax += sample_.a * w;
     sum += c * w; total += w; best = max(best, w);
     m1 += c; m2 += c * c;
-    float z = -eyeDistance(texelFetch(uDepth, q, 0).r);
-    if (front == -1.0 || z > front) { front = z; frontAt = q; }
+    // The nearest depth is furthest from the far plane in either depth mode.
+    float z = texelFetch(uDepth, q, 0).r;
+    if (abs(z - uFarZ) > abs(stored - uFarZ)) stored = z;
   }
   vec3 now = sum / total;
   m1 /= 9.0;
   vec3 spread = sqrt(max(m2 / 9.0 - m1 * m1, 0.0)) * 1.25;
-  // Where the nearest surface under this pixel was last frame.
-  float stored = texelFetch(uDepth, frontAt, 0).r;
+  // Keep the ridge fixed where cloud and terrain share the footprint.
+  // Only open sky should follow the wind.
+  bool sky = abs(stored - uFarZ) < 1e-7;
   vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, stored * uDepthParams.z + uDepthParams.w, 1.0);
-  vec3 rel = p.xyz / p.w;
-  vec4 q = uToPrevious * vec4(rel + uMoved, 1.0);
+  float cloud = distant ? float(parallax > 0.0) : -1.0;
+  vec3 previous = p.xyz / p.w + uMoved;
+  if (sky && cloud > 0.0 && uTrackClouds) previous = normalize(p.xyz) + uCloudMoved * (0.001 * parallax / total);
+  vec4 q = uToPrevious * vec4(previous, 1.0);
   vec2 was = q.xy / q.w * 0.5 + 0.5;
   bool lost = uBlend >= 1.0 || q.w <= 0.0 || any(lessThan(was, vec2(0.0))) || any(greaterThan(was, vec2(1.0)));
-  if (lost) { o = vec4(unsquash(max(toRgb(now), 0.0)), 1.0); return; }
-  vec3 old = toYcc(squash(history(was)));
+  if (lost) { o = vec4(unsquash(max(toRgb(now), 0.0)), cloud); return; }
+  float recentCloud;
+  vec3 old = toYcc(squash(history(was, recentCloud)));
+  float speed = length((was - vUv) * uOutput);
+  // Neighbouring pixels share a few cloudy rays. Their local variance
+  // underestimates the variation between frames, especially at the horizon.
+  // A ray can miss a thin bank for a few frames. Remember it in history
+  // alpha, fading back to tight clipping when it clears or the view moves.
+  if (distant && recentCloud >= 0.0 && uTrackClouds) {
+    cloud = max(cloud, recentCloud - 0.125);
+    float trust = smoothstep(0.0, 0.5, cloud) * (1.0 - smoothstep(0.25, sky ? 6.0 : 2.0, speed));
+    spread += 0.65 * max(m1.x, old.x) * trust;
+  }
   vec3 lo = m1 - spread, hi = m1 + spread;
   vec3 mid = 0.5 * (lo + hi), half_ = 0.5 * (hi - lo) + 1e-5, off = old - mid;
   vec3 a = abs(off / half_);
   float over = max(a.x, max(a.y, a.z));
   if (over > 1.0) old = mid + off / over;
-  float speed = length((was - vUv) * uOutput);
-  float k = max(uBlend, 0.05 + 0.10 * smoothstep(0.5, 12.0, speed)) * mix(0.35, 1.0, best);
-  o = vec4(unsquash(max(toRgb(mix(old, now, k)), 0.0)), 1.0);
+  float k = (0.05 + 0.10 * smoothstep(0.5, 12.0, speed)) * mix(0.35, 1.0, best);
+  // After a cut, average the samples so the first noisy ray doesn't dominate.
+  if (cloud > 0.0) k = max(k, uBlend);
+  o = vec4(unsquash(max(toRgb(mix(old, now, k)), 0.0)), cloud);
 }`;
 
 const DOWN = /* glsl */ `
@@ -100,7 +124,7 @@ const FINISH = /* glsl */ `
 uniform sampler2D uColour, uBloom, uAdapt;
 uniform vec2 uOutput;
 uniform vec3 uWhite;
-uniform float uFrame, uNight, uLamp, uBloomScale, uEase;
+uniform float uNight, uLamp, uBloomScale, uEase;
 out vec4 o;
 // AgX (Troy Sobotka), polynomial fit by Benjamin Wrensch.
 vec3 agx(vec3 c) {
@@ -140,8 +164,9 @@ void main() {
   c *= min(1.0, uLamp / max(1e-6, max(c.r, max(c.g, c.b))));
   c = agxOut(agx(c));
   // agx already returns display-encoded values.
-  float g = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uFrame * 5.588, vec2(0.06711056, 0.00583715)))) - 0.5;
-  o = vec4(c + g * 0.012, 1.0);
+  // One display step breaks up bands without adding moving grain to the sky.
+  float g = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+  o = vec4(c + g / 255.0, 1.0);
 }`;
 
 export class Post {
@@ -149,18 +174,21 @@ export class Post {
     this.renderer = renderer;
     this.previous = new THREE.Matrix4();
     this.lastCamera = vec3();
+    this.lastDrift = vec2();
+    this.lastTime = null;
     this.reset = true;
     this.temporal = pass({
       fragment: TEMPORAL,
       uniforms: {
-        ...pick('uDepthParams'), uInvViewProj: uniform(new THREE.Matrix4()),
+        ...pick('uDepthParams', 'uFarZ'), uInvViewProj: uniform(new THREE.Matrix4()),
         uColour: uniform(null), uDepth: uniform(null), uHistory: uniform(null), uToPrevious: uniform(new THREE.Matrix4()), uMoved: uniform(vec3()),
+        uCloudMoved: uniform(vec3()), uTrackClouds: uniform(false),
         uJitter: uniform(vec2()), uSize: uniform(vec2()), uOutput: uniform(vec2()), uBlend: uniform(0),
       },
     });
     this.down = pass({ fragment: DOWN, uniforms: { uFrom: uniform(null), uTexel: uniform(vec2()), uFirst: uniform(0) } });
     this.up = pass({ fragment: UP, uniforms: { uFrom: uniform(null), uTexel: uniform(vec2()), uGain: uniform(1) }, blend: { blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor } });
-    this.finish = pass({ fragment: FINISH, uniforms: { ...pick('uFrame'), uColour: uniform(null), uBloom: uniform(null), uAdapt: uniform(null), uWhite: uniform(vec3(1, 1, 1)), uOutput: uniform(vec2()), uNight: uniform(0), uLamp: uniform(1), uBloomScale: uniform(1), uEase: uniform(0) } });
+    this.finish = pass({ fragment: FINISH, uniforms: { uColour: uniform(null), uBloom: uniform(null), uAdapt: uniform(null), uWhite: uniform(vec3(1, 1, 1)), uOutput: uniform(vec2()), uNight: uniform(0), uLamp: uniform(1), uBloomScale: uniform(1), uEase: uniform(0) } });
     this.copy = pass({ fragment: 'uniform sampler2D uFrom; out vec4 o; void main() { o = texture(uFrom, vUv); }', uniforms: { uFrom: uniform(null) } });
     this.adapt = pass({ fragment: ADAPT, uniforms: { uFrom: uniform(null), uLast: uniform(null), uRate: uniform(1), uMost: uniform(3.4), uAim: uniform(0.021), uDusk: uniform(0) } });
     this.gain = [target(1, 1, { filter: THREE.NearestFilter }), target(1, 1, { filter: THREE.NearestFilter })];
@@ -179,7 +207,7 @@ export class Post {
     this.reset = true;
   }
 
-  run({ colour, depth, size, jitter, viewProj, camera, night, dusk, low, murk, dt, overlay }) {
+  run({ colour, depth, size, jitter, viewProj, camera, cloudDrift, time, night, dusk, low, murk, dt, overlay }) {
     const { renderer } = this;
     const [into, from] = this.history;
     const t = this.temporal.uniforms;
@@ -191,14 +219,20 @@ export class Post {
     t.uInvViewProj.value.copy(viewProj).invert();
     t.uToPrevious.value.copy(this.previous);
     t.uMoved.value.copy(camera).sub(this.lastCamera);
+    t.uCloudMoved.value.set(this.lastDrift.x - cloudDrift.x, 0, this.lastDrift.y - cloudDrift.y).add(t.uMoved.value);
+    // Scrubbing and playing the day can replace the sky in one frame.
+    t.uTrackClouds.value = !this.reset && Math.abs(time - this.lastTime) < 1000;
     t.uJitter.value.copy(jitter);
     t.uSize.value.copy(size);
     t.uOutput.value.set(this.width, this.height);
-    t.uBlend.value = this.reset ? 1 : 0;
+    this.historyFrames = this.reset ? 1 : this.historyFrames + 1;
+    t.uBlend.value = 1 / this.historyFrames;
     draw(renderer, this.temporal, into);
     this.history.reverse();
     this.previous.copy(viewProj);
     this.lastCamera.copy(camera);
+    this.lastDrift.copy(cloudDrift);
+    this.lastTime = time;
     const fresh = this.reset;
     this.reset = false;
 

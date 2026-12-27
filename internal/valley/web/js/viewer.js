@@ -371,6 +371,11 @@ export class Viewer {
     renderer.clear(true, true, false);
     renderer.render(this.scene, camera);
     const seen = this.air.run(this.buffer.texture, this.buffer.depthTexture, this.frameIndex);
-    this.post.run({ colour: seen, depth: this.buffer.depthTexture, size: this.size, jitter: this.jitter, viewProj: this.viewProj, camera: camera.position, night: this.sky.night, dusk: this.sky.dusk, low: smoothstep(8, -1, this.sky.sun.altitude), murk: frame.uCloudy.value * smoothstep(25, 3, this.sky.sun.altitude), dt, overlay: this.rain.rate > 0.02 && ((into) => this.rain.draw(renderer, into, this.buffer.depthTexture, this.post.height / (2 * Math.tan((camera.fov * Math.PI) / 360)))) });
+    this.post.run({
+      colour: seen, depth: this.buffer.depthTexture, size: this.size, jitter: this.jitter, viewProj: this.viewProj, camera: camera.position,
+      cloudDrift: this.air.cloud.uCloudDrift.value, time: this.time, dt, night: this.sky.night, dusk: this.sky.dusk,
+      low: smoothstep(8, -1, this.sky.sun.altitude), murk: frame.uCloudy.value * smoothstep(25, 3, this.sky.sun.altitude),
+      overlay: this.rain.rate > 0.02 && ((into) => this.rain.draw(renderer, into, this.buffer.depthTexture, this.post.height / (2 * Math.tan((camera.fov * Math.PI) / 360)))),
+    });
   }
 }
