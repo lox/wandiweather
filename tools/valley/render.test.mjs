@@ -4,6 +4,7 @@ import { Ephemeris } from '../../internal/valley/web/js/ephemeris.js';
 import { Ground } from '../../internal/valley/web/js/ground.js';
 import { THREE } from '../../internal/valley/web/js/gpu.js';
 import { Meadow } from '../../internal/valley/web/js/meadow.js';
+import { Post } from '../../internal/valley/web/js/post.js';
 import { Sky } from '../../internal/valley/web/js/sky.js';
 import { Stones } from '../../internal/valley/web/js/stones.js';
 import { Terrain } from '../../internal/valley/web/js/terrain.js';
@@ -23,6 +24,36 @@ function renderer() {
     async readRenderTargetPixelsAsync() { this.reads++; },
   };
 }
+
+test('cloud tracking uses camera motion relative to the wind and pauses across a time jump', () => {
+  const post = new Post(renderer());
+  post.resize(32, 24);
+  const camera = new THREE.Vector3(12, 800, -7);
+  const cloudDrift = new THREE.Vector2(3, 6);
+  const draw = (time) => post.run({
+    camera, cloudDrift, time, viewProj: new THREE.Matrix4(), dt: 1 / 60,
+    size: new THREE.Vector2(32, 24), jitter: new THREE.Vector2(), night: 0, dusk: 0, low: 0, murk: 0,
+  });
+  draw(0);
+  camera.add(new THREE.Vector3(2, 1, 0));
+  cloudDrift.add(new THREE.Vector2(2, 3));
+  draw(17);
+  const { uMoved, uCloudMoved, uTrackClouds, uBlend } = post.temporal.uniforms;
+  assert.equal(uBlend.value, 0.5, 'the first two cloud samples should contribute equally');
+  assert.deepEqual(uMoved.value.toArray(), [2, 1, 0]);
+  // Flying with the wind cancels eastward motion only for the clouds.
+  assert.deepEqual(uCloudMoved.value.toArray(), [0, 1, -3]);
+  assert.equal(uTrackClouds.value, true);
+  draw(300000);
+  assert.equal(uTrackClouds.value, false);
+  draw(300000);
+  assert.equal(uTrackClouds.value, true);
+  assert.deepEqual(uCloudMoved.value.toArray(), [0, 0, 0]);
+  post.reset = true;
+  draw(300017);
+  assert.equal(uTrackClouds.value, false);
+  assert.equal(uBlend.value, 1, 'a cut must discard the previous view');
+});
 
 test('a steady sky reuses its table, but time, height and haze each refresh it', async () => {
   const gpu = renderer();
