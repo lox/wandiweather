@@ -6,6 +6,7 @@ import { THREE, uniform, vec3 } from './gpu.js';
 import { clamp, lerp, smoothstep } from './maths.js';
 import { stoneWaterline } from './stones.js';
 
+export const CURRENT_REACH = 22; // last visible metre of local wakes
 const SPAN = 64, SCALE = 16, N = SPAN * SCALE;
 const FULL = { left: 0, top: 0, right: N, bottom: N };
 const wakeLength = width => Math.min(4.5, 0.4 + 5.5 * width);

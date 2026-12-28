@@ -1,6 +1,7 @@
 // Creeks, the river and farm dams: ripples carried by the current over a stony
 // bed, reflecting the sky and whatever stands on the far bank.
 import { THREE, HEADER, unbounded, uniform } from './gpu.js';
+import { CURRENT_REACH } from './current.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { TREETOP_GLSL } from './ground.js';
@@ -176,10 +177,10 @@ void main() {
     // and the streaks of bubbles together where they pass a rock.
     float bias = clamp(vBar + creekDrift(xz), -0.95, 0.95);
     p = vec2(vFlow.x + 0.29 * half_ * bias, arrived);
-    if (uCurrentGrid.z > 0.0 && eye < 22.0) {
+    if (uCurrentGrid.z > 0.0 && eye < ${CURRENT_REACH}.0) {
       vec2 uv = 0.5 + (xz - uCurrentGrid.xy) * uCurrentGrid.z;
       vec4 flow = textureLod(uCurrent, uv, 0.0);
-      float local = 1.0 - smoothstep(15.0, 22.0, eye);
+      float local = 1.0 - smoothstep(15.0, ${CURRENT_REACH}.0, eye);
       vec2 push = (flow.rg * 255.0 - 128.0) * (local / 112.0);
       p -= vec2(dot(push, across), 0.72 * dot(push, along) / speed);
       impact = textureLod(uImpact, uv, 0.0).r * local;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FORM } from '../../internal/valley/web/js/forest.js';
-import { Current } from '../../internal/valley/web/js/current.js';
+import { Current, CURRENT_REACH } from '../../internal/valley/web/js/current.js';
 import { Roots } from '../../internal/valley/web/js/roots.js';
 
 const gum = { form: FORM.tallGum, shape: 0, x: 4, y: 20.12, z: 0, height: 24, wide: 1, hash: 0.57, turn: 0.2 };
@@ -75,6 +75,30 @@ test('a trunk at the lip of a cut bank leaves a finite wake even on its first ri
   const roots = grove([{ ...gum, x: 3.3 }]);
   roots.select(bank, creek());
   assert.ok(roots.bank.segments.length > 0 && roots.bank.segments.every(Number.isFinite));
+});
+
+test('the wood stays at its waterline throughout the whitewater fade', () => {
+  const roots = grove([gum]), water = creek();
+  roots.select(bank, water);
+  const current = new Current(water, []);
+  current.update(roots.bank);
+  assert.ok(current.shared.uImpact.value.image.data.some(v => v > 0));
+  const { attributes: { fade }, instanceCount } = roots.mesh.geometry;
+  assert.ok(instanceCount > 0);
+  assert.equal(roots.caster.geometry, roots.mesh.geometry);
+  // At 19 m the impact is still ~39%. Keep entire rings, including both
+  // sides of a fork, in place through the last visible metre of current.
+  for (const [i, span] of limbs(roots).entries()) {
+    for (const [x, y, z] of span) {
+      const eye = Math.hypot(x - bank.x, y - (20 + 19), z - bank.z);
+      assert.ok(eye < fade.getX(i) && fade.getX(i) > CURRENT_REACH);
+      assert.ok(fade.getX(i) < fade.getY(i) && fade.getY(i) < 30);
+    }
+  }
+  roots.select({ ...bank, x: 40 }, water);
+  assert.equal(roots.mesh.geometry.instanceCount, instanceCount, 'include bank trees before the next patch move');
+  roots.select({ ...bank, x: 40 }, dry);
+  assert.equal(roots.mesh.geometry.instanceCount, 0, 'keep the smaller inland patch');
 });
 
 test('drifts build up against some roots and leave room for plants between others', () => {

@@ -1,6 +1,6 @@
 // Buttresses and their smaller forks grow only around the eye. The surveyed
 // tree is the seed. The patch just decides which trees to include.
-import { nearby } from './current.js';
+import { CURRENT_REACH, nearby } from './current.js';
 import { FORM } from './forest.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { HEADER, THREE, unbounded, uniform, vec3 } from './gpu.js';
@@ -12,9 +12,13 @@ import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 import { BARK_GLSL } from './trees.js';
 
 const GUMS = new Set([FORM.dryGum, FORM.tallGum, FORM.openGum, FORM.snowGum]);
-const RANGE = 35; // 22 m visible, 8 m of travel, up to 5 m of root
+// The current map holds a fixed waterline until the patch moves. Let its
+// wake fade first, with room for the bow wave and both ends of a section.
+const INLAND = [14, 22], CREEKSIDE = [CURRENT_REACH + 2, CURRENT_REACH + 6];
+const LENGTH = 5, MARGIN = 8 + LENGTH; // travel before the next patch, plus a root
+const RANGE = CREEKSIDE[1] + MARGIN;
 const SPAN = 64, SCALE = 6, SIZE = SPAN * SCALE;
-const SIDES = 8, STRIDE = 20;
+const SIDES = 8, STRIDE = 22;
 
 // Reconstruct the survey line from the water mesh, using the same local
 // reaches that will carry wakes downstream. No second copy of the river map.
@@ -23,11 +27,12 @@ function floorAt(dem, { index, data, bar }, reaches) {
     const a = index[i], b = index[i + 2], half = data[a * 7 + 5];
     const bed = y - creekLevel(half);
     return [[u, v, u + dx * length, v + dz * length], half, [bed, bed + drop], null, [bar?.[a] ?? 0, bar?.[b] ?? 0]];
-  }), 3.4);
+  }), LENGTH);
   return (x, z) => {
     const c = near(x, z), y = dem.at(x, z);
-    return c ? { y: creekHeight(c, x, z, y), level: c.y + creekLevel(c.half), edge: c.d - c.half }
-      : { y, level: y - 10, edge: 10 };
+    const edge = c ? c.d - c.half : LENGTH;
+    return edge < 3.4 ? { y: creekHeight(c, x, z, y), level: c.y + creekLevel(c.half), edge }
+      : { y, level: y - 10, edge };
   };
 }
 
@@ -65,7 +70,7 @@ function contact(segments, a, b) {
 
 // Each pair of neighbours shares an entire ring, including the frame
 // that turns the bark around a bend. The little roots start inside a fork.
-function stem(path, tree, bark, instances, segments) {
+function stem(path, tree, bark, fade, instances, segments) {
   let length = 0;
   for (let i = 0; i < path.length; i++) {
     const p = path[i], a = path[i - 1] || p, b = path[i + 1] || p;
@@ -74,18 +79,22 @@ function stem(path, tree, bark, instances, segments) {
     length += Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z);
     p.frame = [dx / d, dy / d, dz / d, length];
     if (!i) continue;
-    instances.push(a.x, a.y, a.z, a.r, p.x, p.y, p.z, p.r, ...a.frame, ...p.frame, a.level, p.level, bark, tree.hash);
+    instances.push(a.x, a.y, a.z, a.r, p.x, p.y, p.z, p.r, ...a.frame, ...p.frame, a.level, p.level, bark, tree.hash, ...fade);
     contact(segments, a, p);
   }
 }
 
-function grow(tree, shape, floor, stamp, instances, segments) {
+function grow(tree, shape, floor, stamp, instances, segments, eyeDistance) {
   const { x, z, height, wide } = tree;
   const scale = height / shape.height;
   const radius = shape.trunk * scale ** 1.1 * (wide / scale) ** 0.35;
   if (radius < 0.065) return;
+  // All forks of one tree must use the same fade or joints can separate.
+  const { edge } = floor(x, z);
+  const fade = edge < LENGTH ? CREEKSIDE : INLAND;
+  if (eyeDistance >= fade[1] + MARGIN) return;
   const rnd = random(Math.round(x * 3) * 73856093 ^ Math.round(z * 3) * 19349663);
-  const bank = floor(x, z).edge < 3.2;
+  const bank = edge < 3.2;
   const count = 4 + Math.floor(3 * rnd());
   stamp(x, z, 0.55 + 4.5 * radius, 0, 1);
   stamp(x, z, 0.29 + 2.2 * radius, 1, 1);
@@ -116,7 +125,7 @@ function grow(tree, shape, floor, stamp, instances, segments) {
       if (y - ground.y < size * 1.4 && size > 0.035) stamp(x, z, 0.12 + 2.1 * size, 1, 0.7);
       distance = reach;
     }
-    stem(path, tree, shape.bark, instances, segments);
+    stem(path, tree, shape.bark, fade, instances, segments);
     return path;
   }
 
@@ -143,12 +152,13 @@ function grow(tree, shape, floor, stamp, instances, segments) {
 const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${CAST_GLSL}${PAINT_GLSL}${TREETOP_GLSL}
 in vec4 position; // cosine, sine, turn, ring
 in vec4 start, end, axisA, axisB, wood;
+in vec2 fade;
 out vec3 vWorld, vNormal, vCoord, vAxis;
 out float vOpen, vWater; flat out float vHash;
 void main() {
   vec4 p = mix(start, end, position.w), axis = mix(axisA, axisB, position.w);
-  float hide = smoothstep(14.0, 22.0, distance(uCamera, p.xyz));
-  if (hide == 1.0 && distance(uCamera, mix(end, start, position.w).xyz) >= 22.0) {
+  float hide = smoothstep(fade.x, fade.y, distance(uCamera, p.xyz));
+  if (hide == 1.0 && distance(uCamera, mix(end, start, position.w).xyz) >= fade.y) {
     gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
     return;
   }
@@ -213,6 +223,7 @@ function upload(geometry, instances) {
     for (const [i, name] of ['start', 'end', 'axisA', 'axisB', 'wood'].entries()) {
       geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, 4, 4 * i));
     }
+    geometry.setAttribute('fade', new THREE.InterleavedBufferAttribute(buffer, 2, 20));
   }
   buffer.array.set(instances);
   buffer.clearUpdateRanges();
@@ -285,10 +296,11 @@ export class Roots {
     const reaches = nearby(water, x, z);
     const floor = floorAt(this.dem, water, reaches);
     const instances = [], segments = [];
-    this.trees.around(bank.x, bank.z, RANGE, tree => {
-      if (GUMS.has(tree.form) && Math.hypot(tree.x - bank.x, tree.z - bank.z) < RANGE) {
-        grow(tree, this.trees.shapes[tree.shape], floor, stamp, instances, segments);
-      }
+    const range = reaches.length ? RANGE : INLAND[1] + MARGIN;
+    this.trees.around(bank.x, bank.z, range, tree => {
+      if (!GUMS.has(tree.form)) return;
+      const distance = Math.hypot(tree.x - bank.x, tree.z - bank.z);
+      if (distance < range) grow(tree, this.trees.shapes[tree.shape], floor, stamp, instances, segments, distance);
     });
     upload(this.mesh.geometry, instances);
     this.mesh.visible = instances.length > 0;
