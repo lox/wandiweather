@@ -135,8 +135,8 @@ function fillGaps(gums, extra, x0, z0, raw, counts, n) {
   }
 }
 
-export async function unpackForest({ base, manifest, features, cover, from }, part) {
-  const { cols, rows } = manifest.trees;
+export async function unpackForest({ manifest, features, cover, from }, part) {
+  const { files, trees: { cols, rows } } = manifest;
   const raster = new Uint8Array(RASTER.width * RASTER.height);
   const planted = new Map();
   orchardTrees(features.orchards, planted);
@@ -184,9 +184,9 @@ export async function unpackForest({ base, manifest, features, cover, from }, pa
     }
   };
 
-  const queue = blocks.map((b, i) => (i < 12 ? gunzip(`${base}/trees/${b.by}-${b.bx}.bin.gz`) : null));
+  const queue = blocks.map((b, i) => (i < 12 ? gunzip(files[`trees/${b.by}-${b.bx}.bin.gz`]) : null));
   for (let k = 0; k < blocks.length; k++) {
-    for (let j = k; j < Math.min(blocks.length, k + 12); j++) queue[j] ||= gunzip(`${base}/trees/${blocks[j].by}-${blocks[j].bx}.bin.gz`);
+    for (let j = k; j < Math.min(blocks.length, k + 12); j++) queue[j] ||= gunzip(files[`trees/${blocks[j].by}-${blocks[j].bx}.bin.gz`]);
     const { bx, by, x0, z0 } = blocks[k];
     const raw = await queue[k];
     queue[k] = true;

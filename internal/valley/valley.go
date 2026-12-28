@@ -8,11 +8,13 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"html/template"
 	"io"
 	"io/fs"
 	"net/http"
 	"path"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,35 +31,64 @@ var contentTypes = map[string]string{
 	".gz": "application/octet-stream",
 }
 
-// build is the page and the version its assets are served under: a hash of
-// every file, so browsers can keep an asset for good and never mix two builds.
-var build = sync.OnceValue(func() (b struct {
-	version string
-	page    []byte
-}) {
-	hash := sha256.New()
-	err := fs.WalkDir(embedded, "web", func(name string, entry fs.DirEntry, err error) error {
+// site is the page and the embedded file at each address it names. Browsers and
+// Cloudflare keep a file for good, so its address holds a hash of what is in
+// it. Each file of the model has its own: few releases change the model, and
+// nobody should fetch again what a release left alone. Scripts import each
+// other by relative path, so they share one.
+type site struct {
+	page  []byte
+	files map[string]string
+}
+
+var build = sync.OnceValue(func() site { return assemble(embedded) })
+
+func assemble(source fs.FS) site {
+	files := map[string]string{}
+	model := map[string]string{} // address of each file, by its name in the model
+	var scripts []string
+	code := sha256.New()
+	err := fs.WalkDir(source, "web", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
-		data, err := embedded.ReadFile(name)
-		hash.Write([]byte(name))
-		hash.Write(data)
+		data, err := fs.ReadFile(source, name)
+		if file, ok := strings.CutPrefix(name, "web/model/"); ok {
+			sum := sha256.Sum256(data)
+			model[file] = "/valley/" + hex.EncodeToString(sum[:6]) + "/model/" + file
+			files[model[file]] = name
+		} else if path.Ext(name) == ".js" {
+			scripts = append(scripts, strings.TrimPrefix(name, "web/"))
+			code.Write([]byte(name))
+			code.Write(data)
+		}
 		return err
 	})
 	if err != nil {
 		panic("read embedded valley: " + err.Error())
 	}
-	b.version = hex.EncodeToString(hash.Sum(nil))[:12]
+	assets := "/valley/" + hex.EncodeToString(code.Sum(nil)[:6])
+	for _, name := range scripts {
+		files[assets+"/"+name] = "web/" + name
+	}
+
+	data, err := fs.ReadFile(source, "web/model/manifest.json")
+	var manifest map[string]any
+	if err == nil {
+		err = json.Unmarshal(data, &manifest)
+	}
+	if err != nil {
+		panic("read valley manifest: " + err.Error())
+	}
+	manifest["files"] = model
 	var page bytes.Buffer
-	if err := template.Must(template.ParseFS(embedded, "web/index.html")).Execute(&page, map[string]string{"Assets": "/valley/" + b.version}); err != nil {
+	if err := template.Must(template.ParseFS(source, "web/index.html")).Execute(&page, map[string]any{"Assets": assets, "Scripts": scripts, "Manifest": manifest}); err != nil {
 		panic("render valley page: " + err.Error())
 	}
-	b.page = page.Bytes()
-	return b
-})
+	return site{page.Bytes(), files}
+}
 
-// Handler serves the page at /valley and its assets at /valley/<version>/.
+// Handler serves the page at /valley and its files at /valley/<hash>/.
 func Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /valley", func(w http.ResponseWriter, r *http.Request) {
@@ -65,16 +96,18 @@ func Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(build().page))
 	})
-	mux.HandleFunc("GET /valley/{version}/{asset...}", func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("asset")
-		contentType := contentTypes[path.Ext(name)]
-		file, err := embedded.Open("web/" + name)
-		if err != nil || contentType == "" || r.PathValue("version") != build().version {
+	mux.HandleFunc("GET /valley/{hash}/{file...}", func(w http.ResponseWriter, r *http.Request) {
+		name := build().files[r.URL.Path]
+		file, err := embedded.Open(name)
+		if err != nil {
+			// Cloudflare has browsers keep a plain 404 for four hours. A page caught
+			// between two releases would then stay broken however often it is reloaded.
+			w.Header().Set("Cache-Control", "no-store")
 			http.NotFound(w, r)
 			return
 		}
 		defer file.Close()
-		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Content-Type", contentTypes[path.Ext(name)])
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		http.ServeContent(w, r, "", time.Time{}, file.(io.ReadSeeker))

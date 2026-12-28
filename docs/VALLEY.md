@@ -71,7 +71,7 @@ Run one build at a time: the steps share `manifest.json`. Downloads and slow ste
 
 ## Working on the viewer
 
-`mise run dev` serves the page and rebuilds when a script changes; reload to see it. Assets live under a hash of their contents, so browsers keep them for good.
+`mise run dev` serves the page and rebuilds when a script changes; reload to see it. Browsers and Cloudflare keep every file for good, because its address holds a hash of its contents. The scripts share one hash and each file of the model has its own, so a release that changes a script sends nobody the model again. [`valley.go`](../internal/valley/valley.go) writes the addresses into the page. Scripts find a model file through `manifest.files`, by its name in `web/model`.
 
 The page needs WebGL2 with float render targets, and a real GPU. It picks its own detail level and keeps adjusting, and touch screens get smaller textures. The address keeps your place: `#east,north,height,bearing,tilt`. Add `?still` to stop the frame loop for screenshots; `window.valley` is the viewer.
 

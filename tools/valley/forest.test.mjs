@@ -25,7 +25,7 @@ async function forest(t, { kind = 1, trees = [], plants = [], yards = [], ...cha
   const features = { creeks: [line(70)], bridges: [], roads: [], buildings: [], fences: [], power: [], orchards: [], kinds: ['path'], ...changes };
   features.landmarks = { plants, footprints: [], ground: banks(features, yards, { at: () => 302 }) };
   const cover = { width: 103, kind: new Uint8Array(103 * 103).fill(kind) };
-  const manifest = { trees: { cols: 1, rows: 1 } };
+  const manifest = { trees: { cols: 1, rows: 1 }, files: {} };
   t.mock.method(globalThis, 'fetch', async () => new Response(survey(trees)));
   const gums = [];
   await unpackForest({ manifest, features, cover, from: [x, z] }, ({ data, starts, tall, raster }) => {

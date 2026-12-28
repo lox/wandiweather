@@ -38,9 +38,9 @@ const halton = (i, b) => {
 };
 
 export class Viewer {
-  constructor(canvas, model, light = false) {
+  constructor(canvas, manifest, light = false) {
     this.canvas = canvas;
-    this.model = model;
+    this.manifest = manifest;
     this.pixels = light ? LIGHT : FULL;
     const renderer = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', reversedDepthBuffer: true }));
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
@@ -97,8 +97,8 @@ export class Viewer {
 
   // Fetches and builds everything; tell hears how far along it is, from 0 to 1.
   async load(tell = () => {}) {
-    const manifest = (this.manifest = await (await fetch(`${this.model}/manifest.json`)).json());
-    const { grids, half, floor } = await this.ask('terrain', { manifest, base: this.model });
+    const { manifest } = this;
+    const { grids, half, floor } = await this.ask('terrain', { manifest });
     tell(0.2);
     const wrap = (g) => HeightGrid.wrap(g, g.coef);
     this.dem = new Dem(wrap(grids.core), wrap(grids.mid), wrap(grids.far));
@@ -107,10 +107,10 @@ export class Viewer {
     this.sky = new Sky(this.renderer, new Ephemeris(manifest.origin.lat, manifest.origin.lon));
     this.post = new Post(this.renderer);
     this.rain = new Rain();
-    await this.sky.load(this.model);
+    await this.sky.load(manifest.files);
     this.near = new NearShadows(this.renderer, this.pixels.shadow, this.reversed);
-    this.ground = new Ground(this.renderer, this.terrain, manifest, this.model);
-    this.trees = new Trees(this.renderer, manifest, this.model);
+    this.ground = new Ground(this.renderer, this.terrain, manifest);
+    this.trees = new Trees(this.renderer, manifest);
     const eye = this.camera.position;
     const [, { map }, shapes, { places }] = await Promise.all([this.ground.load(this.pixels.ground), this.ask('ground'), this.ask('trees', { leafSize: this.pixels.leaves }), this.ask('features')]);
     this.places = places;
@@ -126,7 +126,7 @@ export class Viewer {
     this.trees.materials({ ...shared, uAlbedo: this.ground.shared.uAlbedo, uCanopy: this.ground.shared.uCanopy, uNormalCore: this.ground.shared.uNormalCore, uShell: this.ground.shared.uShell });
     this.scene.add(this.ground.mesh(shared, 32), this.trees.group, this.sky.group);
     this.near.scene.add(this.trees.casters);
-    const [structures, signs] = await Promise.all([this.ask('structures'), loadTexture(`${this.model}/${manifest.signs.file}`, { anisotropy: 8 })]);
+    const [structures, signs] = await Promise.all([this.ask('structures'), loadTexture(manifest.files[manifest.signs.file], { anisotropy: 8 })]);
     tell(0.75);
     this.footprints = structures.footprints;
     this.roofs = structures.roofs;

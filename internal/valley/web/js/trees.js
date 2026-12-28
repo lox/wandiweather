@@ -368,10 +368,9 @@ void main() {
 const FADE = { near: [30, 40], mesh: [118, 140] };
 
 export class Trees {
-  constructor(renderer, manifest, base) {
+  constructor(renderer, manifest) {
     this.renderer = renderer;
     this.manifest = manifest;
-    this.base = base;
     this.tiles = [];
     this.group = new THREE.Group();
     this.casters = new THREE.Group();
@@ -379,9 +378,9 @@ export class Trees {
   }
 
   async load({ shapes, leaves }, { barkSize, frame: cell }) {
-    const { base } = this;
+    const { files, textures } = this.manifest;
     const array = (data, options) => uniform(arrayTexture(data, leaves.size, leaves.layers, options));
-    const bark = (kind) => loadArray(Array.from({ length: this.manifest.textures.bark.count }, (_, i) => `${base}/tex/bark-${i}-${kind}.webp`), barkSize);
+    const bark = (kind) => loadArray(Array.from({ length: textures.bark.count }, (_, i) => files[`tex/bark-${i}-${kind}.webp`]), barkSize);
     const [barkA, barkN] = await Promise.all([bark('a'), bark('n')]);
     this.shared = {
       uLeafInk: array(leaves.ink), uLeafTilt: array(leaves.tilt), uLeafShape: array(leaves.shape, { format: THREE.RGFormat, anisotropy: 1 }), uBarkA: uniform(barkA), uBarkN: uniform(barkN),

@@ -518,11 +518,10 @@ void main() {
 }`;
 
 export class Ground {
-  constructor(renderer, terrain, manifest, base) {
+  constructor(renderer, terrain, manifest) {
     this.renderer = renderer;
     this.terrain = terrain;
     this.manifest = manifest;
-    this.base = base;
     this.paint = new GroundPaint(renderer, terrain.demUniforms);
     const { width, height } = manifest.cover;
     this.season = target(width, height, { type: THREE.UnsignedByteType, mips: true });
@@ -542,9 +541,10 @@ export class Ground {
   }
 
   async load(size) {
-    const { manifest, base, shared } = this;
-    const image = (n) => loadTexture(`${base}/${n}`, { anisotropy: 4 });
-    const tex = (kind) => loadArray(Array.from({ length: manifest.textures.ground.count }, (_, i) => `${base}/tex/ground-${i}-${kind}.webp`), size, 8);
+    const { manifest, shared } = this;
+    const { files } = manifest;
+    const image = (n) => loadTexture(files[n], { anisotropy: 4 });
+    const tex = (kind) => loadArray(Array.from({ length: manifest.textures.ground.count }, (_, i) => files[`tex/ground-${i}-${kind}.webp`]), size, 8);
     const [mid, far, a, n, latest, ...seasons] = await Promise.all([
       image(manifest.wideAlbedo.mid.file), image(manifest.wideAlbedo.far.file), tex('a'), tex('n'), image(manifest.albedo.latest), ...manifest.albedo.seasons.map(image),
     ]);

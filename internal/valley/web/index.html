@@ -14,7 +14,9 @@
 <meta property="og:description" content="Walk and fly through the valley in 3D, under the weather it is having right now.">
 <meta property="og:image" content="https://wandiweather.com/og-image">
 <meta name="twitter:card" content="summary_large_image">
-<style>
+<!-- All at once: found through each other's imports, the scripts take eight round trips. -->
+{{range .Scripts}}<link rel="modulepreload" href="{{$.Assets}}/{{.}}">
+{{end}}<style>
 :root {
   color-scheme: dark;
   --glass: rgb(10 16 22 / 0.46);
@@ -320,6 +322,7 @@ dialog a { color: #a8d5ff; }
   })();
   if (!able) fail('This browser cannot draw the valley. Try a current Chrome, Safari, Edge or Firefox.');
 </script>
+<script type="application/json" id="manifest">{{.Manifest}}</script>
 <script type="module">
   if (able) import('{{.Assets}}/js/main.js').catch((error) => {
     console.error(error);
