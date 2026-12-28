@@ -5,8 +5,9 @@ import { BROADLEAF, creekBanks, LIMB_RINGS, RUNNER_MAX, SHRUB, TWIG_REACH } from
 import { HEIGHT_GLSL } from './dem.js';
 import { CAMERA_GLSL, LAMP_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { BRACKEN_GLSL, PAINT_GLSL, ROOT_GLSL } from './ground.js';
-import { FERN, TUSSOCK } from './leaves.js';
+import { BRAMBLE, FERN, LEAF_LAYERS, TUSSOCK } from './leaves.js';
 import { Litter } from './litter.js';
+import { sedge } from './sedge.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 import { LEAF_LIGHT_GLSL, WIND_GLSL } from './trees.js';
 
@@ -18,7 +19,7 @@ const SPOT_GLSL = /* glsl */ `${ROOT_GLSL}
 in float stripStart;
 uniform sampler2D uGroundMap, uAlbedo, uNormalCore;
 uniform int uCount; uniform float uCell, uReach;
-struct Spot { vec3 at; vec2 uv; vec3 r; vec3 tone; vec3 up; int kind; float canopy; float eye; float fade; };
+struct Spot { vec3 at; vec2 uv; vec3 r; vec3 tone; vec3 up; int kind; float canopy; float eye; float fade; float margin; float lift; };
 // Unlike the jittered sample for breaking up cell edges, keep substantial
 // new growth and fallen trunks strictly on wooded ground.
 bool wooded(vec2 xz) {
@@ -49,24 +50,30 @@ bool spot(out Spot s) {
   s.uv = uv;
   return true;
 }
-// Test the cover, density and size of a plant before sampling sixteen
-// elevation texels for every vertex of every potential stem.
-bool placeSpot(inout Spot s) {
-  float texel, lift = 0.0;
+// A bank can grow a tuft even when the surrounding grass is too short.
+// Read the margin before testing grass height, but defer the elevation work.
+bool paintSpot(inout Spot s) {
+  s.margin = 0.0;
+  s.lift = 0.0;
+  float texel;
   vec2 p = paintUv(s.at.xz, texel);
   if (p.x >= 0.0) {
     vec4 k = textureLod(uPaintKind, p, 0.0), shape = textureLod(uPaintShape, p, 0.0);
     if (k.a > 0.08 + 0.35 * s.r.z * s.r.z || shape.b > 0.02) return false;
-    lift = shape.r;
+    if (s.kind == 1 || (s.kind >= 8 && s.kind <= 12)) s.margin = max(0.0, -shape.g);
+    s.lift = shape.r;
   }
-  s.at.y = demHeight(s.at.xz) + lift;
+  return true;
+}
+// Only surviving plants need the sixteen elevation samples per vertex.
+void placeSpot(inout Spot s) {
+  s.at.y = demHeight(s.at.xz) + s.lift;
   s.eye = distance(s.at, uCamera);
   vec3 seen = textureLod(uAlbedo, s.uv, 0.0).rgb;
   s.tone = seen * seen * 0.5;
   s.tone *= min(1.0, 0.075 / dot(s.tone, vec3(0.3, 0.6, 0.1))); // where the ground is bare, it is no guide to how bright grass is
   vec2 n = textureLod(uNormalCore, s.uv, 0.0).rg;
   s.up = vec3(n.x, sqrt(max(0.05, 1.0 - dot(n, n))), n.y);
-  return true;
 }
 // Pasture height in metres. Stock keep paddocks short in patches.
 float swardHeight(int kind, vec2 xz, float canopy) {
@@ -77,6 +84,26 @@ float swardHeight(int kind, vec2 xz, float canopy) {
   float litter = rootCover(xz).r;
   if (litter > 0.0) litter = smoothstep(0.18, 0.88, litter + 0.42 * (valueNoise(xz * 3.2) - 0.5));
   return h * (1.0 - (kind == 10 ? 0.15 : 0.45) * smoothstep(0.4, 0.9, canopy)) * (1.0 - 0.95 * litter);
+}
+// Lower the rank pasture in the wash and break up the fringe in patches.
+// Keep some finer grass along dry, wooded gullies even under the canopy.
+float fringe(Spot s, float tall) {
+  if (s.margin == 0.0) return tall;
+  float clump = smoothstep(0.2, 0.82, valueNoise(s.at.xz * 1.7) + 0.19 * (s.r.y - 0.5));
+  float tufts = (0.055 + 0.16 * clump) * (1.0 - rootCover(s.at.xz).r);
+  return mix(tall, 0.28 * tall + tufts * (1.0 - 0.42 * s.canopy), s.margin);
+}
+vec3 bankTone(Spot s, vec3 tone) {
+  vec3 grass = mix(vec3(0.024, 0.052, 0.015), vec3(0.061, 0.103, 0.034), s.r.z);
+  return mix(tone, grass, 0.62 * s.margin);
+}
+// The cut into a steep bank can be deeper than a grass blade is tall.
+// Follow it at each foot instead of tilting the whole tuft with the hill.
+float bankStep(Spot s, vec2 xz) {
+  if (s.margin <= 0.0) return 0.0;
+  float texel;
+  vec2 p = paintUv(xz, texel);
+  return p.x < 0.0 ? 0.0 : textureLod(uPaintShape, p, 0.0).r - s.lift;
 }
 `;
 
@@ -101,11 +128,13 @@ out vec3 vWorld, vNormal, vTone; out vec4 vCoord;
 void main() {
   Spot s;
   gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
-  if (!spot(s)) return;
+  if (!spot(s) || !paintSpot(s)) return;
   // Blades thin out one by one towards the edge of their layer.
   float sward = swardHeight(s.kind, s.at.xz, s.canopy), edge = uReach * (0.5 + 0.5 * fract(blade.w * 13.0 + s.r.y));
+  sward = fringe(s, sward);
   float tall = sward * (0.55 + 0.75 * blade.w) * smoothstep(edge, edge * 0.8, distance(s.at.xz, uCamera.xz));
-  if (tall < 0.012 || !placeSpot(s)) return;
+  if (tall < 0.012) return;
+  placeSpot(s);
   float a = (blade.z + s.r.z) * 6.2832, t = position.y, dry = fract(blade.w * 17.0 + s.r.x * 5.0);
   // Where stock have not grazed it down, some has run up to seed over summer.
   bool seed = fract(blade.w * 29.0 + s.r.z * 13.0) > 1.0 - 0.02 * uLeaf.x && sward > 0.17 && s.kind != 2;
@@ -113,6 +142,7 @@ void main() {
   vec2 lean = vec2(cos(a), sin(a));
   vec3 p = s.at + vec3(blade.x - 0.5, 0.0, blade.y - 0.5) * uCell * 1.25;
   p.y -= dot(p.xz - s.at.xz, s.up.xz) / s.up.y;
+  p.y += bankStep(s, p.xz);
   float w = windAt(p.xz), gust = min(w * 0.055, 0.9), beat = sin(uTime * (3.0 + dry) + p.x * 1.7 + p.z * 1.3 + blade.z * 9.0);
   vec2 bend = lean * (0.22 + 0.35 * fract(blade.w * 7.0)) * (seed ? 0.5 : 1.0) + uWind.xy * gust * (0.8 + 0.35 * beat);
   float over = length(bend);
@@ -121,6 +151,7 @@ void main() {
   p.y += tall * t * (1.0 - 0.32 * min(over * over, 1.4) * t);
   vec3 to = normalize(uCamera - p), side = normalize(mix(vec3(-lean.y, 0.0, lean.x), normalize(cross(vec3(0.0, 1.0, 0.0), to)), 0.55));
   float eye = distance(p, uCamera), wide = max(0.0030 + 0.0026 * s.r.y, 0.75 * eye / uPerRadian) * (seed ? t < 0.8 ? 0.22 : 0.85 * step(t, 0.95) : pow(1.0 - t, 0.62));
+  wide *= 1.0 - 0.33 * s.margin;
   p += side * position.x * wide;
   vWorld = p;
   vNormal = normalize(s.up + 0.55 * vec3(lean.x, 0.0, lean.y) * (0.4 + t));
@@ -128,6 +159,7 @@ void main() {
   float straw = smoothstep(0.86, 1.5, s.tone.r / max(s.tone.g, 1e-3));
   vec3 fresh = s.tone * mix(vec3(0.74, 1.10, 0.74), vec3(0.96, 1.16, 0.72), fract(blade.w * 5.0 + s.r.y * 3.0)), old = s.tone * vec3(1.26, 1.14, 0.84);
   vTone = mix(fresh, old, step(dry, 0.16 + 0.5 * straw)) * (0.80 + 0.45 * blade.w) * mix(1.35, 1.75, s.canopy);
+  vTone = bankTone(s, vTone);
   if (seed) vTone = mix(vTone, mix(vec3(0.21, 0.155, 0.070), vec3(0.17, 0.110, 0.068), s.r.y), t < 0.7 ? 0.35 : 1.0);
   vCoord = vec4(0.0, t, 0.0, mix(0.5, 1.0, t) * (1.0 - 0.35 * s.canopy));
   gl_Position = uViewProj * vec4(fromCamera(p), 1.0);
@@ -140,7 +172,7 @@ void main() {
 }`;
 
 const CARD_FRAGMENT = `${PLANT_FRAGMENT_HEAD}
-uniform sampler2DArray uLeafInk, uLeafTilt; uniform vec3 uLeafMean[20];
+uniform sampler2DArray uLeafInk, uLeafTilt; uniform vec3 uLeafMean[${LEAF_LAYERS}];
 void main() {
   float noise = dither(gl_FragCoord.xy, uFrame);
   vec4 t = texture(uLeafInk, vCoord.xyz, -1.0);
@@ -201,16 +233,55 @@ bool bankRoot(out vec3 at, out float fade, bool wood) {
   return shape.b < 0.02 && at.y >= root.y - 0.04;
 }`;
 
-const BANK_VERTEX = /* glsl */ `${BANK_GLSL}${WIND_GLSL}
+// Switch whole tufts at different distances. Cards and individual blades
+// use the same root, including ground paint, litter, shade and wind.
+const BANK_PLANT = /* glsl */ `${BANK_GLSL}${WIND_GLSL}
+uniform float uBlades;
+uniform vec4 uLeaf;
+bool growing(out vec3 at, out float fade, bool blades) {
+  if (!bankRoot(at, fade, false)) return false;
+  bool close = bank.w == ${TUSSOCK}.0 && distance(uCamera, at) < uBlades * (0.72 + 0.28 * root.w);
+  if (blades != close) return false;
+  fade *= 1.0 - smoothstep(0.55 + 0.29 * root.w, 0.99, rootCover(at.xz).r);
+  return fade > 0.0;
+}`;
+
+const SEDGE_VERTEX = /* glsl */ `${BANK_PLANT}
+in vec3 normal, blade;
 void main() {
   gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
   vec3 at; float fade;
-  if (!bankRoot(at, fade, false)) return;
+  if (!growing(at, fade, true)) return;
+  float angle = root.w * 6.2832, t = blade.x;
+  mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+  float size = bank.z * fade;
+  vec3 p = position;
+  p.xz = turn * p.xz * (1.0 + 0.38 * t) + bank.xy * t * (0.035 + 0.19 * root.w);
+  p.y *= 0.8 + 0.24 * fract(14.7 * root.w);
+  float gust = min(0.21, 0.014 * windAt(at.xz)) * (0.74 + 0.26 * sin(3.1 * uTime + angle));
+  p.xz += uWind.xy * gust * t * t;
+  vWorld = at + p * size;
+  vNormal = normal;
+  vNormal.xz = turn * normal.xz;
+  vNormal = normalize(vNormal + vec3(0.0, 0.38, 0.0));
+  float hue = 0.7 * blade.z + 0.3 * root.w;
+  vec3 live = mix(vec3(0.023, 0.042, 0.015), vec3(0.083, 0.114, 0.049), hue);
+  vec3 straw = mix(vec3(0.084, 0.061, 0.032), vec3(0.21, 0.186, 0.123), hue);
+  vTone = mix(live, straw, blade.y * blade.y + 0.09 * (1.0 - uLeaf.x)) * mix(0.48, 1.0, t);
+  vCoord = vec4(0.0, t, 0.0, mix(0.25, 0.95, sqrt(t)));
+  gl_Position = bankPosition(vWorld);
+}`;
+
+const BANK_VERTEX = /* glsl */ `${BANK_PLANT}
+void main() {
+  gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
+  vec3 at; float fade;
+  if (!growing(at, fade, false)) return;
   float k = position.z, t = position.y, seed = root.w;
-  fade *= 1.0 - smoothstep(0.55 + 0.29 * seed, 0.99, rootCover(at.xz).r);
-  if (fade <= 0.0) return;
   vec3 r = hash23(ivec2(int(seed * 65536.0), int(k)));
   bool fern = bank.w == ${FERN}.0, sedge = bank.w == ${TUSSOCK}.0;
+  bool cane = bank.w == ${BRAMBLE}.0;
+  if (cane && r.z > 0.44 + 0.56 * uLeaf.x) return;
   bool runner = bank.z <= ${RUNNER_MAX};
   if (runner) {
     if (k > 3.0) return;
@@ -226,6 +297,12 @@ void main() {
   float over = max(0.0, dot(dir, bank.xy));
   vec2 lean = dir * (0.17 + 0.77 * arch) + bank.xy * (0.17 + 0.51 * over);
   float drop = arch * (0.9 + 0.84 * over);
+  if (cane) {
+    // Upright shoots in the centre, trailing canes on the water side.
+    arch = 0.47 + 0.48 * r.y;
+    drop = arch * (0.79 + 1.06 * over);
+    lean = dir * (0.31 + 0.46 * arch) + bank.xy * (0.13 + 0.49 * over);
+  }
   float gust = min(0.32, windAt(at.xz) * 0.014) * (0.7 + 0.3 * sin(3.1 * uTime + k + seed * 40.0));
   if (runner) {
     // Half buried at the root, then scrambling sideways through the grass.
@@ -241,7 +318,12 @@ void main() {
   p.y += size * (t * (1.0 + 0.58 * arch - drop * t) + 0.42 * twist * position.x * t) - (runner ? 0.015 : 0.045);
   vWorld = p;
   vNormal = normalize(vec3(dir.x, 0.3 + t * arch * 2.0, dir.y) + 0.38 * position.x * vec3(side.x, 0.0, side.y));
-  vTone = mix(vec3(0.016, 0.032, 0.015), vec3(0.073, 0.098, 0.029), sedge ? 0.85 : fract(seed * 23.0));
+  vTone = mix(vec3(0.016, 0.032, 0.015), vec3(0.073, 0.098, 0.029), fract(seed * 23.0));
+  if (sedge) vTone = mix(vec3(0.034, 0.053, 0.02), vec3(0.071, 0.103, 0.042), seed);
+  if (cane) {
+    vTone = mix(vec3(0.016, 0.037, 0.018), vec3(0.060, 0.094, 0.046), 0.44 * seed + 0.56 * r.x);
+    vTone *= mix(vec3(1.45, 0.78, 0.68), vec3(1.0), uLeaf.x);
+  }
   if (runner) vTone = mix(vec3(0.009, 0.036, 0.014), vec3(0.041, 0.087, 0.026), t * t);
   float openSky = smoothstep(0.04, 0.88, t);
   vTone *= (0.71 + 0.48 * r.z) * mix(0.24, 1.08, openSky);
@@ -301,11 +383,13 @@ out vec3 vWorld, vNormal, vTone; out vec4 vCoord;
 void main() {
   Spot s;
   gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
-  if (!spot(s)) return;
+  if (!spot(s) || s.kind == 2 || !paintSpot(s)) return;
   float tall = swardHeight(s.kind, s.at.xz, s.canopy);
+  tall = fringe(s, tall);
+  if (tall < 0.06) return;
+  placeSpot(s);
   // Clumps of taller, tougher grass stand above the sward.
-  float rank_ = smoothstep(0.5, 0.95, s.r.z);
-  if (s.kind == 2 || tall < 0.06 || !placeSpot(s)) return;
+  float rank_ = smoothstep(0.5, 0.95, s.r.z) * (1.0 - 0.78 * s.margin);
   float steep = (uCamera.y - s.at.y) / s.eye; // from above, crossed cards would show as an X
   tall = (tall * 1.05 + 0.09 * rank_) * (0.7 + 0.6 * s.r.y) * s.fade * smoothstep(uInner, uInner * 1.5, s.eye + 6.0 * rank_) * smoothstep(0.5, 0.25, steep);
   if (tall < 0.03) return;
@@ -313,11 +397,13 @@ void main() {
   vec2 dir = vec2(cos(a), sin(a));
   float w = windAt(s.at.xz), lean = min(w * 0.05, 0.8) * (0.85 + 0.3 * sin(uTime * 3.1 + s.at.x * 1.3 + s.at.z)) * tall;
   vec3 p = s.at + vec3(dir.x, 0.0, dir.y) * position.x * (tall * 0.7 + 0.16 + 0.42 * (uCell - 0.42)) * (s.kind >= 5 && s.kind < 10 ? 0.6 : 1.0) + vec3(0.0, position.y * tall * 1.08 - 0.02, 0.0);
+  p.y += bankStep(s, p.xz);
   p.xz += uWind.xy * lean * position.y * position.y;
   p.y -= dot(p.xz - s.at.xz, s.up.xz) / s.up.y * (1.0 - position.y);
   vWorld = p; vNormal = normalize(s.up + 0.3 * vec3(-dir.y, 0.0, dir.x));
   float straw = smoothstep(0.86, 1.5, s.tone.r / max(s.tone.g, 1e-3));
   vTone = s.tone * mix(vec3(0.88, 1.10, 0.80), vec3(1.14, 1.08, 0.82), step(fract(s.r.y * 7.0), 0.12 + 0.5 * straw)) * mix(1.3, 1.7, s.canopy);
+  vTone = bankTone(s, vTone);
   vCoord = vec4(position.x * 0.5 + 0.5, 1.0 - position.y, ${TUSSOCK}.0, mix(0.55, 1.0, position.y) * (1.0 - 0.35 * s.canopy));
   gl_Position = uViewProj * vec4(fromCamera(p), 1.0);
 }`;
@@ -338,7 +424,8 @@ void main() {
   float scrub = s.kind < 8 ? 0.0 : smoothstep(0.36, 0.79, valueNoise(s.at.xz * 0.19 - 81.0)) * (damp ? 0.88 : 0.51);
   if (s.r.z >= max(1.25 * bed, scrub) || !wooded(s.at.xz)) return;
   s.fade *= 1.0 - smoothstep(0.43 + 0.39 * s.r.x, 0.99, rootCover(s.at.xz).r);
-  if (s.fade <= 0.0 || !placeSpot(s)) return;
+  if (s.fade <= 0.0 || !paintSpot(s)) return;
+  placeSpot(s);
   bool bush = scrub > 0.1 + 0.71 * bed && s.r.z < scrub;
   // Each frond stands on its own stalk, rises, and lies over towards the light.
   float k = position.z, own = fract(s.r.x * 9.0 + k * 0.618), a = (k + 0.7 * own) / 6.0 * 6.2832 + s.r.y * 6.0, t = position.y;
@@ -388,7 +475,8 @@ void main() {
   // Keep the twigs and branches in place. The largest pieces now grow
   // separately, so the detail on a log never costs a vertex on a twig.
   float share = fallenWood(s.kind);
-  if (s.r.z > share || s.r.z <= 0.02 * share || !placeSpot(s)) return;
+  if (s.r.z > share || s.r.z <= 0.02 * share || !paintSpot(s)) return;
+  placeSpot(s);
   float own = hash2(ivec2(floor(s.at.xz * 11.0))), branch = step(s.r.z, 0.2 * share);
   float long_ = mix(0.16 + 0.5 * own, 0.7 + 1.6 * own, branch) * 0.5;
   float thick = mix(0.007 + 0.006 * own, 0.018 + 0.026 * own, branch) * smoothstep(0.0, 0.4, s.fade);
@@ -417,7 +505,8 @@ float bow(float t, float phase) { return (sin(t * 2.4 + phase) - sin(phase)) * 0
 void main() {
   gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
   Spot s;
-  if (!spot(s) || s.r.z >= fallenWood(s.kind) || !placeSpot(s)) return;
+  if (!spot(s) || s.r.z >= fallenWood(s.kind) || !paintSpot(s)) return;
+  placeSpot(s);
   float k = position.z, own = hash2(ivec2(floor(s.at.xz * 11.0)));
   float damp = s.kind == 9 || s.kind == 10 ? 1.0 : 0.22 * s.canopy;
   float age = fract(own * 43.0), fade = s.fade * (1.0 - smoothstep(14.0, 20.0, abs(s.at.y - uCamera.y)));
@@ -537,7 +626,7 @@ function woodland({ map, width, height, x0, y1, cell }) {
 }
 
 export class Meadow {
-  constructor(shared, water, terrain, cover) {
+  constructor(shared, water, terrain, cover, habitat) {
     this.wooded = cover && woodland(cover);
     this.group = new THREE.Group();
     this.perRadian = uniform(1000);
@@ -594,14 +683,20 @@ export class Meadow {
     this.logs = make(LOG_VERTEX, WOOD_FRAGMENT, ...sheets(4, [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1], [-1, -0.97, -0.6, -0.3, 0, 0.3, 0.6, 0.97, 1]));
     this.logs.mesh.material.defines = { LOGS: 1 };
     this.water = water;
-    this.plants = make(BANK_VERTEX, CARD_FRAGMENT, ...sheets(7, [-1, 1], [0, 0.37, 0.72, 1]));
+    this.habitat = habitat;
+    const fan = sedge();
+    const uBlades = uniform(0);
+    this.plants = make(BANK_VERTEX, CARD_FRAGMENT, ...sheets(7, [-1, 1], [0, 0.37, 0.72, 1]), { uBlades });
+    this.sedges = make(SEDGE_VERTEX, BLADE_FRAGMENT,
+      [['position', fan.position, 3], ['normal', fan.normal, 3], ['blade', fan.blade, 3]], fan.index, { uBlades, uReach: this.plants.uniforms.uReach });
     this.limbs = make(LIMB_VERTEX, WOOD_FRAGMENT, ...sheets(5, [0, 0.167, 0.333, 0.5, 0.667, 0.833, 1], LIMB_RINGS));
     // Reuse the same roots and leaves when the nearest sun map refreshes.
     this.casters = new THREE.Group();
-    for (const { mesh, uniforms } of [this.plants, this.limbs]) {
+    this.bankMeshes = [this.plants.mesh, this.limbs.mesh, this.sedges.mesh];
+    for (const mesh of this.bankMeshes) {
       const caster = new THREE.Mesh(mesh.geometry, new THREE.RawShaderMaterial({
         colorWrite: false,
-        glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms,
+        glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: mesh.material.uniforms,
         vertexShader: mesh.material.vertexShader, defines: { CAST: 1, FOLIAGE: mesh === this.plants.mesh ? 1 : 0 },
         fragmentShader: `${HEADER}
 in vec4 vCoord; uniform sampler2DArray uLeafInk; out vec4 o;
@@ -647,13 +742,13 @@ void main() {
     this.inner.value = 5.5 * Math.sqrt(detail);
     this.beyond.value = 24 * Math.sqrt(detail);
     this.plants.uniforms.uReach.value = this.limbs.uniforms.uReach.value = 52 * Math.sqrt(detail);
+    this.sedges.uniforms.uBlades.value = 18 * Math.sqrt(detail);
     this.bankEye = null;
   }
 
   cast({ k }) {
     this.casters.visible = k === 0 && (this.plants.mesh.visible || this.limbs.mesh.visible);
-    this.casters.children[0].visible = this.plants.mesh.visible;
-    this.casters.children[1].visible = this.limbs.mesh.visible;
+    this.bankMeshes.forEach((m, i) => { this.casters.children[i].visible = m.visible; });
   }
 
   // Return whether the nearest shadow map needs a refresh, even when
@@ -693,13 +788,18 @@ void main() {
     const near = !!this.water && clearance < 30;
     if (near && (!this.bankEye || Math.hypot(this.bankEye.x - x, this.bankEye.z - z) > 8)) {
       // Leave a margin for the next eight metres of travel.
-      const { plants, limbs, segments } = creekBanks(this.water, x, z, this.plants.uniforms.uReach.value + 8);
+      const { plants, limbs, segments } = creekBanks(this.water, x, z, this.plants.uniforms.uReach.value + 8, this.habitat);
+      const close = [], reach = this.sedges.uniforms.uBlades.value + 8;
+      for (let i = 0; i < plants.length; i += 8) {
+        if (plants[i + 7] === TUSSOCK && Math.hypot(x - plants[i], z - plants[i + 2]) < reach) close.push(...plants.slice(i, i + 8));
+      }
       setRoots(this.plants.mesh.geometry, plants);
+      setRoots(this.sedges.mesh.geometry, close);
       setRoots(this.limbs.mesh.geometry, limbs);
       this.bankEye = { x, z, segments };
     }
     if (!near) this.bankEye = null;
-    for (const { mesh } of [this.plants, this.limbs]) mesh.visible = near && mesh.geometry.instanceCount > 0;
+    for (const mesh of this.bankMeshes) mesh.visible = near && mesh.geometry.instanceCount > 0;
     const reach = this.plants.mesh.visible || this.limbs.mesh.visible ? this.plants.uniforms.uReach.value : 0;
     const changed = reach !== (this.castReach ?? 0);
     this.castReach = reach;

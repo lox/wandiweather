@@ -31,6 +31,7 @@ const SPECIES = {
   [FORM.apple]: { variants: 1, height: 3.4, radius: 0.95, base: 0.16, wide: 0.5, top: 0.7, foot: 0.6, clumps: 18, clump: 0.45, flat: 1, cards: 18, card: 0.42, leaf: LEAF.apple, bark: BARK.grey, trunk: 0.05, lean: 0.02, fork: 0.9, droop: 0.25 },
   [FORM.nut]: { variants: 1, height: 9, radius: 4.0, base: 0.14, wide: 0.5, top: 0.6, foot: 0.55, clumps: 34, clump: 1.2, flat: 0.8, cards: 24, card: 1.0, leaf: LEAF.nut, bark: BARK.grey, trunk: 0.19, lean: 0.03, fork: 0.22, droop: 0.3 },
   [FORM.wattle]: { variants: 3, height: 5, radius: 1.9, base: 0.09, wide: 0.36, top: 1.05, foot: 0.5, ragged: 0.9, clumps: 32, clump: 0.5, flat: 0.75, cards: 26, card: 0.52, leaf: LEAF.shrub, bark: BARK.grey, trunk: 0.05, lean: 0.14, fork: 0.75, droop: 0.45 },
+  [FORM.willow]: { variants: 1, height: 10, radius: 4.6, base: 0.4, wide: 0.62, top: 0.57, foot: 0.35, clumps: 52, clump: 1.1, flat: 0.87, cards: 18, card: 0.96, leaf: LEAF.dryGum, bark: BARK.grey, trunk: 0.24, lean: 0.06, fork: 0.19, droop: 0.87, weeping: true },
 };
 
 export function random(seed) {
@@ -419,6 +420,35 @@ function snags(nodes, rnd) {
   return limbs;
 }
 
+// Slender shoots arch out of the crown and turn down. Keep the same
+// endpoints in the coarser mesh, with fewer sprays along each shoot.
+function weepingShoots(m, s, clumps, shade, detail) {
+  const rnd = random(317);
+  for (const { p: start, r } of clumps) {
+    if (Math.hypot(start[0], start[2]) < s.radius * 0.5) continue;
+    const az = Math.atan2(start[2], start[0]);
+    const drop = Math.min(start[1] - 1.1, 2.1 + 3.6 * rnd());
+    const light = shade(start);
+    for (let j = -2; j <= 2; j++) {
+      const angle = az + j * 0.4 + (rnd() - 0.5) * 0.27;
+      const out = [Math.cos(angle), 0, Math.sin(angle)];
+      const length = drop * (0.65 + 0.35 * rnd()), reach = r * (0.66 + 0.44 * rnd());
+      const phase = rnd();
+      const at = (t) => add(add(start, out, reach * (1 - (1 - t) ** 5)), [0, -length, 0], t);
+      const count = Math.ceil(length / (detail ? 1.1 : 0.68));
+      if (!detail && j === 0) m.tube([0, 0.12, 0.36, 0.68, 1].map((t) => [...at(t), 0.021 - 0.018 * t]), 3, s.bark, shade);
+      for (let i = 0; i < count; i++) {
+        const a = at(i / count), b = at((i + 1) / count);
+        const p = mix(a, b, 0.5);
+        const axis = sub(a, b);
+        const face = unit(cross(cross(axis, out), axis));
+        const width = (detail ? 0.94 : 0.65) * (1 - 0.35 * i / count);
+        m.card(p, axis.map((v) => v * 1.25 / width), face, width, s.leaf, 0.44, start, light, phase, i % 2);
+      }
+    }
+  }
+}
+
 function leafy(s, rnd) {
   const { clumps, nodes } = (s.forks ? branching : filling)(s, rnd);
   const lines = limbs(nodes);
@@ -488,6 +518,7 @@ function leafy(s, rnd) {
         m.card(p, tip.map((v) => -v), face, size * (0.8 + 0.4 * r2()), s.leaf + (mass ? CLUSTER : 0), 0.8, mix(heart, c.p, 0.65), 0.12 + 0.88 * sky(p), flutter, r2() < 0.5);
       }
     }
+    if (s.weeping) weepingShoots(m, s, clumps, shade, detail);
     return m.arrays();
   };
   return [build(0), build(1)];

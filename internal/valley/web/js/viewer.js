@@ -16,6 +16,7 @@ import { Current } from './current.js';
 import { waterMesh } from './water.js';
 import { Rain } from './rain.js';
 import { Meadow } from './meadow.js';
+import { bankHabitat } from './creekbank.js';
 import { Roots } from './roots.js';
 import { NearShadows, TerrainShadow, noClouds } from './shadows.js';
 import { Sky } from './sky.js';
@@ -149,13 +150,14 @@ export class Viewer {
     }, this.post, this.air);
     this.scene.add(this.built.group, this.water);
     this.near.scene.add(this.built.casters);
-    this.stones = new Stones(structures.tiles, { ...shared, uCanopy });
+    const bank = { ...shared, ...this.terrain.demUniforms, uPaintKind, uPaintShape, uPaintWindow };
+    this.stones = new Stones(structures.tiles, { ...bank, uCanopy });
     this.scene.add(this.stones.group);
     this.near.scene.add(this.stones.casters);
     this.meadow = new Meadow({
-      ...shared, ...this.terrain.demUniforms, ...this.roots.shared, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow,
+      ...bank, ...this.roots.shared, uAlbedo, uNormalCore,
       uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt,
-    }, structures.water, this.terrain, { ...manifest.cover, map });
+    }, structures.water, this.terrain, { ...manifest.cover, map }, bankHabitat(this.dem, manifest.cover, map));
     this.scene.add(this.meadow.group);
     this.near.scene.add(this.meadow.casters);
     this.planted = this.ask('forest', { from: [eye.x, eye.z] }, (block) => {

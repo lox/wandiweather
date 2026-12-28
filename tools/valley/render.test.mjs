@@ -242,7 +242,10 @@ test('the shadow atlas only needs depth writes for trees, bank plants and buildi
   for (const group of [trees.casters, meadow.casters, built.casters]) {
     group.traverse(o => { if (o.material) casters.push(o.material); });
   }
-  assert.equal(casters.length, 5);
+  assert.equal(casters.length, 6);
+  for (const layer of [meadow.plants, meadow.limbs, meadow.sedges]) {
+    assert.ok(meadow.casters.children.some(mesh => mesh.geometry === layer.mesh.geometry));
+  }
   for (const material of casters) {
     assert.ok(material.depthWrite);
     assert.equal(material.colorWrite, false);

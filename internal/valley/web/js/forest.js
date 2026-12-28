@@ -4,7 +4,7 @@
 import { gunzip } from './decode.js';
 import { APPLE_ROW, nearLine, orchardRows, worldLine } from './ribbons.js';
 
-export const FORM = { dryGum: 0, tallGum: 1, openGum: 2, pine: 3, broadleaf: 4, poplar: 5, cypress: 6, shrub: 7, apple: 8, nut: 9, youngPine: 10, snowGum: 11, wattle: 12 };
+export const FORM = { dryGum: 0, tallGum: 1, openGum: 2, pine: 3, broadleaf: 4, poplar: 5, cypress: 6, shrub: 7, apple: 8, nut: 9, youngPine: 10, snowGum: 11, wattle: 12, willow: 13 };
 export const WOOD = 0.8; // metres: tree meshes store the radius of a limb as a share of this
 export const CLUSTER = 11; // added to a spray's texture layer for many small copies of it massed together
 
@@ -12,6 +12,7 @@ export const CLUSTER = 11; // added to a spray's texture layer for many small co
 // above it, so how much there is comes from photos: most along the creeks.
 // chance of each of two plants to a gum, share that are wattles, and heights.
 const CREEKSIDE = 10;
+const WILLOW_COVER = new Set([1, CREEKSIDE, 11]); // grass, riparian or exotic canopy
 const UNDER = {
   8: { chance: 0.5, wattle: 0.16, low: [0.6, 1.8], high: [2, 4.5] }, // dry forest
   9: { chance: 0.5, wattle: 0.45, low: [0.7, 2.2], high: [2, 6] }, // damp forest
@@ -200,7 +201,7 @@ export async function unpackForest({ manifest, features, cover, from }, part) {
     const tall = new Uint32Array(16); // how many of each tile's trees show from afar
     let i = 0;
     let o = 0;
-    const put = (x, z, h4, form, ratio, low, kept) => {
+    const put = (x, z, h4, form, ratio, low, kept, surveyKind) => {
       const px = Math.min(65535, Math.max(0, Math.round((x - PACK.x0) * PACK.xs)));
       const pz = Math.min(65535, Math.max(0, Math.round((z - PACK.z0) * PACK.zs)));
       const wx = px / PACK.xs + PACK.x0;
@@ -213,6 +214,11 @@ export async function unpackForest({ manifest, features, cover, from }, part) {
       const crown = (0.05 + 0.05 * ratio) * h4 * 0.25;
       const deck = h4 < 36 && decks(wx, wz);
       if (deck && deck.d < deck.half + 1.4 * crown) return; // or its leaves would come up through the bridge
+      // Infer a weeping habit for some surveyed deciduous crowns on the
+      // creek flats. Leave buildings, roads, bridges and gardens clear.
+      if (form === FORM.broadleaf && WILLOW_COVER.has(surveyKind) && !yard && !m &&
+          half >= 1.5 && off < 4.5 && y < 480 && h4 >= 24 && h4 <= 72 && ratio >= 5 &&
+          hash(px, pz) < 20000 && !decks(wx, wz)) form = FORM.willow;
       data[o * 4] = px;
       data[o * 4 + 1] = pz;
       data[o * 4 + 2] = Math.round((y - PACK.y0) * PACK.ys);
@@ -235,7 +241,7 @@ export async function unpackForest({ manifest, features, cover, from }, part) {
         // The lowest gums beside the creeks are mostly wattles and blackwoods.
         const form = kind === CREEKSIDE && (f & 15) === FORM.openGum && h4 < 36 && (h & 7) < 5 ? FORM.wattle : f & 15;
         const [px, pz] = [x + ((h & 255) + 0.5) / 256, z + ((h >> 8) + 0.5) / 256];
-        put(px, pz, h4, form, f >> 4);
+        put(px, pz, h4, form, f >> 4, false, false, kind);
         const under = h4 > 28 && UNDER[kind];
         for (let j = 0; under && j < 2; j++) {
           const g = hash(x * 31 + j * 977, z * 17 + j * 131);
