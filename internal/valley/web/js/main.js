@@ -224,23 +224,31 @@ async function boot() {
   const guideLift = (p, guide) => {
     const { source, following, distance, error, circling } = guide;
     const button = $('follow-lift');
-    button.hidden = !source;
+    button.hidden = !source || p.running;
     press(button, following);
     say(button, following ? 'Take over' : 'Follow lift');
+    const spiral = !following && p.spiral > 0.1;
     const arrow = $('lift-arrow');
-    arrow.toggleAttribute('hidden', !source);
+    arrow.toggleAttribute('hidden', !source || p.running || spiral);
     arrow.classList.toggle('circle', circling);
     arrow.style.transform = circling || !source ? '' : `rotate(${error}rad)`;
-    if (!source) {
+    if (p.running || !source || spiral) {
       say($('lift-detail'), 'Sunny practice');
-      say($('lift-action'), explorer.launch ? 'Launching' : 'No thermal in reach');
+      if (p.running) {
+        say($('lift-action'), p.result ? 'Wing settling' : 'Running downhill');
+        return;
+      }
+      if (p.fallSpeed) return say($('lift-action'), 'Inflating');
+      say($('lift-action'), spiral ? 'Ease out of turn' : explorer.launch ? 'Launching' : 'No thermal in reach');
       return;
     }
     const gain = circling ? Math.round(p.y - guide.entry) : 0;
     const degrees = Math.round(Math.abs(error) * DEG);
     const turn = degrees < 4 ? 'Straight ahead' : `${error < 0 ? 'Left' : 'Right'} ${degrees}°`;
-    let action = circling ? (following ? 'Circling' : 'Circle right') : turn;
-    if (!following && Math.abs(p.speed - TRIM) > 2) action = p.speed > TRIM ? 'Ease off speed' : 'Release brakes';
+    let action = circling ? (following ? 'Circling' : 'Gentle right') : turn;
+    const { ahead } = explorer.controls();
+    if (ahead > 0.5 && p.speed > TRIM + 2) action = 'Ease off speed';
+    if (ahead < -0.5 && p.speed < TRIM - 2) action = 'Release brakes';
     say($('lift-action'), action);
     say($('lift-detail'), gain > 0 ? `+${gain} m gained` : `Thermal · ${Math.round(distance)} m`);
   };
@@ -289,14 +297,16 @@ async function boot() {
     const { position } = viewer.camera;
     say($('facing'), `Facing ${compass(viewer.yaw * DEG)}`);
     const p = explorer.pilot;
-    say($('height'), explorer.mode === 'walk' ? `${Math.round(position.y - viewer.clearance)} m above sea` : `${Math.round(p?.height ?? viewer.clearance)} m up`);
+    if (p?.running) say($('height'), p.result ? 'Landed' : p.inflation < 1 ? 'Inflating' : 'Running');
+    else say($('height'), explorer.mode === 'walk' ? `${Math.round(position.y - viewer.clearance)} m above sea` : `${Math.round(p?.height ?? viewer.clearance)} m up`);
     if (p) {
       if (explorer.guide) guideLift(p, explorer.guide);
+      say($('airspeed').previousElementSibling, p.result ? 'Ground' : 'Airspeed');
       say($('airspeed'), `${Math.round(p.speed * 3.6)} km/h`);
       say($('climb'), `${p.climb > 0 ? '+' : ''}${p.climb.toFixed(1)} m/s`);
       $('climb').classList.toggle('rising', p.climb > 0);
-      const [east, south] = state.wind;
-      const speed = Math.round(state.speed * 3.6);
+      const [east, south] = p.wind ?? state.wind;
+      const speed = Math.round(Math.hypot(east, south) * 3.6);
       const flow = Math.atan2(east, -south);
       $('wind-arrow').style.display = speed ? '' : 'none';
       $('wind-arrow').style.transform = `rotate(${flow - p.heading}rad)`;
@@ -312,7 +322,7 @@ async function boot() {
     const gliding = explorer.mode === 'glide';
     for (const m of ['walk', 'fly', 'glide']) press($(m), explorer.mode === m);
     $('instruments').hidden = $('practice').hidden = !gliding;
-    canvas.setAttribute('aria-label', gliding ? 'Gliding. Drag or use A and D to bank, W to speed up and S to brake. V switches views. M toggles valley sounds. Esc returns to Fly.' : controls);
+    canvas.setAttribute('aria-label', gliding ? 'Gliding. Drag or use A and D to turn gently, W for half speed bar and S for light braking. Hold Shift for hard turns, full speed bar or full brakes. Use Shift and S to flare on landing. V switches views. M toggles valley sounds. Esc returns to Fly.' : controls);
     if (!gliding) {
       setPractice(false);
       vario.silence();
@@ -320,7 +330,10 @@ async function boot() {
   };
   modes();
   explorer.addEventListener('mode', modes);
-  $('walk').addEventListener('click', () => explorer.mode !== 'walk' && explorer.land());
+  $('walk').addEventListener('click', () => {
+    if (explorer.mode !== 'walk') explorer.land();
+    canvas.focus();
+  });
   $('fly').addEventListener('click', () => explorer.mode !== 'fly' && explorer.takeOff());
   $('glide').addEventListener('click', () => {
     explorer.startGlide();
@@ -495,7 +508,7 @@ async function boot() {
     const paused = explorer.pilot && (document.hidden || document.querySelector('dialog[open]'));
     const sun = viewer.sky.ephemeris.sun(viewer.time);
     viewer.thermals.update(dt, state, sun.dir, viewer.air, viewer.time);
-    const air = { ...state, thermals: viewer.thermals };
+    const air = { ...state, thermals: viewer.thermals, gusts: viewer.blow(dt) };
     if (!paused) explorer.update(dt, air);
     if (varioEnabled && explorer.pilot && !paused && document.hasFocus()) vario.update(explorer.pilot.climb);
     soaring.update(dt, air, viewer.time);

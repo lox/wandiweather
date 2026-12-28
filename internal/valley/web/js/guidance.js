@@ -1,12 +1,18 @@
 // Steering shared by the other pilots and the optional Sunny practice guide.
 // Angles are clockwise from north. Correct the course for wind across the wing.
 import { clamp, lerp } from './maths.js';
-import { BANK, TRIM, TRIM_SINK } from './paraglider.js';
+import { BANK, CIRCLE_LIMIT, TRIM, TRIM_SINK } from './paraglider.js';
 
-export function headingError(p, course, [east, south]) {
+export function headingError(p, course, wind) {
+  const [east, south] = p.wind ?? wind;
   const across = east * Math.cos(course) + south * Math.sin(course);
-  const error = course - Math.asin(clamp(across / p.speed, -1, 1)) - p.heading;
+  const error = course - Math.asin(clamp(across / p.speed, -1, 1)) - (p.course ?? p.heading);
   return Math.atan2(Math.sin(error), Math.cos(error));
+}
+
+// Keep a deliberate turn, even when the next waypoint is directly behind.
+export function guidedTurn(bank) {
+  return clamp(bank / BANK, -CIRCLE_LIMIT, CIRCLE_LIMIT);
 }
 
 // Follow the tangent, turning in when outside the circle.
@@ -87,7 +93,7 @@ export class LiftGuide {
     }
     if (!this.following) return 0;
     // The guide can steer. Height and speed still come from the wing.
-    if (this.circling) return circleBank(p, thermals.centre(this.source, p.y), RADIUS, wind) / BANK;
-    return clamp(this.error / BANK, -1, 1);
+    if (this.circling) return guidedTurn(circleBank(p, thermals.centre(this.source, p.y), RADIUS, wind));
+    return guidedTurn(this.error);
   }
 }

@@ -256,6 +256,7 @@ export class Viewer {
     drift.y += 0.16 * dt * this.pace;
     frame.uGusts.value.x += x * (1.5 + speed) * dt;
     frame.uGusts.value.y += y * (1.5 + speed) * dt;
+    return frame.uGusts.value;
   }
 
   updateLight() {
@@ -388,7 +389,6 @@ export class Viewer {
     frame.uFrame.value = this.frameIndex;
     frame.uTime.value += dt;
     frame.uResolution.value.copy(this.size);
-    this.blow(dt);
     this.updateCamera();
     this.updateLight();
     this.air.castShadows(this.camera.position, dt);

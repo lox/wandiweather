@@ -128,9 +128,9 @@ export class Thermals {
       if (height <= 10 || p.strength <= best) continue;
       const centre = this.centre(p, y);
       const radius = thermalRadius(height);
-      const distance = Math.hypot(x - centre.x, z - centre.z);
-      if (distance < radius) {
-        const core = smoothstep(radius, 20, distance) * smoothstep(10, 60, height);
+      const distance2 = (x - centre.x) ** 2 + (z - centre.z) ** 2;
+      if (distance2 < radius ** 2) {
+        const core = smoothstep(radius, 20, Math.sqrt(distance2)) * smoothstep(10, 60, height);
         best = Math.max(best, p.strength * core);
       }
     }

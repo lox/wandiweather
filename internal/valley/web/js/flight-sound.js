@@ -129,7 +129,8 @@ export class FlightSound {
       this.opening = true;
       this.run = p.groundStart && explorer.glideView.elapsed <= LAUNCH_WINDOW ? landingSurface(viewer, p.groundStart) : null;
     } else if (previous?.result === 'landed' && this.mode === 'walk') {
-      this.footfalls(landingSurface(viewer, previous), previous.speed > 9 ? 4 : 3, 0.27);
+      const touchdown = previous.touchdown ?? previous;
+      this.footfalls(landingSurface(viewer, touchdown), touchdown.speed > 9 ? 4 : 3, 0.27);
       this.shot('settle', 0.74, 0.3, 0.94 + Math.random() * 0.1, 0.42);
     }
   }
@@ -217,8 +218,10 @@ export class FlightSound {
     const time = this.ctx.currentTime;
     const dt = clamp(time - (this.last ?? time), 0.001, 0.2);
     this.last = time;
-    // Walk and Fly both have no pilot, but only Walk keeps the landing cues.
-    if ((explorer?.pilot ?? null) !== this.pilot || explorer?.mode !== this.mode) this.transition(viewer, explorer);
+    // The pilot starts walking before the camera finishes leaving Glide.
+    // Keep the same audio state through the handoff so the steps play once.
+    const flight = explorer?.pilot?.result === 'landed' ? { mode: 'walk' } : explorer;
+    if ((flight?.pilot ?? null) !== this.pilot || flight?.mode !== this.mode) this.transition(viewer, flight);
     if (this.pilot) this.fly(viewer, explorer, dt);
     // Keep the distance history on the pilot. A launch can reuse a mesh.
     if (explorer) for (const wing of pilots) {

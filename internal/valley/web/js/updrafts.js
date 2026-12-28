@@ -4,6 +4,7 @@ import { HEADER, THREE, unbounded, uniform } from './gpu.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { lift, ridgeLift, TRIM_SINK } from './paraglider.js';
 import { thermalRadius } from './thermals.js';
+import { windAt } from './wind.js';
 
 const RANGE = 1950;
 const SECTION = 90;
@@ -156,7 +157,7 @@ export class Updrafts {
 
   update(eye, air, dem) {
     const { mesh, buffer } = this;
-    const { thermals, wind } = air;
+    const { thermals } = air;
     let count = 0;
     const slope = [0, 0];
     const add = (x, y, z, speed, dx, dz, width, height) => {
@@ -170,7 +171,7 @@ export class Updrafts {
         if ((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2 > RANGE ** 2) continue;
         const height = y - dem.at(x, z, slope);
         if (height <= 10) continue;
-        const speed = lift({ x, y, z, height }, slope, air);
+        const speed = lift({ x, y, z, height }, slope, air, dem);
         const h = y - s.y;
         add(x, y, z, speed, (x - s.x) / h, (z - s.z) / h, thermalRadius(h), Math.min(SECTION, h, height, thermals.base - y));
       }
@@ -184,7 +185,7 @@ export class Updrafts {
     for (const s of thermals?.sites ?? []) {
       if ((s.x - eye.x) ** 2 + (s.y + 75 - eye.y) ** 2 + (s.z - eye.z) ** 2 > RANGE ** 2) continue;
       const y = dem.at(s.x, s.z, slope) + 75;
-      const speed = ridgeLift(75, slope, wind);
+      const speed = ridgeLift(75, slope, windAt(s.x, s.z, 75, air));
       add(s.x, y, s.z, speed, 0, 0, 95, 75);
     }
     mesh.geometry.instanceCount = count;

@@ -1,6 +1,7 @@
 // The listener shares the viewer's east, up, south coordinate system.
 // Project a sound into the camera frame. Web Audio faces down negative Z.
 import { clamp, lerp, smoothstep } from './maths.js';
+export { gustAt } from './wind.js';
 
 export function relative({ camera, yaw, pitch, roll = 0 }, point) {
   const eye = camera.position;
@@ -14,15 +15,6 @@ export function relative({ camera, yaw, pitch, roll = 0 }, point) {
     front: forward * Math.cos(pitch) + y * Math.sin(pitch),
     up: up * Math.cos(roll) - right * Math.sin(roll),
   };
-}
-
-// Match NOISE_GLSL in frame.js and windAt in trees.js. Sample once for the
-// listener, in metres relative to the same moving gusts as the foliage.
-function hash(x, z) {
-  let v = Math.imul(x, 0x9e3779b1) ^ Math.imul(z, 0x85ebca77);
-  v = Math.imul(v ^ v >>> 16, 0x7feb352d);
-  v = Math.imul(v ^ v >>> 15, 0x846ca68b);
-  return ((v ^ v >>> 16) >>> 8) / 16777216;
 }
 
 // A bend may put the fast channel and a pool on opposite sides of the
@@ -48,15 +40,6 @@ export function obstruction(dem, eye, point) {
     above = Math.max(above, ground - lerp(from, to, t));
   }
   return smoothstep(0.6, 4, above) * smoothstep(12, 25, distance);
-}
-
-const ease = t => t ** 3 * (t * (6 * t - 15) + 10);
-export function gustAt(x, z, { speed, gust }) {
-  const u = x * 0.022, v = z * 0.022;
-  const i = Math.floor(u), j = Math.floor(v);
-  const row = k => lerp(hash(i, k), hash(i + 1, k), ease(u - i));
-  const noise = lerp(row(j), row(j + 1), ease(v - j));
-  return lerp(speed * 0.55, gust, smoothstep(0.3, 0.8, noise));
 }
 
 // Relative amplitudes for each recording. Wildlife is a simulation, driven by

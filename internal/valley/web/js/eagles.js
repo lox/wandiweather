@@ -4,6 +4,7 @@ import { Place, paint } from './joinery.js';
 import { circleBank } from './guidance.js';
 import { lerp } from './maths.js';
 import { lift } from './paraglider.js';
+import { windAt } from './wind.js';
 import { Solid } from './solid.js';
 
 // Hunting territories in metres east and south. The first three cover
@@ -91,11 +92,12 @@ function soar(b, dt, dem, air) {
   const core = b.source && air.thermals?.centre(b.source, b.y);
   const centre = core ?? home;
   const radius = core ? (b.wide ? 180 : 28) : b.radius;
-  const bank = circleBank(b, centre, radius, air.wind);
+  const wind = windAt(b.x, b.z, b.height ?? b.y - dem.at(b.x, b.z), air);
+  const bank = circleBank(b, centre, radius, wind);
   b.bank = lerp(b.bank, bank, 1 - Math.exp(-4 * dt));
   b.heading += 9.81 * Math.tan(b.bank) / b.speed * dt;
-  b.x += (Math.sin(b.heading) * b.speed + air.wind[0]) * dt;
-  b.z += (-Math.cos(b.heading) * b.speed + air.wind[1]) * dt;
+  b.x += (Math.sin(b.heading) * b.speed + wind[0]) * dt;
+  b.z += (-Math.cos(b.heading) * b.speed + wind[1]) * dt;
   const slope = [0, 0];
   b.height = b.y - dem.at(b.x, b.z, slope);
   // Three wing beats between glides when the air alone won't hold us up.
@@ -105,7 +107,7 @@ function soar(b, dt, dem, air) {
   const beat = recover || (t < 1.5 && b.y < home.y - 8);
   const stroke = recover ? 1 : Math.sin(t * Math.PI / 1.5);
   mesh.material.uniforms.uStroke.value = beat ? 0.7 * Math.sin(t * Math.PI * 4) * stroke : 0;
-  b.y += (lift(b, slope, air) - 0.8 + (beat ? 3 : 0)) * dt;
+  b.y += (lift(b, slope, air, dem, wind) - 0.8 + (beat ? 3 : 0)) * dt;
   mesh.position.set(b.x, b.y, b.z);
   mesh.rotation.set(0, -b.heading, -b.bank, 'YXZ');
 }

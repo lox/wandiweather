@@ -1,10 +1,10 @@
 // Other pilots launch at Mystic, work a climb on the way out and fly
 // a circuit at their field. Only drawing distance depends on the camera.
 import { Eagles } from './eagles.js';
-import { circleBank, headingError } from './guidance.js';
+import { circleBank, guidedTurn, headingError } from './guidance.js';
 import { clamp, smoothstep } from './maths.js';
 import { BANK, Paraglider } from './paraglider.js';
-import { wing } from './wing.js';
+import { placeWing, wing } from './wing.js';
 
 const COLOURS = [[0.04, 0.35, 1], [0.98, 0.09, 0.03], [0.62, 0.9, 0.015], [0.93, 0.025, 0.22]];
 const LAUNCH = { x: -1259, z: -2393, heading: -2.8 * Math.PI / 180 };
@@ -66,7 +66,7 @@ function travel(f, air) {
   if (next && distance(p, next) < 45) f.leg++;
   const to = field.via[f.leg] ?? f.circuit;
   if (to === f.circuit && distance(p, to) < 105) f.holding = true;
-  return clamp(headingError(p, bearing(p, to), air.wind) / BANK, -1, 1);
+  return guidedTurn(headingError(p, bearing(p, to), air.wind));
 }
 
 function climb(f, air, dt) {
@@ -92,7 +92,7 @@ function climb(f, air, dt) {
     return null;
   }
   f.climbTime = Math.max(0, f.climbTime - dt);
-  const turn = circleBank(p, c, 36, air.wind) / BANK;
+  const turn = guidedTurn(circleBank(p, c, 36, air.wind));
   if (!f.climbTime) f.source = null;
   return turn;
 }
@@ -107,7 +107,7 @@ function land(f, air, dt) {
   if (f.remaining == null && h < 62 && Math.abs(distance(p, circuit) - RADIUS) < 10) {
     f.remaining = arc + (arc < 3 ? 2 * Math.PI : 0);
   }
-  let turn = circleBank(p, circuit, RADIUS, air.wind) / BANK;
+  let turn = guidedTurn(circleBank(p, circuit, RADIUS, air.wind));
   if (f.remaining != null) {
     f.remaining += Math.atan2(Math.sin(arc - f.remaining), Math.cos(arc - f.remaining));
     if (f.remaining < 0.13) f.final = true;
@@ -188,10 +188,7 @@ export class Soaring {
       }
       mesh.position.set(p.x, p.y + 0.5, p.z);
       mesh.visible = mesh.position.distanceTo(camera.position) < 3800;
-      if (mesh.visible) {
-        mesh.rotation.set(0, -p.heading, -p.bank, 'YXZ');
-        mesh.updateMatrixWorld();
-      }
+      if (mesh.visible) placeWing(mesh, p);
     }
   }
 }
