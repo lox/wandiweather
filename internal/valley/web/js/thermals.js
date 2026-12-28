@@ -58,7 +58,9 @@ export class Thermals {
     this.base = base;
     this.wind = wind;
     const energy = heap * (1 - wet) * smoothstep(12, 5, Math.hypot(...wind));
-    if (sun[1] <= 0 || !energy) {
+    const shade = shadows.shadeStatus;
+    this.pending = sun[1] > 0 && energy > 0 && shade === 'pending';
+    if (sun[1] <= 0 || !energy || this.pending) {
       for (const p of this.sources) p.strength = 0;
       this.sources.length = 0;
       this.time = null;
@@ -69,7 +71,9 @@ export class Thermals {
     // Rebuild at equilibrium on a jump. Otherwise update once a second.
     this.elapsed += dt;
     const passed = Math.abs(time - (this.time ?? time)) / 1000;
-    const reset = this.time == null || passed > 15 * 60 || this.practice !== practice;
+    // Rebuild on recovery too, so fallback sunlight never lingers in shade.
+    const reset = this.time == null || passed > 15 * 60 || this.practice !== practice || this.shade !== shade;
+    this.shade = shade;
     this.practice = practice;
     if (!reset && this.elapsed < 1) return;
     const seconds = Math.max(this.elapsed, passed);
@@ -100,10 +104,10 @@ export class Thermals {
     }
     // A cloud cools an existing source over several seconds. Allow another
     // patch to build beside it while it fades. Retain site identity for birds.
-    const blend = reset ? 1 : 1 - Math.exp(-seconds / 12);
+    const blend = 1 - Math.exp(-seconds / 12);
     this.sources = [];
     for (const p of this.sites) {
-      p.strength = lerp(p.strength, p.target, blend);
+      p.strength = reset ? p.target : lerp(p.strength, p.target, blend);
       if (p.strength > 0.05) this.sources.push(p);
       else if (!p.target) p.strength = 0;
     }

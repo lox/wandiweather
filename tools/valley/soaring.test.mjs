@@ -180,3 +180,18 @@ test('a change of time can open a busy sky immediately, changing camera mode kee
   traffic.update(0.1, fair, 10800000);
   assert.equal(visible('Paraglider').length, n);
 });
+
+test('pilots wait for the new sky before replaying earlier departures', () => {
+  const pending = { ...fair, thermals: { ...fair.thermals, pending: true } };
+  const { traffic, visible } = sky(pending);
+  assert.equal(visible('Paraglider').length, 0);
+  traffic.update(0.1, fair);
+  assert.ok(visible('Paraglider').length > 3);
+  const flight = traffic.pilots[0].p;
+  traffic.update(0.1, pending);
+  assert.equal(traffic.pilots[0].p, flight, 'existing flights are not restarted');
+  traffic.update(0.1, pending, 3600000);
+  assert.equal(visible('Paraglider').length, 0);
+  traffic.update(0.1, fair, 3600000);
+  assert.ok(visible('Paraglider').length > 3);
+});

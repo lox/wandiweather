@@ -162,6 +162,7 @@ export class Soaring {
     const target = population(air);
     const interval = 340 / Math.max(target, 1);
     if (!this.departures && target) {
+      if (air.thermals.pending) return;
       // On arrival, replay staggered starts so existing pilots have
       // actually flown from the mat in the current air.
       for (let i = 0; i < target; i++) {

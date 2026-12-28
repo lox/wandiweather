@@ -4,6 +4,7 @@ import { Air } from '../../internal/valley/web/js/air.js';
 import { frame } from '../../internal/valley/web/js/frame.js';
 import { THREE, vec3 } from '../../internal/valley/web/js/gpu.js';
 import { noClouds } from '../../internal/valley/web/js/shadows.js';
+import { Thermals } from '../../internal/valley/web/js/thermals.js';
 import { Viewer } from '../../internal/valley/web/js/viewer.js';
 import { Weather } from '../../internal/valley/web/js/weather.js';
 
@@ -283,4 +284,79 @@ test('practice swaps the shadow sheet even with the same cloud base and heating'
     await air.readingShade;
     assert.equal(air.cloudSun(0, 500, 0), 1, 'discard the pending read');
   }
+});
+
+// One flat patch under the midday Sun. As in the frame loop, update the
+// heating before rendering the sky that will supply the next shadow sheet.
+function heating() {
+  const air = atmosphere();
+  const field = new Thermals({ at: () => 300 }, { x0: 0, y1: 0, width: 1, height: 1, cell: 160 }, [1, 0, 0, 255]);
+  const { x, z } = field.sites[0];
+  const eye = vec3(x, 500, z);
+  frame.uSunDir.value.set(0, 1, 0);
+  const sky = { ...weather({ altitude: 45 }), wind: [0, 0], base: 1500, heap: 1, wet: 0 };
+  const tick = (practice, dt = 0.01) => {
+    const state = { ...sky, cover: practice ? 0.22 : 0.55, practice };
+    air.setWeather(state);
+    field.update(dt, state, [0, 1, 0], air, 0);
+    air.castShadows(eye, dt);
+    return field.lift(x, 500, z);
+  };
+  return { air, tick };
+}
+
+test('the first thermal after a sky change uses the new shadow, even on a delayed read', async () => {
+  const { air, tick } = heating();
+  const pending = Promise.withResolvers();
+  air.renderer.readRenderTargetPixelsAsync = async (...args) => {
+    const pixels = args[5];
+    if (air.practice) pixels.fill(255);
+    else {
+      await pending.promise;
+      pixels.fill(80);
+    }
+  };
+  tick(true);
+  await air.readingShade;
+  assert.equal(tick(true), 3.8);
+  assert.equal(tick(false), 0, 'do not fly on the previous lift or assume full sun');
+  assert.equal(tick(false, 0.5), 0);
+  pending.resolve();
+  await air.readingShade;
+  const shaded = 3.8 * (80 / 255);
+  assert.equal(tick(false), shaded, 'do not blend in the old sky for twelve seconds');
+  assert.equal(tick(true), 0);
+  await air.readingShade;
+  assert.equal(tick(true), 3.8);
+});
+
+test('heating falls back without readback and resets when a stalled sheet recovers', async () => {
+  const { air, tick } = heating();
+  assert.equal(tick(false), 3.8, 'no GPU readback support');
+  const pending = Promise.withResolvers();
+  air.renderer.readRenderTargetPixelsAsync = () => pending.promise;
+  tick(true);
+  assert.equal(tick(true, 2.1), 0);
+  assert.equal(tick(true), 3.8, 'do not wait forever for the GPU');
+  pending.resolve();
+  await air.readingShade;
+  air.renderer.readRenderTargetPixelsAsync = async (...args) => { args[5].fill(80); };
+  tick(true);
+  await air.readingShade;
+  assert.equal(tick(true), 3.8 * (80 / 255));
+});
+
+test('a failed sheet uses the fallback until a retry supplies shadows', async t => {
+  const { air, tick } = heating();
+  const warning = t.mock.method(console, 'warn', () => {});
+  const error = new Error('readback failed');
+  air.renderer.readRenderTargetPixelsAsync = async () => { throw error; };
+  tick(true);
+  await air.readingShade;
+  assert.equal(warning.mock.calls[0].arguments[1], error);
+  assert.equal(tick(true), 3.8);
+  air.renderer.readRenderTargetPixelsAsync = async (...args) => { args[5].fill(80); };
+  assert.equal(tick(true, 1), 3.8);
+  await air.readingShade;
+  assert.equal(tick(true), 3.8 * (80 / 255));
 });

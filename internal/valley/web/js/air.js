@@ -11,6 +11,7 @@ import { CONTACT_GLSL, VISIBILITY_GLSL } from './contact.js';
 
 const NOISE_SIZE = 96;
 const SHADE = { size: 320, extent: 26000 }; // cloud shadow map, metres across
+const SHADE_TIMEOUT = 2; // seconds before using the no-readback fallback
 
 // Tileable noise: billowy Perlin-Worley in red, then finer and finer Worley.
 const NOISE_FILL = /* glsl */ `
@@ -377,6 +378,7 @@ export class Air {
 
     this.cloud = { uCloudNoise: uniform(t), uCloud: uniform(vec4(1, 2000, 800, 1)), uCloudDrift: uniform(vec4(0, 0, 0.03, 0)), uDirect: uniform(1) };
     this.shadeAge = 1; // read the first sheet immediately
+    this.shadeWait = SHADE_TIMEOUT;
     this.shadeMap = target(SHADE.size, SHADE.size, { type: THREE.UnsignedByteType });
     this.shared = shared; // uCloudShade and uCloudSheet, which every lit material holds
     shared.uCloudShade.value = this.shadeMap.texture;
@@ -431,6 +433,7 @@ ${MARCH}`,
     if (practice !== this.practice || !heap || Math.abs(layer.y - base) > 150 || Math.abs(layer.w - heap) > 0.2) {
       this.groundShade = null;
       this.shadeAge = Infinity; // invalidate a pending read too
+      this.shadeWait = SHADE_TIMEOUT;
     }
     this.practice = practice;
     layer.set(cover < 0.02 ? 1 : threshold(cover, heap), base, thick, heap);
@@ -453,6 +456,13 @@ ${MARCH}`,
     return density * Math.max(0, Math.min(low + depth, highest) - y);
   }
 
+  // Heating runs before rendering. A new sky has no usable shadow sheet
+  // until the first read finishes, but a stalled GPU must not block flight.
+  get shadeStatus() {
+    if (this.groundShade) return 'ready';
+    return this.renderer.readRenderTargetPixelsAsync && this.shadeWait > 0 ? 'pending' : 'unavailable';
+  }
+
   // Centre the sheet where the ray from the eye reaches cloud base. In the
   // evening that can be tens of kilometres away, well outside a map at the eye.
   castShadows(eye, dt = 1 / 60) {
@@ -470,16 +480,19 @@ ${MARCH}`,
     // comes back from the GPU, along with the projection that produced it.
     if (!this.cloud.uCloud.value.w) return;
     this.shadeAge += dt;
-    if (this.shadeAge > 2) this.groundShade = null;
+    if (this.shadeWait > 0) this.shadeWait -= dt;
+    if (this.shadeAge > SHADE_TIMEOUT) this.groundShade = null;
     if (this.shadeAge < 1 || this.readingShade || !this.renderer.readRenderTargetPixelsAsync) return;
     this.shadeAge = 0;
     const values = this.spareShade ?? new Uint8Array(size * size * 4);
     const snapshot = { x, z, base, sun: sun.clone(), drift: this.cloud.uCloudDrift.value.clone(), values };
     this.readingShade = this.renderer.readRenderTargetPixelsAsync(this.shadeMap, 0, 0, size, size, values).then(() => {
       this.spareShade = this.groundShade?.values;
-      this.groundShade = this.shadeAge > 2 ? null : snapshot;
+      this.groundShade = this.shadeAge > SHADE_TIMEOUT ? null : snapshot;
+      if (this.groundShade) this.shadeWait = 0;
     }).catch((error) => {
       this.groundShade = null;
+      if (Number.isFinite(this.shadeAge)) this.shadeWait = 0;
       console.warn('Could not read cloud shadows for ground heating, retrying next second', error);
     }).finally(() => { this.readingShade = null; });
   }
