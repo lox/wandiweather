@@ -77,19 +77,27 @@ Try these scenes with headphones. Open **Test weather** in the debug panel to sw
 
 ## Gliding
 
-Choose **Glide** beside **Walk** and **Fly**. The wing opens where you are, facing the same way. On foot or among trees, you rise to 45 m above the ground or higher to clear the canopy. In open air, you keep your altitude. For a view towards Bright, choose **Places → Mystic launch** first.
+For a running launch, choose **Places → Mystic launch**. In **Walk**, hold **Shift + W** to run downhill, then tap **Space** to raise the wing. The pilot keeps running as the wing fills. A headwind helps. If the slope is too gentle or a tailwind leaves you short of airspeed, you stay on foot. Press **S** during the run to cancel.
+
+For an assisted start anywhere, choose **Glide** beside **Walk** and **Fly**. The wing opens facing the same way. On foot or among trees, you rise to 45 m above the ground or higher to clear the canopy. In open air, you keep your altitude.
 
 | Control | Action |
 |---|---|
-| A and D, left and right arrows, or drag sideways | Bank into a turn. Release to level out. |
-| W, up arrow or drag up | Use the speed bar. |
-| S, down arrow or drag down | Brake. Holding the brakes steepens the descent. |
+| A and D, left and right arrows, or drag sideways | Turn gently. Hold Shift with a direction key for a hard turn. |
+| W, up arrow or drag up | W or ↑ applies half speed bar. Hold **Shift + W** or **Shift + ↑** for full speed. |
+| S, down arrow or drag down | S or ↓ applies light brake. Hold **Shift + S** or **Shift + ↓** for full brakes. |
 | Eye button or V | Switch between chase and pilot views. |
 | Waveform beside the wind gauge | Toggle the variometer’s lift and sink tones independently of the speaker in the top toolbar. |
 | Fly or Esc | Hover at the pilot’s position. |
 | Walk | Descend to the ground below the pilot. |
 
-Touch down to keep walking where you landed. Beyond the detailed walking map you return to **Fly**. Saved views open hovering. The old `/valley?paraglide` shortcut opens a wing at the starting view.
+Watch the wing in chase view. The trailing edge curls down on the side you brake. The wing briefly slips sideways as you enter a turn, then the pilot swings underneath it.
+
+To turn, the pilot shifts weight and pulls the inside brake. For a hard turn, hold **Shift + A** or **Shift + D**, or drag all the way to one side. After a few seconds the wing spirals down, trading height for speed. Release to level out. The wing can surge and regain some height as it slows.
+
+Hold **S** or drag down a little to slow your descent. Deep braking makes the wing sink faster. Just before touchdown, press **Shift + S** or drag all the way down to flare. The wing trades speed for a softer landing. Brake too early and the effect wears off before touchdown. The pilot runs a few steps as the wing settles, then you’re back in **Walk**.
+
+Beyond the detailed walking map you return to **Fly**. Saved views open hovering. The old `/valley?paraglide` shortcut opens a wing at the starting view.
 
 For a listening flight, turn on the top speaker, choose **Glide** and press **V** for the pilot's view. Hold **W** to hear the lines sing a little higher, then brake with **S**. Roll into a turn to hear the harness shift and air rush past the outside ear. Switch back to the chase camera to hear the valley more clearly. The **Flight** slider also controls nearby wings passing you in Walk and Fly.
 
@@ -97,11 +105,11 @@ For a listening flight, turn on the top speaker, choose **Glide** and press **V*
 
 Wind and sunlight follow the valley’s time strip. **Sunny practice** temporarily sets a sunny summer afternoon with a light northerly. Choose **Valley weather** or leave Glide to return to the previous time and season.
 
-To try a short approach near Mystic, open `/valley?paraglide=practice#-1456,2640,160,325,-7`. In practice, the orange arrow gives the heading to a nearby thermal, allowing for drift. Let go of W and S. At **Circle right**, hold D or drag partway right. The practice strip shows how much height you’ve gained since entering the turn.
+To try a short approach near Mystic, open `/valley?paraglide=practice#-1456,2640,160,325,-7`. In practice, the orange arrow gives the heading to a nearby thermal, allowing for drift. Let go of W and S. At **Gentle right**, hold **D** or drag partway right to circle in the thermal. The practice strip shows how much height you’ve gained since entering the turn.
 
 **Follow lift** lets you watch the approach and circle. The [practice guide](../internal/valley/web/js/guidance.js) steers using the same wind and flight physics you do. Steer, brake, use the speed bar or select **Take over** to resume manual flight. The guide lets go if the climb fades. If there’s no thermal in reach, try starting higher.
 
-The white wind arrow points downwind relative to the pilot. The wing glides at 36 km/h with the controls released. Wind blowing uphill gives ridge lift. In dry sunshine look for other wings or eagles circling in rising air. The climb reading turns green when you gain height. The variometer beeps faster and higher in stronger climbs, stays quiet in a normal glide and gives a lower tone in strong sink.
+The white arrow points downwind relative to the pilot. The wing glides at 36 km/h through the air with the controls released. If one wingtip reaches rising air first, it lifts and the wing banks. Wind blowing uphill gives ridge lift. In dry sunshine look for other wings or eagles circling in rising air. The climb reading turns green when you gain height. The variometer beeps faster and higher in stronger climbs, stays quiet in a normal glide and gives a lower tone in strong sink.
 
 In either Glide camera, aim between the rising orange arcs. They wrap around the thermal’s core and fade as you enter it. Circle when the climb reading turns green. Low amber wisps mark ridge lift along windward slopes. Walk and Fly hide both kinds of markings. The best hillside changes as the Sun crosses the valley. Passing cloud shadows weaken a climb gradually. The higher you climb, the farther downwind you’ll find the centre of the rising air.
 
@@ -109,9 +117,9 @@ In either Glide camera, aim between the rising orange arcs. They wrap around the
 
 In Walk, Fly and Glide, [eagles](../internal/valley/web/js/eagles.js) patrol the ridges and creek and circle in lift. Look for [other pilots](../internal/valley/web/js/soaring.js) leaving Mystic, gliding over the spur or turning above a field before landing. The model has four landing fields, including the paddock by the windsock. On a dry overcast day you may see a single pilot and a few eagles. Sunshine and light winds bring out more of both. Birds can still be out when gusts or low cloud keep pilots on the ground.
 
-The three windsocks on Mystic and the one at the landing paddock point downwind. They share the valley’s wind direction, with gust strength varying across the terrain. The position of the landing windsock is approximate.
+The three windsocks on Mystic and the one at the landing paddock point downwind. The same gusts that fill the windsocks move the trees and grass and carry your wing across the valley. The position of the landing windsock is approximate.
 
-The wind aloft, birds, pilots and lift are simulated. The model cannot assess real flying conditions.
+The wind aloft, birds, pilots and lift are simulated. The model omits stalls, spins and collapses and cannot assess real flying conditions.
 
 ## Rebuilding the model
 

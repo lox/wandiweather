@@ -56,9 +56,14 @@ export class Explorer extends EventTarget {
     const wing = this.mode === 'glide';
     const right = held.has('right') || (wing && held.has('turnRight'));
     const left = held.has('left') || (wing && held.has('turnLeft'));
+    // Glide keys default to circling, half bar and light brakes.
+    // Shift uses full travel. A drag is already analogue.
+    const gentle = wing && !held.has('fast');
+    let ahead = held.has('ahead') - held.has('back');
+    if (gentle) ahead *= ahead > 0 ? 0.5 : 0.2;
     return {
-      ahead: clamp(held.has('ahead') - held.has('back') - (stick?.y ?? 0), -1, 1),
-      aside: clamp(right - left + (stick?.x ?? 0), -1, 1),
+      ahead: clamp(ahead - (stick?.y ?? 0), -1, 1),
+      aside: clamp((right - left) * (gentle ? 0.6 : 1) + (stick?.x ?? 0), -1, 1),
     };
   }
 
@@ -73,6 +78,16 @@ export class Explorer extends EventTarget {
       return;
     }
     e.preventDefault();
+    if (e.repeat) return; // A held run key must not reappear as speed bar or Fly.
+    if (e.code === 'Space' && this.mode === 'walk' && this.held.has('fast') && this.controls().ahead > 0) {
+      this.startGlide(true);
+      return;
+    }
+    // A tap can start and finish between two frames.
+    if (name === 'back' && this.pilot?.running && !this.pilot.result) {
+      this.setMode('walk');
+      return;
+    }
     this.held.add(name);
     if (name !== 'fast') this.leave();
     if (name === 'up' && this.mode === 'walk') this.setMode('fly');
@@ -178,25 +193,37 @@ export class Explorer extends EventTarget {
     this.dispatchEvent(new CustomEvent('mode'));
   }
 
-  startGlide() {
+  startGlide(running = false) {
     if (this.pilot) return;
+    const { camera, yaw, trees } = this.viewer;
+    const forward = this.velocity[0] * Math.sin(yaw) - this.velocity[2] * Math.cos(yaw);
+    const falling = running && this.fall > 0;
+    // Drop movement keys on launch, keeping Shift for the next input.
+    const shift = this.held.has('fast');
     this.leave();
     this.release();
+    if (shift) this.held.add('fast');
     this.velocity.fill(0);
     this.turn.fill(0);
     this.fall = 0;
-    const { camera, yaw, trees } = this.viewer;
-    const { x, y, z } = camera.position;
+    const { x, z } = camera.position;
+    const y = camera.position.y - (running ? EYE : 0);
     this.pilot = new Paraglider(this, { x, y, z, heading: yaw });
     // Reduced motion can finish the rise before the first audio sample.
     const { height } = this.pilot;
     this.pilot.groundStart = height < 3 ? { x, y, z, height } : null;
     this.glideView ??= new GlideView(this.viewer);
-    // At ground level use the same assisted rise as Fly. In open air
-    // deploy at the current altitude, even on a low pass.
-    const top = trees.top(x, z, 9);
-    const rise = this.mode === 'walk' || height < 4 || y <= top;
-    this.launch = rise ? { from: y, to: Math.max(y, this.floor(x, z, Infinity) + 45, top + 8), elapsed: 0 } : null;
+    this.launch = null;
+    if (running) {
+      // A late tap just beyond the lip deploys at the falling pilot's feet.
+      if (!falling) this.pilot.startRun(forward);
+    } else {
+      // The Glide button assists a start from the ground or among trees.
+      const top = trees.top(x, z, 9);
+      if (this.mode === 'walk' || height < 4 || y <= top) {
+        this.launch = { from: y, to: Math.max(y, this.floor(x, z, Infinity) + 45, top + 8), elapsed: 0 };
+      }
+    }
     this.glideView.open();
     this.setMode('glide');
   }
@@ -207,26 +234,31 @@ export class Explorer extends EventTarget {
 
   soar(dt, air) {
     const { pilot: p, launch } = this;
-    if (launch) {
+    if (p.running && !p.result) {
+      const { aside, ahead } = this.controls();
+      if (ahead < 0) p.result = 'aborted';
+      else p.run(dt, aside, air);
+    } else if (launch) {
       launch.elapsed += dt;
       const t = this.calm.matches ? 1 : smoothstep(0, 1.6, launch.elapsed);
       p.y = lerp(launch.from, launch.to, t);
       p.height = p.y - this.floor(p.x, p.z, p.y);
       if (t === 1) this.launch = null;
-    } else {
+    } else if (!p.result) {
       const { aside, ahead } = this.controls();
       if (this.guide && (aside || ahead || this.stick)) this.guide.following = false;
       const steering = this.guide?.update(p, air, dt) ?? 0;
       p.fly(dt, aside || steering, ahead, air);
     }
-    if (!p.result) {
+    if (!canWalk(p.x, p.z) && (p.running || p.result)) return this.setMode('fly');
+    if (!p.result || (p.result === 'landed' && !p.runOut(dt, air))) {
       this.glideView.follow(p, dt, this.calm.matches, air);
       return;
     }
     // Walking outside the detailed map would snap the visitor back to its edge.
-    if (p.result === 'boundary' || !canWalk(p.x, p.z)) {
+    if (p.result === 'boundary') {
       this.setMode('fly');
-    } else if (p.result === 'landed') {
+    } else if (p.result === 'landed' || p.result === 'aborted') {
       this.setMode('walk');
     } else {
       this.land();
@@ -255,6 +287,7 @@ export class Explorer extends EventTarget {
 
   // Comes down from flight to stand on the ground below.
   land() {
+    if (this.pilot?.running) return this.setMode('walk');
     if (this.pilot) this.setMode('fly');
     const { x, z } = this.viewer.camera.position;
     this.leave();

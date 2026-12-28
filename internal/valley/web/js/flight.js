@@ -1,18 +1,25 @@
 // The camera can follow the harness or sit at the pilot's eye. The chase
 // offset is purely visual and never becomes the visitor's next position.
-import { lerp, smoothstep } from './maths.js';
-import { vec3 } from './gpu.js';
+import { clamp, lerp, smoothstep } from './maths.js';
+import { THREE, vec3 } from './gpu.js';
 import { Updrafts } from './updrafts.js';
-import { wing } from './wing.js';
+import { placeWing, wing } from './wing.js';
 
 export class GlideView {
   constructor(viewer) {
     this.viewer = viewer;
     this.mesh = wing();
+    this.aim = vec3();
     this.mesh.visible = false;
     this.updrafts = new Updrafts();
     viewer.scene.add(this.mesh, this.updrafts.mesh);
-    viewer.tracked = this.mesh;
+    // The fabric moves relative to the suspension lines. Reproject it
+    // with the same local transform as the vertex shader.
+    const { mesh } = this;
+    viewer.tracked = {
+      get visible() { return mesh.visible; },
+      matrixWorld: new THREE.Matrix4(),
+    };
     this.firstPerson = false;
   }
 
@@ -45,8 +52,9 @@ export class GlideView {
     const { camera, canvas } = this.viewer;
     const point = vec3();
     let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-    for (const [x, y] of [[-5.6, 4], [5.6, 4], [-2, 7.3], [2, 7.3], [0, -0.5]]) {
-      point.set(x, y, 0).applyMatrix4(this.mesh.matrixWorld).project(camera);
+    for (const [x, y] of [[-5.6, 4], [5.6, 4], [-4.4, 5.9], [4.4, 5.9], [-2, 7.3], [2, 7.3], [0, -0.5]]) {
+      const frame = y < 0 ? this.mesh.matrixWorld : this.viewer.tracked.matrixWorld;
+      point.set(x, y, 0).applyMatrix4(frame).project(camera);
       const u = (1 + point.x) * canvas.clientWidth / 2;
       const v = (1 - point.y) * canvas.clientHeight / 2;
       left = Math.min(left, u);
@@ -61,29 +69,42 @@ export class GlideView {
     const { viewer, mesh } = this;
     const { camera } = viewer;
     this.elapsed += dt;
-    viewer.yaw = p.heading;
     const ease = calm ? 1 : smoothstep(0, 0.9, this.elapsed);
-    // Ease back into the harness as the ground approaches.
-    const chase = this.firstPerson ? 0 : ease * smoothstep(1, 6, p.height);
+    // Keep the runner and the wing visible until the last few steps.
+    const walking = p.result === 'landed' ? smoothstep(0.92, 1.5, p.runTime) : 0;
+    const chase = this.firstPerson ? 0 : ease * (1 - walking);
+    // Trail the path through the air so the wing can yaw across the view.
+    // The pilot's eye and reduced-motion view stay aligned with the wing.
+    const slip = calm || p.running ? 0 : (p.course ?? p.heading) - p.heading;
+    viewer.yaw = p.heading + 0.65 * chase * Math.atan2(Math.sin(slip), Math.cos(slip));
+    const dive = calm || p.running ? 0 : p.spiral ?? 0;
+    const target = lerp(1.2 + 0.5 * p.standing, 4 - 1.2 * dive, chase);
     const back = Math.max(19, 12 / camera.aspect) * chase;
-    const x = p.x - Math.sin(p.heading) * back;
-    const z = p.z + Math.cos(p.heading) * back;
-    const y = Math.max(p.y + lerp(1.2, 4, chase) + back * 0.4, viewer.dem.at(x, z) + 3 * chase);
+    const dx = Math.sin(viewer.yaw), dz = Math.cos(viewer.yaw);
+    mesh.visible = back > 5;
+    let offset = 0;
+    if (mesh.visible) {
+      placeWing(mesh, p);
+      const fabric = viewer.tracked.matrixWorld.multiplyMatrices(mesh.matrixWorld, mesh.material.uniforms.uFoil.value);
+      // Centre the tips horizontally as the pilot swings under the wing.
+      // Limit the pan so the harness stays in frame through a reversal.
+      const aim = this.aim.set(0, 4, 0).applyMatrix4(fabric);
+      offset = clamp((aim.x - p.x) * dz + (aim.z - p.z) * dx, -5.5, 5.5) * chase;
+    }
+    const x = p.x - dx * back + dz * offset;
+    const z = p.z + dz * back + dx * offset;
+    const y = Math.max(p.y + target + back * (0.4 + 0.24 * dive), viewer.dem.at(x, z) + 3 * chase);
     camera.position.set(x, y, z);
     // On a short portrait screen the time strip occupies the lower third.
     const room = camera.aspect < 1 ? 0.085 * smoothstep(730, 550, viewer.canvas.clientHeight) : 0;
-    const pitch = -Math.atan2(y - p.y - lerp(1.2, 4, chase), back) - room;
-    viewer.pitch = lerp(this.pitch, lerp(-0.24, pitch, chase), ease);
-    viewer.roll = this.firstPerson && !calm ? -0.45 * p.bank : 0;
+    const pitch = back > 0.01 ? -Math.atan2(y - p.y - target, back) - room : -0.24;
+    viewer.pitch = lerp(this.pitch, lerp(lerp(-0.24, -0.14, walking), pitch, chase), ease);
+    if (!calm) viewer.pitch += (this.firstPerson ? 0.55 : 0.12) * p.bodyPitch;
+    viewer.roll = this.firstPerson && !calm ? -0.62 * p.bodyRoll : 0;
     // The shader moves the wisps continuously between samples of the air.
     if (this.elapsed >= this.nextWisps) {
       this.updrafts.update(camera.position, air, viewer.dem);
       this.nextWisps = this.elapsed + 0.25;
     }
-    mesh.visible = back > 5;
-    if (!mesh.visible) return;
-    mesh.position.set(p.x, p.y + 0.5, p.z);
-    mesh.rotation.set(0, -p.heading, -p.bank, 'YXZ');
-    mesh.updateMatrixWorld();
   }
 }

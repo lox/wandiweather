@@ -387,7 +387,7 @@ dialog a { color: #a8d5ff; }
 </style>
 </head>
 <body>
-<canvas id="view" tabindex="0" aria-keyshortcuts="M" aria-label="The Wandiligong valley in 3D. Use W, A, S and D to move, the left and right arrow keys to turn, E and C to go up and down, and M to toggle sound."></canvas>
+<canvas id="view" tabindex="0" aria-keyshortcuts="M" aria-label="The Wandiligong valley in 3D. Use W, A, S and D to move, the left and right arrow keys to turn, E and C to go up and down, and M to toggle sound. In Walk, hold Shift and W, then press Space to launch downhill."></canvas>
 <div id="labels" aria-hidden="true"></div>
 <div class="stick" id="stick" hidden><i></i></div>
 
@@ -529,6 +529,7 @@ dialog a { color: #a8d5ff; }
       <dt>Move</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd>
       <dt>Look around</dt><dd>Drag</dd>
       <dt>Move faster</dt><dd>Hold <kbd>Shift</kbd></dd>
+      <dt>Launch downhill</dt><dd><kbd>Shift</kbd><kbd>W</kbd> then <kbd>Space</kbd></dd>
       <dt>Fly up or down</dt><dd><kbd>E</kbd><kbd>C</kbd></dd>
       <dt>Move forward or back</dt><dd>Scroll</dd>
       <dt>Go to a spot</dt><dd>Double-click</dd>
@@ -544,7 +545,7 @@ dialog a { color: #a8d5ff; }
       <dt>Land</dt><dd>Tap Walk</dd>
       <dt>Valley sounds</dt><dd>Tap the top speaker</dd>
     </dl>
-    <p class="hint">Choose Glide to open a wing anywhere. Touch down to walk or choose Fly to hover.</p>
+    <p class="hint"><span data-mouse>Press S to cancel the launch run. </span>Choose Glide to open a wing anywhere. Touch down to walk or choose Fly to hover.</p>
   </section>
 
   <section role="tabpanel" id="glide-help" aria-labelledby="glide-tab" tabindex="0" hidden>
@@ -559,7 +560,7 @@ dialog a { color: #a8d5ff; }
     <dl class="keys" data-touch>
       <dt>Steer</dt><dd>Drag sideways</dd>
       <dt>Speed up</dt><dd>Drag up</dd>
-      <dt>Brake</dt><dd>Drag down</dd>
+      <dt>Brake or flare to land</dt><dd>Drag down</dd>
       <dt>Switch view</dt><dd>Tap the eye</dd>
       <dt>Valley sounds</dt><dd>Tap the top speaker</dd>
       <dt>Hover</dt><dd>Tap Fly</dd>
@@ -567,17 +568,20 @@ dialog a { color: #a8d5ff; }
     <p class="hint">Use the waveform beside Wind to toggle lift and sink beeps. The eye switches between pilot and chase views.</p>
     <p class="hint lift-tip">
       <svg viewBox="0 0 24 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 29c15-5 16-9 5-11S1 12 15 8M5 22c-4-3 0-5 8-7s11-7 3-9L9 4"/></svg>
-      Aim for the centre of an orange spiral. Circle when Climb turns green.
+      <span>Circle in the orange arcs when Climb turns green.<span data-mouse> Hold Shift for full input. Flare with Shift + S.</span></span>
     </p>
     <details name="glide-tips">
       <summary>Wind and lift</summary>
-      <p>Thermals drift downwind as you climb, in the direction of the white arrow. Low amber wisps mark ridge lift.</p>
+      <p>The white arrow points downwind. Watch the windsocks for gusts. Low amber wisps mark ridge lift.</p>
+      <p>Thermals drift downwind as you climb. If one wingtip catches lift first, it rises and the wing banks.</p>
       <p>The variometer beeps faster and higher in a stronger climb. A low tone warns of a steep descent.</p>
     </details>
     <details name="glide-tips">
       <summary>Sunny practice</summary>
-      <p>Practise in light wind and afternoon sun. Follow the orange arrow, release the brakes and speed bar, then circle when prompted.</p>
-      <p>Choose <strong>Follow lift</strong> to watch the wing find a thermal and circle. Steer, brake or choose <strong>Take over</strong> to fly it yourself. Choose Valley weather to return to the time strip.</p>
+      <p>Follow the orange arrow. At <strong>Gentle right</strong>, <span data-mouse>hold D or </span>drag partway right.</p>
+      <p>A hard turn tightens into a spiral after a few seconds. Release to level out.</p>
+      <p>Light braking<span data-mouse> (S)</span> slows your descent. Deep braking<span data-mouse> (Shift + S)</span> speeds it up.</p>
+      <p>Choose <strong>Follow lift</strong> to watch a climb. Steer to take over. Choose Valley weather to return to the time strip.</p>
     </details>
   </section>
 

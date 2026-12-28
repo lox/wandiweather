@@ -232,7 +232,7 @@ test('only Glide draws the thermal core, even while the same air stays active in
 });
 
 test('steering, brakes and leaving Glide immediately release practice guidance', () => {
-  for (const input of ['left', 'back', 'stick', 'exit']) {
+  for (const input of ['left', 'back', 'full brake', 'stick', 'exit']) {
     const e = visitor(200);
     e.startGlide();
     const source = { x: 491, y: 400, z: 700, strength: 4 };
@@ -246,11 +246,235 @@ test('steering, brakes and leaving Glide immediately release practice guidance',
     assert.ok(e.pilot.bank < 0);
     if (input === 'exit') e.takeOff();
     else if (input === 'stick') e.stick = { x: 0.5, y: 0 };
+    else if (input === 'full brake') e.held = new Set(['fast', 'back']);
     else e.held.add(input);
     advance(e, 0.5, { ...air, thermals });
     assert.ok(!e.guide?.following);
     if (input === 'stick') assert.ok(e.pilot.bank > 0, 'drag takes over');
-    if (input === 'back') assert.ok(e.pilot.speed < 9);
+    if (input === 'back') assert.ok(e.pilot.speed > 9 && e.pilot.speed < 10);
+    if (input === 'full brake') assert.ok(e.pilot.speed < 9);
     if (input === 'exit') assert.ok(!e.guide);
+  }
+});
+
+// Walk and sprint at eye height before deploying. Running with an open
+// wing uses the actual slope, not the assisted Glide button's rise.
+function key(e, code, down = true, repeat = false) {
+  e.key({ code, repeat, target: { closest: () => false }, preventDefault() {} }, down);
+}
+
+function runUp(slope, wind = 0) {
+  const e = visitor(1.7);
+  e.velocity.fill(0);
+  e.viewer.dem.at = (x, z, gradient) => {
+    if (gradient) gradient[0] = -slope;
+    return 400 - (x - 491) * slope;
+  };
+  key(e, 'ShiftLeft');
+  key(e, 'KeyW');
+  advance(e, 0.3);
+  key(e, 'Space');
+  e.weather = { ...air, wind: [wind, 0] };
+  return e;
+}
+
+test('running Space raises the canopy while feet stay on the hill, then glides from the slope', () => {
+  const e = runUp(0.34);
+  assert.equal(e.mode, 'glide');
+  const p = e.pilot;
+  assert.ok(p.running && !e.launch);
+  advance(e, 0.7);
+  assert.ok(p.inflation > 0 && p.inflation < 1);
+  assert.equal(p.height, 0);
+  assert.ok(p.y < 400 && p.x > 496);
+  assert.equal(e.viewer.tracked.visible, true);
+  key(e, 'KeyW', true, true);
+  advance(e, 4);
+  assert.equal(p.running, false);
+  assert.equal(p.inflation, 1);
+  assert.ok(p.height > 3 && p.y < 400);
+  assert.ok(p.speed > 9 && p.speed <= 10, 'held run keys must not apply speed bar');
+  key(e, 'KeyW', false);
+  key(e, 'KeyW');
+  advance(e, 1);
+  assert.ok(p.speed > 12, 'Shift is still held when pressing W again after launch');
+  key(e, 'ShiftLeft', false);
+  advance(e, 2);
+  assert.ok(Math.abs(p.speed - 12) < 0.1, 'releasing Shift returns to half bar');
+});
+
+test('Shift changes the strength of held Glide controls without a second keypress', () => {
+  const e = visitor(500);
+  e.startGlide();
+  key(e, 'KeyA');
+  advance(e, 8);
+  assert.ok(e.pilot.bank < 0 && e.pilot.spiral === 0);
+  key(e, 'ShiftRight');
+  advance(e, 8);
+  assert.ok(e.pilot.spiral > 0.9);
+  key(e, 'KeyA', false);
+  key(e, 'ShiftRight', false);
+  key(e, 'ArrowDown');
+  advance(e, 4);
+  assert.ok(Math.abs(e.pilot.speed - 9.2) < 0.1);
+  key(e, 'ShiftLeft');
+  advance(e, 4);
+  assert.ok(Math.abs(e.pilot.speed - 6) < 0.1 && e.pilot.climb < -3);
+});
+
+test('the same slope launches into a headwind and stays grounded with a tailwind', () => {
+  const up = runUp(0.21, -3), down = runUp(0.21, 3);
+  advance(up, 3, up.weather);
+  advance(down, 3, down.weather);
+  assert.ok(up.pilot.height > 1 && !up.pilot.running);
+  assert.ok(down.pilot.running && !down.pilot.height);
+  advance(down, 5, down.weather);
+  assert.equal(down.mode, 'walk');
+  assert.equal(down.pilot, null);
+});
+
+test('flat ground, a blocked run or cancelling never gives a free launch', () => {
+  for (const stop of ['flat', 'tree', 'building', 'cancel']) {
+    const e = runUp(0);
+    if (stop === 'tree') e.viewer.trees.top = x => x > 500 ? 412 : -Infinity;
+    if (stop === 'building') e.bump = point => { if (point.x > 500) point.x = 500; };
+    if (stop === 'cancel') key(e, 'KeyS');
+    advance(e, stop === 'flat' ? 8 : 2.8);
+    assert.equal(e.mode, 'walk', stop);
+    assert.equal(e.viewer.camera.position.y, 401.7);
+    if (stop !== 'flat') assert.ok(e.viewer.camera.position.x <= 500);
+    key(e, 'Space', true, true);
+    assert.equal(e.mode, 'walk');
+    key(e, 'Space', false);
+    key(e, 'Space');
+    assert.equal(e.mode, 'fly', 'ordinary Space still rises in Fly');
+  }
+});
+
+test('touchdown extends the legs, runs out and gathers the wing before Walk', () => {
+  const e = visitor(5);
+  e.startGlide();
+  advance(e, 4);
+  const p = e.pilot;
+  assert.ok(p.standing > 0.8 && e.viewer.tracked.visible);
+  advance(e, 0.65);
+  assert.ok(p.running && p.result === 'landed');
+  const x = p.x;
+  advance(e, 0.7);
+  assert.ok(p.x > x && p.x < x + 5 && p.inflation < 1);
+  advance(e, 1);
+  assert.equal(e.mode, 'walk');
+  assert.deepEqual(e.viewer.camera.position.toArray(), [p.x, 401.7, p.z]);
+});
+
+test('running off a ledge before Space keeps the pilot at their actual height', () => {
+  const e = visitor(1.7);
+  e.velocity.fill(0);
+  e.viewer.dem.at = x => x > 495 ? 380 : 400;
+  key(e, 'ShiftLeft');
+  key(e, 'KeyW');
+  advance(e, 0.6);
+  assert.ok(e.fall > 0);
+  const eye = e.viewer.camera.position.y;
+  key(e, 'Space');
+  assert.equal(e.mode, 'glide');
+  assert.ok(!e.launch && !e.pilot.running);
+  assert.ok(Math.abs(e.pilot.y - (eye - 1.7)) < 0.001);
+  advance(e, 1);
+  assert.ok(e.pilot.height > 15 && e.pilot.y < eye);
+});
+
+test('temporal tracking follows the fabric through inflation and banking', () => {
+  const e = runUp(0.34);
+  const { tracked } = e.viewer;
+  const { mesh } = e.glideView;
+  const check = () => {
+    const cloth = mesh.matrixWorld.clone().multiply(mesh.material.uniforms.uFoil.value);
+    assert.ok(tracked.visible && tracked.matrixWorld.equals(cloth));
+  };
+  advance(e, 0.7);
+  check();
+  advance(e, 3);
+  key(e, 'KeyD');
+  advance(e, 0.4);
+  check();
+  e.switchView();
+  advance(e, 0.1);
+  assert.ok(!tracked.visible);
+});
+
+test('a quick tap of S between frames still cancels the launch run', () => {
+  const e = runUp(0.34);
+  advance(e, 0.2);
+  key(e, 'KeyS');
+  key(e, 'KeyS', false);
+  advance(e, 0.1);
+  assert.equal(e.mode, 'walk');
+  assert.equal(e.pilot, null);
+});
+
+test('liftoff preserves the last stride and eases it away before sitting down', () => {
+  const e = runUp(0.34);
+  const p = e.pilot;
+  for (let i = 0; i < 180 && p.running; i++) advance(e, 1 / 30);
+  assert.ok(!p.running && p.gait > 0.95);
+  advance(e, 0.1);
+  assert.ok(p.gait > 0 && p.gait < 1);
+  advance(e, 0.4);
+  assert.equal(p.gait, 0);
+});
+
+test('the chase view follows a slip across north while the pilot still faces the wing heading', () => {
+  const e = visitor();
+  e.startGlide();
+  advance(e, 2);
+  const { pilot: p, glideView, viewer } = e;
+  p.heading = Math.PI * 2 - 0.1;
+  p.course = 0.2;
+  const follow = calm => glideView.follow(p, 1 / 30, calm, air);
+  follow(false);
+  assert.ok(viewer.yaw > p.heading && viewer.yaw < Math.PI * 2 + p.course);
+  assert.ok(viewer.camera.position.x < p.x, 'chase camera trails the new course');
+  follow(true);
+  assert.equal(viewer.yaw, p.heading);
+  e.switchView();
+  follow(false);
+  assert.equal(viewer.yaw, p.heading);
+  assert.equal(viewer.camera.position.x, p.x);
+});
+
+test('in a tight spiral the chase view looks down and keeps the banked canopy on a phone', () => {
+  const e = visitor();
+  const { viewer } = e;
+  const { camera } = viewer;
+  viewer.canvas = { clientWidth: 320, clientHeight: 568 };
+  camera.aspect = 320 / 568;
+  camera.updateProjectionMatrix();
+  e.startGlide();
+  advance(e, 2);
+  const straight = viewer.pitch;
+  for (const side of [1, -1]) {
+    Object.assign(e.pilot, { bank: side * 1.05, swing: side * 1.05, pitch: -0.2, spiral: 1 });
+    e.glideView.follow(e.pilot, 1 / 30, false, air);
+    camera.rotation.set(viewer.pitch, -viewer.yaw, viewer.roll, 'YXZ');
+    camera.updateMatrixWorld();
+    assert.ok(viewer.pitch < straight - 0.1);
+    // The canopy rolls out before the suspended pilot catches up.
+    for (const bank of [1.05, 0.1]) {
+      e.pilot.bank = side * bank;
+      e.glideView.follow(e.pilot, 1 / 30, false, air);
+      camera.updateMatrixWorld();
+      const [left, , right] = e.glideView.labelBox();
+      const { position } = e.glideView.mesh.geometry.attributes;
+      for (let i = 0; i < position.count; i++) {
+        if (position.getY(i) < 4) continue;
+        const screen = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(viewer.tracked.matrixWorld).project(camera);
+        assert.ok(Math.abs(screen.x) < 0.99 && Math.abs(screen.y) < 1, 'wing stays in frame');
+        const x = (1 + screen.x) * 160;
+        assert.ok(left <= x && x <= right, 'labels stay clear of the fabric');
+      }
+    }
+    e.glideView.follow(e.pilot, 1 / 30, true, air);
+    assert.equal(viewer.pitch, straight);
   }
 });

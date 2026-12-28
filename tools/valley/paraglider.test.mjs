@@ -84,9 +84,10 @@ test('the descent from Mystic reaches the same valley floor at low frame rates',
     const options = { hz, air: { ...still, wind: [0, 5 / 3.6] } };
     // Fly out past the trees, bank right, then brake on the long final leg.
     fly(p, 15, options);
-    fly(p, 1.1, { ...options, turn: 1 });
-    fly(p, 107.9, options);
-    fly(p, 146, { ...options, bar: -1 });
+    fly(p, 1.2, { ...options, turn: 0.94 });
+    // With a steeper deep-brake glide, delay braking to reach the same field.
+    fly(p, 136, options);
+    fly(p, 90, { ...options, bar: -1 });
     assert.equal(p.result, null);
     fly(p, 30, { ...options, bar: -1 });
     assert.equal(p.result, 'landed');
@@ -208,10 +209,17 @@ test('paragliding takes steering from keys or a drag without starting a double-t
     visit() { assert.fail('double-tap moved the camera'); },
     dispatchEvent() {},
   });
+  assert.deepEqual(explorer.controls(), { ahead: 0.5, aside: 0.6 });
+  explorer.held.add('fast');
   assert.deepEqual(explorer.controls(), { ahead: 1, aside: 1 });
   explorer.held.clear();
   const event = { pointerType: 'mouse', pointerId: 1, clientX: 400, clientY: 100, timeStamp: 100 };
   explorer.pointerdown(event);
+  explorer.pointermove({ ...event, clientX: 372, clientY: 114 });
+  assert.deepEqual(explorer.controls(), { ahead: -0.25, aside: -0.5 });
+  explorer.held.add('fast');
+  assert.deepEqual(explorer.controls(), { ahead: -0.25, aside: -0.5 });
+  explorer.held.clear();
   explorer.pointermove({ ...event, clientX: 330 });
   assert.deepEqual(explorer.controls(), { ahead: 0, aside: -1 });
   explorer.pointercancel({ ...event, type: 'pointercancel' });
@@ -239,14 +247,30 @@ test('the short practice approach gains height by hand when turning at the promp
   const p = pilot({ x: -1456, z: -2640, height: 160, heading: 325 * Math.PI / 180 }, dem);
   const guide = new LiftGuide();
   const start = p.y;
+  const keyboard = Object.assign(Object.create(Explorer.prototype), { mode: 'glide', held: new Set(['right']) });
+  const gentleRight = keyboard.controls().aside;
   let turnAt = null;
   for (let i = 0; i < 350; i++) {
     assert.equal(guide.update(p, air, 0.1), 0);
     if (guide.circling) turnAt ??= i / 10;
-    p.fly(0.1, turnAt == null ? 0 : 1, 0, air);
+    p.fly(0.1, turnAt == null ? 0 : gentleRight, 0, air);
   }
   assert.ok(turnAt > 5 && turnAt < 15);
   assert.ok(p.y > start + 35 && p.climb > 0);
+});
+
+test('Follow lift can turn back to a thermal without winding into a spiral', () => {
+  const air = practiceAir();
+  const p = pilot({ x: -1456, z: -2640, height: 160, heading: 145 * Math.PI / 180 }, dem);
+  const guide = new LiftGuide();
+  guide.update(p, air, 0);
+  assert.ok(Math.abs(guide.error) > Math.PI * 0.9);
+  guide.following = true;
+  for (let i = 0; i < 350; i++) {
+    p.fly(0.1, guide.update(p, air, 0.1), 0, air);
+    assert.equal(p.spiral, 0);
+  }
+  assert.ok(guide.circling && p.climb > 0);
 });
 
 test('practice can find, enter and circle mapped lift from Mystic and the valley opening view', () => {
@@ -301,4 +325,276 @@ test('practice ignores lift behind a ridge and releases the controls when the co
   thermals.base = p.y;
   guide.update(p, air, 1);
   assert.ok(!guide.source, 'no invitation to circle into cloud');
+});
+
+test('the Mystic run lifts off the mapped slope without a jump at 15 and 60 FPS', () => {
+  const { x, north, bearing } = PLACES.find(s => s.name === 'Mystic launch');
+  for (const hz of [15, 60]) {
+    const p = pilot({ x, z: -north, heading: bearing * Math.PI / 180, height: 1.7 }, dem);
+    p.startRun(11);
+    const y = p.y;
+    for (let i = 0; i < 6 * hz && p.running && !p.result; i++) p.run(1 / hz, 0, still);
+    assert.equal(p.result, null);
+    assert.ok(!p.running && p.stride > 20 && p.stride < 30);
+    assert.ok(p.y < y && p.height === 0);
+    // Account for the transition from running speed before checking
+    // five seconds of clear flight. There is no free boost to trim.
+    const takeoff = { y: p.y, speed: p.speed };
+    fly(p, 2, { hz });
+    assert.ok(p.height > 0 && p.speed > takeoff.speed && p.speed < 10);
+    assert.ok(takeoff.y - p.y > (p.speed ** 2 - takeoff.speed ** 2) / (2 * 9.81));
+    fly(p, 5, { hz });
+    assert.ok(p.height > 15 && p.y < y);
+    assert.equal(p.result, null);
+  }
+});
+
+test('the harness lags the canopy, swings through centre and damps at different frame rates', () => {
+  for (const hz of [15, 60]) {
+    const p = pilot({ height: 100 });
+    fly(p, 0.4, { turn: 1, hz });
+    assert.ok(p.bank > p.swing && p.swing > 0 && p.bodyRoll < p.swing);
+    fly(p, 1.6, { turn: 1, hz });
+    fly(p, 0.6, { hz });
+    assert.ok(p.swing > p.bank + 0.1, 'pilot still swinging after release');
+    fly(p, 2.8, { hz });
+    assert.ok(p.swing < 0, 'pendulum crosses centre');
+    fly(p, 7, { hz });
+    assert.ok(Math.abs(p.swing) < 0.01 && Math.abs(p.bodyRoll) < 0.01);
+  }
+});
+
+test('pitch and fore-aft swing change sign as the brakes come off', () => {
+  const p = pilot({ height: 100 });
+  fly(p, 1.5, { bar: -1 });
+  assert.ok(p.pitch > 0 && p.surge < 0);
+  fly(p, 1.5);
+  assert.ok(p.surge > 0 && p.pitch < 0);
+  fly(p, 10);
+  assert.ok(Math.abs(p.pitch) < 0.01 && Math.abs(p.surge) < 0.01);
+});
+
+test('the canopy responds to a thermal before its load reaches the pilot', () => {
+  const p = pilot({ height: 200 });
+  fly(p, 1);
+  const air = { ...still, thermals: { lift: () => 4 } };
+  p.fly(1 / 60, 0, 0, air);
+  assert.ok(p.pitch > 0 && p.climb < 0);
+  fly(p, 1, { air });
+  assert.ok(p.climb > 2.7 && p.climb < 3);
+  fly(p, 0.15);
+  assert.ok(p.pitch < 0);
+  fly(p, 3);
+  assert.ok(Math.abs(p.climb + 1.1) < 0.01);
+});
+
+test('a turn pulls the inside brake and shifts weight, while both brakes slow the wing evenly', () => {
+  const p = pilot({ height: 100 });
+  fly(p, 1, { turn: -1 });
+  assert.ok(p.leftBrake > 0.5 && p.rightBrake === 0 && p.weight < -0.7);
+  const angle = p.bank;
+  fly(p, 1.2, { turn: 1 });
+  assert.ok(angle < 0 && p.bank > 0 && p.rightBrake > 0.5 && p.weight > 0.7);
+  fly(p, 2, { bar: -1 });
+  assert.ok(p.leftBrake > 0.98 && p.rightBrake > 0.98 && p.speed < 6.5);
+  fly(p, 2, { bar: 1 });
+  assert.ok(p.leftBrake < 0.01 && p.rightBrake < 0.01 && p.speed > 13);
+});
+
+test('a timed flare softens touchdown, spending limited airspeed without adding height', () => {
+  for (const hz of [15, 60]) {
+    const p = pilot({ height: 0.48 });
+    const start = p.y;
+    fly(p, 0.5, { hz, bar: -1 });
+    assert.ok(p.y < start && p.height > 0 && p.climb > -0.8);
+    fly(p, 3, { hz, bar: -1 });
+    assert.equal(p.result, 'landed');
+    assert.ok(p.speed < 8 && p.climb > -1.1 && p.climb < 0);
+    const early = pilot({ height: 3.9 });
+    fly(early, 5, { hz, bar: -1 });
+    assert.equal(early.result, 'landed');
+    assert.ok(early.climb < -1.5, 'brakes held high cannot hold the wing up indefinitely');
+  }
+});
+
+test('a running launch clears a lip at the footfall that passes it', () => {
+  for (const hz of [15, 30, 60]) {
+    for (const edge of [() => 20, d => 0.6 * d]) {
+      const hill = { at: x => 300 - (x > 20 ? edge(x - 20) : 0) };
+      const p = pilot({ heading: Math.PI / 2 }, hill);
+      p.startRun(11);
+      for (let i = 0; i < 5 * hz && p.running && !p.result; i++) p.run(1 / hz, 0, still);
+      fly(p, 1, { hz });
+      assert.equal(p.result, null, String(hz));
+      assert.ok(!p.running && p.x > 26 && p.height > 2);
+    }
+  }
+});
+
+test('a thermal catching one side raises that tip first, with no phantom brake input', () => {
+  for (const hz of [15, 60]) {
+    for (const side of [-1, 1]) {
+      const p = pilot({ heading: Math.PI / 2, height: 100 });
+      const air = { ...still, thermals: { lift: (x, y, z) => side * z > 3 ? 3 : 0 } };
+      fly(p, 0.5, { air, hz });
+      assert.ok(-side * p.bank > 0.055 && Math.abs(p.bank) < 0.21);
+      assert.equal(p.leftBrake + p.rightBrake, 0);
+      assert.ok(p.climb > -1.1, 'lift under the tip carries part of the load');
+      fly(p, 2, { hz });
+      assert.ok(Math.abs(p.bank) < 0.01);
+    }
+  }
+});
+
+test('entering a head gust changes airspeed before the wing pitches and settles back to trim', () => {
+  const p = pilot({ height: 100 });
+  fly(p, 1);
+  const air = { ...still, wind: [0, 3] };
+  p.fly(1 / 30, 0, 0, air);
+  assert.ok(p.speed > 12 && p.pitch > 0);
+  fly(p, 1, { air });
+  assert.ok(p.surge < 0);
+  fly(p, 9, { air });
+  assert.ok(Math.abs(p.speed - 10) < 0.01 && Math.abs(p.pitch) < 0.01);
+  assert.equal(p.heading, 0);
+});
+
+test('the moving gust pattern changes both ground drift and the wind felt on the run', () => {
+  const air = { ...still, wind: [0, 4], speed: 4, gust: 7, gusts: { x: 0, y: 0 } };
+  const p = pilot({ height: 100 });
+  p.fly(0.1, 0, 0, air);
+  assert.ok(p.z < -0.61, 'a lull carries the wing less than the mean wind');
+  const q = pilot();
+  q.startRun(7.5);
+  q.run(0.1, 0, air);
+  assert.ok(q.speed > 7.5 && q.speed < 10);
+  air.gusts.y = -65;
+  const r = pilot();
+  r.startRun(7.5);
+  r.run(0.1, 0, air);
+  assert.ok(r.speed > q.speed);
+});
+
+test('light brake finds minimum sink and deep brake steepens the glide progressively', () => {
+  const steady = brake => {
+    const p = pilot({ height: 300 });
+    fly(p, 12, { bar: -brake });
+    return { speed: p.speed, sink: -p.climb };
+  };
+  const [trim, light, mid, deep, full, bar] = [0, 0.2, 0.5, 0.8, 1, -1].map(steady);
+  assert.ok(light.speed < trim.speed && light.sink < trim.sink - 0.04);
+  assert.ok(mid.sink > light.sink && deep.sink > mid.sink);
+  assert.ok(full.sink > 3 && full.sink - deep.sink > deep.sink - mid.sink);
+  assert.ok(bar.speed > trim.speed && bar.sink > trim.sink);
+  assert.ok(trim.speed / trim.sink > light.speed / light.sink);
+});
+
+test('Glide defaults to a thermal turn and light brakes, with full travel on Shift', () => {
+  const e = Object.assign(Object.create(Explorer.prototype), { mode: 'glide', held: new Set(['right', 'back']) });
+  assert.deepEqual(e.controls(), { ahead: -0.2, aside: 0.6 });
+  e.held.add('fast');
+  assert.deepEqual(e.controls(), { ahead: -1, aside: 1 });
+  e.held = new Set(['turnLeft', 'ahead']);
+  assert.deepEqual(e.controls(), { ahead: 0.5, aside: -0.6 });
+  e.held.add('back');
+  assert.equal(e.controls().ahead, 0, 'opposing keys cancel despite different travel');
+  e.held.delete('back');
+  for (const mode of ['walk', 'fly']) {
+    e.mode = mode;
+    assert.deepEqual(e.controls(), { ahead: 1, aside: 0 });
+  }
+});
+
+test('the nose leads the air track on entry and the slip reverses on rollout, independent of steady wind', () => {
+  for (const turn of [-1, 1]) {
+    const p = pilot({ height: 300 });
+    const air = { ...still, wind: [3, -1] };
+    const measuredSlip = command => {
+      const { x, z } = p;
+      p.fly(1 / 60, command, 0, air);
+      const east = 60 * (p.x - x) - air.wind[0];
+      const south = 60 * (p.z - z) - air.wind[1];
+      const slip = p.heading - Math.atan2(east, -south);
+      return turn * Math.atan2(Math.sin(slip), Math.cos(slip));
+    };
+    fly(p, 0.3, { turn, air });
+    assert.ok(measuredSlip(turn) > 0.055, 'more than three degrees on entry');
+    fly(p, 1.6, { turn, air });
+    assert.ok(Math.abs(measuredSlip(turn)) < 0.02, 'settles in a coordinated turn');
+    fly(p, 0.3, { air });
+    assert.ok(measuredSlip(0) < -0.04, 'the track carries on as the wing straightens');
+    fly(p, 3, { air });
+    assert.ok(Math.abs(measuredSlip(0)) < 0.002);
+  }
+});
+
+test('a prolonged hard turn tightens and accelerates, a gentle circle stays level in bank', () => {
+  for (const turn of [-1, 1]) {
+    const p = pilot({ height: 500 });
+    const arc = () => {
+      const start = p.course;
+      fly(p, 0.2, { turn });
+      return { radius: p.speed * 0.2 / Math.abs(p.course - start), bank: turn * p.bank, speed: p.speed, sink: -p.climb };
+    };
+    fly(p, 1.8, { turn });
+    const entry = arc();
+    fly(p, 3, { turn });
+    const middle = arc();
+    fly(p, 5, { turn });
+    const deep = arc();
+    assert.ok(entry.bank < 0.6 && entry.bank < middle.bank && middle.bank < deep.bank && deep.bank < 1.2);
+    assert.ok(entry.radius > middle.radius && middle.radius > deep.radius);
+    assert.ok(deep.speed > entry.speed + 3 && deep.sink > 7);
+    fly(p, 7);
+    assert.ok(Math.abs(p.bank) < 0.01 && Math.abs(p.speed - 10) < 0.1);
+    fly(p, 20, { turn: 0.6 * turn });
+    assert.ok(Math.abs(p.bank) < 0.4 && p.climb > -2 && p.speed < 11);
+  }
+});
+
+test('a dive pays for speed in height and recovers only part of that energy on exit', () => {
+  const run = hz => {
+    const p = pilot({ height: 500 });
+    const energy = () => p.y + p.speed ** 2 / (2 * 9.81);
+    const stage = (seconds, turn, bar = 0) => {
+      let best = -Infinity;
+      for (let i = 0; i < hz * seconds; i++) {
+        const before = energy();
+        p.fly(1 / hz, turn, bar, still);
+        assert.ok(energy() < before, 'no energy gain without rising air');
+        best = Math.max(best, p.climb);
+      }
+      return best;
+    };
+    stage(9, 1);
+    const low = p.y, stored = (p.speed ** 2 - 100) / (2 * 9.81);
+    assert.ok(stored > 3);
+    assert.ok(stage(2, 0) > 0.5 && p.y - low > 0 && p.y - low < stored);
+    stage(4, 0);
+    stage(3, 0, 1);
+    stage(3, 0, -1);
+    stage(4, 0);
+    return p;
+  };
+  const slow = run(10), fast = run(60);
+  assert.ok(Math.hypot(slow.x - fast.x, slow.y - fast.y, slow.z - fast.z) < 0.3);
+});
+
+test('at full symmetric brake, weight shift banks the wing without an inside brake yaw kick', () => {
+  const p = pilot({ height: 300 });
+  fly(p, 3, { bar: -1 });
+  fly(p, 0.3, { turn: 1, bar: -1 });
+  assert.equal(p.leftBrake, p.rightBrake);
+  assert.ok(p.bank > 0 && p.course > 0);
+  assert.ok(p.heading <= p.course);
+});
+
+test('the suspension follows the canopy through a spiral exit and reversal', () => {
+  for (const next of [0, -1]) {
+    const p = pilot({ height: 500 });
+    for (let i = 0; i < 15 * 60; i++) {
+      p.fly(1 / 60, i < 9 * 60 ? 1 : next, 0, still);
+      assert.ok(Math.abs(p.bank - p.swing) < 0.4, 'the pilot stays under the arch of the wing');
+    }
+  }
 });
