@@ -7,6 +7,36 @@ import { clamp, lerp, smoothstep } from './maths.js';
 import { stoneWaterline } from './stones.js';
 
 const SPAN = 64, SCALE = 16, N = SPAN * SCALE;
+const FULL = { left: 0, top: 0, right: N, bottom: N };
+const wakeLength = width => Math.min(4.5, 0.4 + 5.5 * width);
+const rockSpan = (radius, strength) => Math.ceil((strength ? wakeLength(radius * 0.92) : 1.6 * radius) * SCALE);
+
+// Rocks stay put. Scroll their two maps by whole texels and repaint only
+// the strips uncovered by the walk. Keep the strips disjoint because the
+// deflections from overlapping wakes add up.
+function scroll(rocks, x, z) {
+  const dx = (x - rocks.x) * SCALE, dz = (z - rocks.z) * SCALE;
+  rocks.x = x;
+  rocks.z = z;
+  const flow = new Uint32Array(rocks.pixels.buffer);
+  const strips = [];
+  if (Math.abs(dx) >= N || Math.abs(dz) >= N) {
+    strips.push(FULL);
+  } else {
+    const shift = dz * N + dx;
+    for (const map of [flow, rocks.impact]) map.copyWithin(Math.max(0, -shift), Math.max(0, shift));
+    const top = Math.max(0, -dz), bottom = Math.min(N, N - dz);
+    if (dz) strips.push({ left: 0, right: N, top: dz > 0 ? bottom : 0, bottom: dz > 0 ? N : top });
+    if (dx) strips.push({ top, bottom, left: dx > 0 ? N - dx : 0, right: dx > 0 ? N : -dx });
+  }
+  for (const { left, top, right, bottom } of strips) {
+    for (let row = top * N; row < bottom * N; row += N) {
+      flow.fill(0x00008080, row + left, row + right);
+      rocks.impact.fill(0, row + left, row + right);
+    }
+  }
+  return strips;
+}
 
 // The mapped reaches are ordered downstream. Only keep those that could
 // give an obstacle in the patch its downstream direction.
@@ -49,10 +79,14 @@ export class Current {
     const x = Math.round(bank.x), z = Math.round(bank.z);
     const reaches = nearby(this.water, x, z);
     if (!reaches.length) return [];
-    const pixels = uCurrent.value.image.data, impact = uImpact.value.image.data;
-    new Uint32Array(pixels.buffer).fill(0x00008080);
-    impact.fill(0);
-    const add = (u, v, level, obstacle) => {
+    const output = { pixels: uCurrent.value.image.data, impact: uImpact.value.image.data };
+    this.rocks ??= {
+      x: Infinity, z: Infinity,
+      pixels: new Uint8Array(output.pixels.length), impact: new Uint8Array(output.impact.length),
+    };
+    const rocks = this.rocks;
+    const strips = scroll(rocks, x, z);
+    const add = (u, v, level, obstacle, target, clip = FULL) => {
       if (Math.max(Math.abs(x - u), Math.abs(z - v)) > SPAN / 2 + 5) return;
       let nearest, speed, best = Infinity;
       for (const reach of reaches) {
@@ -66,19 +100,28 @@ export class Current {
         }
       }
       if (!nearest) return;
-      disturb(pixels, impact, (u - x) * SCALE + N / 2, (v - z) * SCALE + N / 2, obstacle, nearest, speed);
+      disturb(target, (u - x) * SCALE + N / 2, (v - z) * SCALE + N / 2, obstacle, nearest, speed, clip);
     };
     for (const { key, stones } of this.tiles) {
       if (Math.max(Math.abs(x - key[0]), Math.abs(z - key[1])) > 128 + SPAN / 2 + 5) continue;
       for (let i = 0; i < stones.length; i += 6) {
+        const u = stones[i], v = stones[i + 2];
         const radius = stones[i + 3], level = stones[i + 4], submerged = level - stones[i + 1];
         if (submerged < -radius * 0.4) continue;
         // A rock just below the surface still disturbs the current. Deeper
         // ones show through the water without leaving a wake.
         const strength = 1 - smoothstep(0.62 * radius, 1.1 * radius + 0.09, submerged);
-        add(stones[i], stones[i + 2], level, { radius, strength, submerged, seed: stones[i + 5] });
+        const span = rockSpan(radius, strength);
+        const cx = (u - x) * SCALE + N / 2, cz = (v - z) * SCALE + N / 2;
+        for (const clip of strips) {
+          if (cx + span <= clip.left || cx - span >= clip.right || cz + span <= clip.top || cz - span >= clip.bottom) continue;
+          add(u, v, level, { radius, strength, submerged, seed: stones[i + 5] }, rocks, clip);
+        }
       }
     }
+    // Timber follows the selected bank geometry. Never bake it into the rock maps.
+    output.pixels.set(rocks.pixels);
+    output.impact.set(rocks.impact);
     // Contiguous wet rings act as one obstruction. Dry arches interrupt it.
     const wood = bank.segments;
     for (let a = 0, b; a < wood.length; a = b) {
@@ -93,7 +136,7 @@ export class Current {
           from: wood[i + 2], to: wood[i + 6],
         });
       }
-      add(u, v, (wood[a + 3] + wood[b - 1]) / 2, { radius: wood[a + 2], strength: 1, spans });
+      add(u, v, (wood[a + 3] + wood[b - 1]) / 2, { radius: wood[a + 2], strength: 1, spans }, output);
     }
     grid.set(x, z, 1 / SPAN);
     uImpact.value.needsUpdate = uCurrent.value.needsUpdate = true;
@@ -112,15 +155,15 @@ function waterline(line, x, z) {
 // For a round stone the transverse streamline coordinate is s(1 - r²/d²).
 // Extend that around the actual outline, and split at the middle of a snag
 // while measuring the bow wave from the nearest wet part of its stem.
-function disturb(pixels, impact, cx, cz, { radius, strength, submerged, seed, spans }, { dx, dz }, speed) {
+function disturb({ pixels, impact }, cx, cz, { radius, strength, submerged, seed, spans }, { dx, dz }, speed, clip) {
   const line = !spans && strength ? stoneWaterline(radius, submerged, seed) : null;
   const half = spans ? Math.hypot(spans[0].x, spans[0].z) : 0;
   const width = spans ? Math.abs(spans[0].x * dz - spans[0].z * dx) + radius : radius * 0.92;
-  const tail = Math.min(4.5, 0.4 + (spans ? 2.4 : 5.5) * width);
-  const span = Math.ceil((half + (strength ? tail : 1.6 * radius)) * SCALE);
+  const tail = spans ? Math.min(4.5, 0.4 + 2.4 * width) : wakeLength(width);
+  const span = spans ? Math.ceil((half + tail) * SCALE) : rockSpan(radius, strength);
   const breaking = smoothstep(0.72, 1.36, speed);
-  for (let j = Math.max(0, Math.floor(cz) - span); j < Math.min(N, cz + span); j++) {
-    for (let i = Math.max(0, Math.floor(cx) - span); i < Math.min(N, cx + span); i++) {
+  for (let j = Math.max(clip.top, Math.floor(cz) - span); j < Math.min(clip.bottom, cz + span); j++) {
+    for (let i = Math.max(clip.left, Math.floor(cx) - span); i < Math.min(clip.right, cx + span); i++) {
       const x = (i + 0.5 - cx) / SCALE, z = (j + 0.5 - cz) / SCALE;
       const along = x * dx + z * dz, side = x * dz - z * dx;
       if (along < -half - 3 * radius - 0.25 || Math.abs(side) > 3 * width + 0.25 || along > half + tail) continue;

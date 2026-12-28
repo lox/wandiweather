@@ -46,6 +46,27 @@ test('a boulder splits the current, leaves a trailing wake and stays put when th
   assert.deepEqual(sample(flow, 0.48, 0), right);
 });
 
+test('walking reuses rock wakes without dragging old timber or doubling a wake at the window edge', () => {
+  let slices = 0;
+  const stones = [0, 19.91, 0, 0.4, 20, 0.3, 1, 19.8, 31.9, 0.6, 20, 0.1, -1, 19.8, 35, 0.6, 20, 0.2];
+  // Only the centre rock stays entirely inside the window throughout the walk.
+  Object.defineProperty(stones, 5, { get() { slices++; return 0.3; } });
+  const flow = reach(stones, 1.6);
+  flow.update({ ...bank, segments: [-1, 0, 0.08, 20, 1, 0, 0.08, 20] });
+  for (const [x, z] of [[4, 8], [-6, 9], [-6, -2], [0, 5]]) {
+    const fresh = reach(Array.from(stones), 1.6);
+    const before = slices;
+    const next = { x, z, segments: [] };
+    flow.update(next);
+    assert.equal(slices, before, 'do not revisit the centre rock to rebuild its contour');
+    fresh.update(next);
+    for (const name of ['uCurrent', 'uImpact']) {
+      const pixels = field => Buffer.from(field.shared[name].value.image.data.buffer);
+      assert.ok(pixels(flow).equals(pixels(fresh)), `${name} changed after moving to ${x}, ${z}`);
+    }
+  }
+});
+
 test('a drowned stone stays visible without whitewater, a snag breaks the surface, and a dry rock has no effect', () => {
   const flow = reach([0, 19.4, 0, 0.24, 20, 0, 0, 20.5, 6, 0.2, 20, 0]);
   flow.update({ ...bank, segments: [-0.3, -5, 0.05, 20, 0.3, -5, 0.05, 20] });
