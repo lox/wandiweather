@@ -61,6 +61,38 @@ test('painted shallows can extend past the nominal bank, and a painted zero is d
   assert.equal(at(-2.1, 5), 'gravel', 'a dry patch overrides the analytical channel');
 });
 
+test('touchdown samples the current creek tile when the cached patch is still behind the pilot', () => {
+  const { viewer, at } = valley();
+  const reads = [];
+  const renderer = {
+    readRenderTargetPixels(target, x, z, width, height, values, face, attachment) {
+      if (attachment !== 1) return; // dry ground material
+      assert.ok(values instanceof Uint16Array);
+      reads.push([x, z, width, height]);
+      // Only the upper-right texel is wet. The sample has weights 0.25 and 0.75.
+      values[14] = THREE.DataUtils.toHalfFloat(0.128);
+    },
+  };
+  const { paint } = new Ground(renderer, {}, { cover: { width: 1, height: 1 }, textures: { ground: { means: [] } } });
+  viewer.ground.paint = paint;
+  paint.patch = { window: [20, 20], values: new Uint16Array(24 * 24 * 4) };
+  const tile = paint.windows[0];
+  tile.x = 3.65 - 0.75 * 0.125;
+  tile.z = 5 - 1.25 * 0.125;
+  assert.equal(at(3.65, 5, 11, true), 'grass', 'no synchronous depth read at launch');
+  assert.equal(at(3.65, 5), 'water', '2.4 cm of water outside the nominal channel');
+  assert.deepEqual(reads, [[512, 512, 2, 2]]);
+  assert.equal(at(3.65 - 0.25 * 0.125, 5), 'grass', 'the neighbouring dry texel stays dry');
+  assert.equal(at(22, 4), 'water', 'ponds need no depth sample');
+  tile.x = 3.65 - 64 + 0.025;
+  tile.z = 5 - 64 + 0.025;
+  assert.equal(at(3.65, 5), 'water');
+  assert.deepEqual(reads.at(-1), [1022, 1022, 2, 2], 'stay inside the fine tile');
+  tile.x += 200;
+  assert.equal(at(-2.1, 5), 'water', 'use the analytical bed outside the fine tile');
+  assert.equal(reads.length, 3);
+});
+
 test('the actual floor separates a timber deck from the creek below on landing and launch', () => {
   const { at, viewer } = valley();
   viewer.decks = new Float32Array([-6, 14, 5, 6, 16, 5, 1]);
