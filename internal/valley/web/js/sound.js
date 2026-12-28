@@ -249,7 +249,7 @@ export class ValleySound {
     if (s !== this.session) return;
     console.warn('Valley audio stopped', error);
     this.disable();
-    this.onError?.('Sound stopped. Turn it on to try again.');
+    this.onError?.('Sound stopped. Switch off and on to retry.');
   }
 
   update(now, weather) {

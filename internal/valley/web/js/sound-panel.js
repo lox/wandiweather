@@ -70,8 +70,11 @@ export function soundPanel(sound, page = document) {
   }
   let resume = preference === 'on';
   if (resume) open.title = 'Sound starts on your first interaction';
+  // The switch tracks the listener's choice. A failed or interrupted audio
+  // session must still let the listener turn that choice off without retrying.
+  let on = false;
   let session = 0;
-  const show = (message, on = sound.enabled) => {
+  const show = message => {
     open.toggleAttribute('data-on', on);
     open.setAttribute('aria-label', on ? 'Valley sounds, on' : 'Valley sounds, off');
     toggle.setAttribute('aria-checked', on);
@@ -87,9 +90,10 @@ export function soundPanel(sound, page = document) {
   const change = async () => {
     const restoring = resume;
     resume = false;
+    on = !on;
     dismiss();
     const request = ++session;
-    if (sound.enabled) {
+    if (!on) {
       sound.disable();
       save(PREFERENCE, 'off');
       show('');
@@ -101,7 +105,7 @@ export function soundPanel(sound, page = document) {
     try {
       // Start in the click or key gesture. A second press can cancel a slow
       // download, and any warning from this session must outlive its promise.
-      show(LOADING, true);
+      show(LOADING);
       await sound.enable();
       if (session !== request || !sound.enabled) return;
       if (status.textContent === LOADING) show('');
@@ -109,7 +113,7 @@ export function soundPanel(sound, page = document) {
       if (session !== request) return;
       console.warn('Could not start valley sounds', error);
       sound.disable();
-      show('Couldn’t start sounds. Turn them on to try again.');
+      show('Couldn’t start sounds. Switch off and on to retry.');
     }
   };
   invite.addEventListener('click', change);

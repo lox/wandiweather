@@ -210,23 +210,53 @@ test('M respects editing, dialogs and shortcuts, and can cancel a pending start'
   assert.equal(status.textContent, 'Some calls are unavailable');
 });
 
-test('failed starts and interruptions turn the switch off without changing the saved choice', async t => {
+test('a failed opt-in can be revoked without retrying playback', async t => {
+  t.mock.method(console, 'warn', () => {});
+  for (const saved of ['off', 'on']) {
+    const p = panel({}, true, saved);
+    p.sound.ready = Promise.reject(new Error('No clips available'));
+    if (saved === 'on') {
+      p.pointer('pointerdown', 'mouse');
+      await Promise.resolve();
+    } else await p.toggle.click();
+    assert.equal(p.sound.enabled, false);
+    assert.equal(p.toggle['aria-checked'], 'true');
+    assert.equal(p.preference(), 'on');
+    assert.match(p.status.textContent, /off and on/i);
+    await p.toggle.click();
+    assert.equal(p.sound.starts, 1);
+    assert.equal(p.preference(), 'off');
+    assert.equal(p.toggle['aria-checked'], 'false');
+    assert.equal(p.status.textContent, '');
+    const next = panel({}, true, p.preference());
+    next.key({ code: 'KeyW' });
+    assert.equal(next.sound.starts, 0);
+  }
+});
+
+test('a failed start or interruption leaves the switch available to turn off and back on', async t => {
   const warn = t.mock.method(console, 'warn', () => {});
   const { sound, status, toggle, preference } = panel();
   sound.ready = Promise.reject(new Error('Audio unavailable'));
   await toggle.click();
   assert.equal(warn.mock.callCount(), 1);
-  assert.equal(toggle['aria-checked'], 'false');
+  assert.equal(toggle['aria-checked'], 'true');
   assert.equal(preference(), 'on');
   assert.ok(status.textContent);
   sound.ready = null;
   await toggle.click();
+  assert.equal(preference(), 'off');
+  await toggle.click();
+  assert.equal(sound.enabled, true);
   assert.equal(status.textContent, '');
   sound.enabled = false;
   sound.onError('Interrupted');
-  assert.equal(toggle['aria-checked'], 'false');
+  assert.equal(toggle['aria-checked'], 'true');
   assert.equal(status.textContent, 'Interrupted');
   assert.equal(preference(), 'on');
+  await toggle.click();
+  assert.equal(preference(), 'off');
+  assert.equal(sound.starts, 2);
 });
 
 test('browsers without Web Audio can still open the sound panel to see why it is off', () => {
