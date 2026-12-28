@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { windAt, wake } from '../../internal/valley/web/js/wind.js';
+import { gustAt as listenerGust } from '../../internal/valley/web/js/soundscape.js';
+import { gustAt, windAt, wake } from '../../internal/valley/web/js/wind.js';
 
 const air = { wind: [4, 0], speed: 4, gust: 7, gusts: { x: 0, y: 0 } };
 
@@ -14,6 +15,16 @@ test('at windsock height the moving gusts match the shader at positive and negat
   const aloft = windAt(0, 0, 500, moved)[0];
   assert.ok(aloft > 4 && aloft < 6);
   assert.deepEqual(windAt(0, 0, 5, { ...air, wind: [0, 0], speed: 0, gust: 0 }), [0, 0]);
+});
+
+test('audio and flight share the interpolated gust before height attenuation', () => {
+  const gusts = { x: 21.5, y: -39.25 };
+  const x = 47, z = 16;
+  const breeze = listenerGust(x - gusts.x, z - gusts.y, air);
+  assert.equal(listenerGust, gustAt);
+  assert.ok(Math.abs(breeze - 3.03711658) < 1e-8);
+  assert.equal(windAt(x, z, 5, { ...air, gusts })[0], breeze);
+  assert.equal(windAt(x, z, 0, { ...air, gusts })[0], breeze * 0.55);
 });
 
 test('a ridge sheds an uneven wake downwind, fading out above it', () => {

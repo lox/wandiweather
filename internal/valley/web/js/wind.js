@@ -17,12 +17,18 @@ function noise(x, z) {
   return lerp(lerp(hash(i, j), hash(i + 1, j), u), lerp(hash(i, j + 1), hash(i + 1, j + 1), u), v);
 }
 
+// The listener and wing sample metres relative to the moving gust field.
+export function gustAt(x, z, { speed, gust }) {
+  const n = noise(x * 0.022, z * 0.022);
+  return lerp(speed * 0.55, gust, smoothstep(0.3, 0.8, n));
+}
+
 // Height above the local terrain. At windsock height use the shader's
 // full gust, fading towards the prevailing wind above the ridge.
-export function windAt(x, z, height, { wind, speed, gust, gusts }) {
+export function windAt(x, z, height, air) {
+  const { wind, speed, gusts } = air;
   if (!gusts || speed < 0.05) return wind;
-  const n = noise((x - gusts.x) * 0.022, (z - gusts.y) * 0.022);
-  const local = lerp(speed * 0.55, gust, smoothstep(0.3, 0.8, n));
+  const local = gustAt(x - gusts.x, z - gusts.y, air);
   const strength = lerp(local, speed, 0.75 * smoothstep(10, 200, height));
   const scale = strength / speed * lerp(0.55, 1, smoothstep(0, 5, height));
   return [wind[0] * scale, wind[1] * scale];
