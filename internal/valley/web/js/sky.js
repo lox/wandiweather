@@ -292,8 +292,8 @@ export class Sky {
     this.group.add(this.dome);
   }
 
-  async load(data) {
-    const [way, moon, stars] = await Promise.all([loadTexture(`${data}/milkyway.webp`), loadTexture(`${data}/moon.webp`), gunzip(`${data}/stars.bin.gz`)]);
+  async load(files) {
+    const [way, moon, stars] = await Promise.all([loadTexture(files['milkyway.webp']), loadTexture(files['moon.webp']), gunzip(files['stars.bin.gz'])]);
     this.uniforms.uMilkyWay.value = way;
     this.uniforms.uMoonMap.value = moon;
     const raw = new Uint16Array(stars.buffer, stars.byteOffset, stars.byteLength / 2);
