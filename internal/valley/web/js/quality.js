@@ -9,12 +9,16 @@ const KEY = 'valley-detail';
 const TARGET = 1 / 60;
 const WINDOW = 20;
 const MIN_SAMPLES = 5;
+const JITTER = 0.001 + Number.EPSILON; // include a full 1 ms after converting timestamps to seconds
 
 // Ignore a few short or late intervals. Keep the native rate here so
 // we can recognise missed refreshes even on screens faster than 60 Hz.
 function cadence(frames) {
   frames.sort((a, b) => a - b);
-  return Math.min(1 / 30, frames[MIN_SAMPLES - 1]);
+  // For a short load use the lower median. A single late callback
+  // must not set the budget when we only have five intervals.
+  const median = Math.floor((frames.length - 1) / 2);
+  return Math.min(1 / 30, frames[Math.min(median, MIN_SAMPLES - 1)]);
 }
 
 // Browsers can forbid storage; then a choice lasts as long as the page.
@@ -94,7 +98,7 @@ export class Quality {
     const wholeTicks = Math.abs(ticks - Math.round(ticks)) <= 0.05 * ticks;
     if (!this.regular) this.candidate = observed;
     // Hitting the 60 FPS target tells us nothing about a faster screen.
-    if (observed <= TARGET + 0.001 || wholeTicks || this.frames.some(dt => Math.abs(dt - this.candidate) > 0.001)) {
+    if (observed <= TARGET + JITTER || wholeTicks || this.frames.some(dt => Math.abs(dt - this.candidate) > JITTER)) {
       this.regular = 0;
       return;
     }

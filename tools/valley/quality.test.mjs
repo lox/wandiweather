@@ -78,6 +78,15 @@ test('Auto recovers after moving from a 60 Hz display to a steady 48 Hz display'
   assert.equal(viewer.scale, 0.5);
 });
 
+test('a switch to 48 Hz still recovers when timestamps are rounded to milliseconds', (t) => {
+  const { viewer, frames } = load(t, 20);
+  frames(60 * 10, 1000 / 60);
+  for (let i = 1; i <= 48 * 30; i++) {
+    frames(1, Math.round(i * 1000 / 48) - Math.round((i - 1) * 1000 / 48));
+  }
+  assert.equal(viewer.scale, 1);
+});
+
 for (const [refresh, delivered] of [[90, 45], [120, 40]]) {
   test(`Auto detects missed refreshes at ${delivered} FPS on a ${refresh} Hz screen`, (t) => {
     const { viewer, frames } = load(t, 20, refresh);
@@ -93,7 +102,7 @@ test('a move to a steady 50 Hz screen also allows an upgrade from Medium', (t) =
   assert.equal(viewer.scale, 1);
 });
 
-function load(t, intervals, hz = 60) {
+function load(t, intervals, hz = 60, missed = Infinity) {
   const state = scene(t);
   const callbacks = [];
   const original = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
@@ -103,12 +112,18 @@ function load(t, intervals, hz = 60) {
     else delete globalThis.requestAnimationFrame;
   });
   state.quality.measureRefresh();
-  for (let i = 0; callbacks.length && i <= intervals; i++) callbacks.shift()(i * 1000 / hz);
+  for (let i = 0; callbacks.length && i <= intervals; i++) callbacks.shift()((i + Number(i >= missed)) * 1000 / hz);
   state.quality.start();
   // A pending measurement must not pick up the first rendered frame.
   callbacks.shift()?.(1000);
   return state;
 }
+
+test('one missed refresh during a short load cannot hide missed frames while drawing', (t) => {
+  const { viewer, frames } = load(t, 5, 60, 3);
+  frames(30 * 30, 1000 / 30);
+  assert.equal(viewer.scale, 0.5);
+});
 
 test('Auto keeps the refresh estimate when drawing starts one interval before sampling finishes', (t) => {
   const { viewer, frames } = load(t, 19);
