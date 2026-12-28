@@ -369,14 +369,21 @@ export class Explorer extends EventTarget {
     return null;
   }
 
+  // A stop can be on a bridge or raised to clear the canopy.
+  destination({ x, z, height = EYE, mode }) {
+    const flying = (mode ?? (height > 4 ? 'fly' : 'walk')) === 'fly';
+    const y = this.floor(x, z, Infinity) + height;
+    return { flying, y: flying ? Math.max(y, this.viewer.trees.top(x, z, 9) + 5) : y };
+  }
+
   // Travels to a point above the ground, rising over whatever lies between.
   // bearing and tilt are where to look on arrival, in radians.
-  goTo({ x, z, height = EYE, bearing, tilt = 0, seconds, mode }) {
+  goTo(place) {
     if (this.pilot) this.setMode('fly');
-    const { camera, dem, trees, yaw, pitch } = this.viewer;
+    const { x, z, bearing, tilt = 0, seconds } = place;
+    const { camera, dem, yaw, pitch } = this.viewer;
     const from = camera.position.clone();
-    const flying = (mode ?? (height > 4 ? 'fly' : 'walk')) === 'fly';
-    const end = Math.max(this.floor(x, z, Infinity) + height, flying ? trees.top(x, z, 9) + 5 : -Infinity);
+    const { flying, y: end } = this.destination(place);
     const far = Math.hypot(x - from.x, z - from.z);
     const time = seconds ?? clamp(1.1 + 0.55 * Math.sqrt(far) * 0.22 + Math.abs(end - from.y) * 0.004, 1.2, 9);
     // Raise the middle of the path until it clears the ground by a margin.
@@ -404,10 +411,12 @@ export class Explorer extends EventTarget {
     if (this.pilot) this.setMode('fly');
     // The opening view is itself a stop. Leave from the current stop
     // even after a few steps or a turn, and keep it for the next lap.
-    const { camera, dem } = this.viewer;
-    const eye = camera.position;
-    const here = stops.findIndex(({ x, z, height = EYE }) =>
-      Math.hypot(x - eye.x, dem.at(x, z) + height - eye.y, z - eye.z) < 10);
+    const eye = this.viewer.camera.position;
+    const radius = 10;
+    const here = stops.findIndex((stop) => {
+      const distance = Math.hypot(stop.x - eye.x, stop.z - eye.z);
+      return distance < radius && Math.hypot(distance, this.destination(stop).y - eye.y) < radius;
+    });
     this.stops = { list: stops, next: here + 1, wait: 0 };
     this.route = null;
   }

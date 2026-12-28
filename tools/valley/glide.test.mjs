@@ -600,6 +600,22 @@ test('Tour continues from the current stop and loops back through the visible st
   assert.equal(position.x, bridge.x);
 });
 
+test('Tour can restart above a stop raised to clear the orchard trees', () => {
+  const explorer = visitor();
+  const stops = TOUR.map(view);
+  const { position } = explorer.viewer.camera;
+  explorer.viewer.trees.top = () => 405;
+  explorer.calm.matches = true;
+  explorer.goTo(stops[4]);
+  advance(explorer, 1 / 30);
+  assert.ok(Math.abs(position.y - 410) < 1e-6, 'the camera clears the treetops by five metres');
+  position.y += 8;
+  explorer.tour(stops);
+  advance(explorer, 1 / 30);
+  assert.equal(position.x, stops[5].x);
+  assert.equal(position.z, stops[5].z);
+});
+
 test('Tour still visits the first viewpoint when starting far below it', () => {
   const explorer = visitor(1.7);
   const { position } = explorer.viewer.camera;
