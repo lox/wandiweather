@@ -100,3 +100,20 @@ With a reversed depth buffer, the valley draws the ground after trees and buildi
 Browsers on Windows translate the shaders to Direct3D, whose compiler refuses some GLSL that other systems accept, such as writing to an array at a computed index or `textureLod` on a shadow map. Look at shader changes on Windows too.
 
 [`three-entry.js`](../tools/valley/three-entry.js) lists the parts of three.js in use and how to rebuild the vendored bundle.
+
+### Checking overlapping creek banks
+
+Only terrain near creek banks needs the quarter-metre grid. Where two reaches overlap, the edge of one bank must leave the neighbouring channel wet. To check the blend on the GPU, open `/valley?still` and run this in the console after `valley.loaded` becomes true. All four depth samples should be about 33 cm.
+
+```js
+const { THREE } = await import(new URL('../js/gpu.js', valley.model + '/'))
+const { paint } = valley.ground
+const x = 1889.26, z = 973.97
+paint.update({ x, z })
+const w = paint.windows[0], scale = paint.size / (2 * w.extent)
+const pixel = d => Math.floor((d + w.extent / 2) * scale - 0.5)
+const samples = new Uint16Array(16)
+await valley.renderer.readRenderTargetPixelsAsync(paint.rt, pixel(x - w.x), pixel(z - w.z), 2, 2, samples, undefined, 1)
+const depths = [2, 6, 10, 14].map(i => THREE.DataUtils.fromHalfFloat(samples[i]))
+console.assert(depths.every(d => d > 0.25 && d < 0.42), depths)
+```

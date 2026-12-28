@@ -47,7 +47,8 @@ void main() {
       high += bed;
       // On the slope use the bed after it blends into the valley floor.
       float depth = creekLevel(half_) + high * (1.0 - w) - bed;
-      water = depth < 0.0 ? max(-0.5, depth) : depth * (1.0 - smoothstep(half_ * 0.75, half_ + 0.5, d));
+      // Fade dry ground with the bank so its fringe can't drain another reach.
+      water = depth < 0.0 ? max(-0.5, depth) * w : depth * (1.0 - smoothstep(half_ * 0.75, half_ + 0.5, d));
     }
   } else if (surface == 6) {
     w = 1.0 - smoothstep(0.0, 1.0, d);
