@@ -6,7 +6,7 @@ import { THREE, vec3 } from '../../internal/valley/web/js/gpu.js';
 import { noClouds } from '../../internal/valley/web/js/shadows.js';
 import { Thermals } from '../../internal/valley/web/js/thermals.js';
 import { Viewer } from '../../internal/valley/web/js/viewer.js';
-import { Weather } from '../../internal/valley/web/js/weather.js';
+import { OVERCAST, Weather } from '../../internal/valley/web/js/weather.js';
 
 function weather({ dewpoint = 11.5, wind_speed = 1, rain_rate = 0, altitude = 6 } = {}) {
   const time = '2026-04-25T20:00:00Z';
@@ -118,6 +118,40 @@ test('low direct sunlight warms the air and surfaces together, leaving noon, ove
   const gold = light(10);
   assert.ok(gold.x > gold.y && gold.y > gold.z);
   for (const colour of [light(60), light(10, 1), light(-15), light(10, 0, false)]) assert.deepEqual(colour.toArray(), [1, 1, 1]);
+});
+
+function noon() {
+  const sky = {
+    update() {}, sun: { altitude: 90, dir: [0, 1, 0] }, sunLight: [Math.PI, Math.PI, Math.PI],
+    uniforms: { uSunTop: { value: vec3() }, uNightGlow: { value: vec3() } }, exposure: 1,
+  };
+  return Object.assign(Object.create(Viewer.prototype), {
+    sky, air: atmosphere(), clouds: { cover: 0, gloom: 0 }, camera: { position: vec3() }, ridges: { update() {} },
+    post: { finish: { uniforms: { uWhite: { value: vec3() } } } },
+  });
+}
+
+test('before the first sky reading, reflected sunlight cannot feed back into the next frame', () => {
+  const viewer = noon();
+  // A Lambertian surface under π units of overhead light returns its albedo.
+  for (let i = 0; i < 3; i++) {
+    viewer.updateLight();
+    assert.deepEqual(frame.uBounceSky.value.toArray(), [0, 0, 0]);
+    assert.ok(frame.uMeanBounce.value.distanceTo(vec3(0.085, 0.082, 0.045)) < 1e-6);
+  }
+});
+
+test('under solid cloud the ground reflects only the diffuse share of daylight', () => {
+  const viewer = noon();
+  viewer.sky.clearSky = new Float64Array(27);
+  viewer.clouds.cover = 1;
+  viewer.air.setWeather({ ...weather(), cover: 1, fog: 0 });
+  viewer.updateLight();
+  // The green channel is neutral in the overcast model. Its low-order
+  // approximation should reproduce the measured daylight fraction within 1%.
+  const sky = frame.uBounceSky.value.y;
+  assert.ok(Math.abs(sky / OVERCAST - 1) < 0.01);
+  assert.ok(Math.abs(frame.uMeanBounce.value.y - 0.082 * sky) < 1e-6);
 });
 
 test('cloud and contact shadows follow the same direct beam until the last cloud gaps close', () => {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { GroundLight } from '../../internal/valley/web/js/bounce.js';
 import { Ephemeris } from '../../internal/valley/web/js/ephemeris.js';
 import { Ground } from '../../internal/valley/web/js/ground.js';
 import { THREE } from '../../internal/valley/web/js/gpu.js';
@@ -25,6 +26,33 @@ function renderer() {
     async readRenderTargetPixelsAsync() { this.reads++; },
   };
 }
+
+test('bounce recipients share the existing sky visibility map independently of the light grid', () => {
+  const gpu = renderer();
+  const land = ground(gpu);
+  const light = new GroundLight(gpu, land, { shared: {} }, 1);
+  assert.equal(light.shared.uGroundMap, land.shared.uGroundMap);
+  assert.equal(light.field.textures.length, 1);
+  assert.equal(light.field.texture.type, THREE.UnsignedByteType);
+});
+
+test('reflected light redraws once per ridge or seasonal change, with no CPU readback', () => {
+  const gpu = renderer();
+  const land = ground(gpu);
+  land.dateKey = 0;
+  const light = new GroundLight(gpu, land, { shared: {} }, 1);
+  light.update(false);
+  assert.equal(gpu.draws, 1);
+  for (let i = 0; i < 60; i++) light.update(false);
+  assert.equal(gpu.draws, 1);
+  light.update(true);
+  assert.equal(gpu.draws, 2);
+  land.dateKey++;
+  light.update(false);
+  light.update(false);
+  assert.equal(gpu.draws, 3);
+  assert.equal(gpu.reads, 0);
+});
 
 test('cloud tracking uses camera motion relative to the wind and pauses across a time jump', () => {
   const post = new Post(renderer());

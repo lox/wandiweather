@@ -15,6 +15,8 @@ export const frame = {
   uFarZ: uniform(1), // clip-space depth of the far plane
   uSunDir: uniform(vec3(0, 1, 0)), // whichever of Sun and Moon lights the scene
   uSunLight: uniform(vec3(1, 1, 1)),
+  uBounceSky: uniform(vec3()), // sky alone on level ground, per unit reflectance
+  uMeanBounce: uniform(vec3()), // reflected light already included in uSH
   uSH: uniform(Array.from({ length: 9 }, () => vec3())),
   uWind: uniform(vec4(1, 0, 2, 3)), // direction it blows towards (x, z), speed, gust (m/s)
   uGusts: uniform(vec2()), // distance the gust pattern has drifted
@@ -66,11 +68,19 @@ float valueNoise(vec2 p) {
   f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
   return mix(mix(hash2(i), hash2(i + ivec2(1, 0)), f.x), mix(hash2(i + ivec2(0, 1)), hash2(i + ivec2(1, 1)), f.x), f.y);
 }
-float fbm(vec2 p) {
+// Fade each octave to its mean before a pixel spans a whole noise cell.
+// Keeping the weights fixed avoids boosting the coarser bands in the distance.
+float fbm(vec2 p, float span) {
   float s = 0.0, a = 0.5;
-  for (int i = 0; i < 4; i++) { s += a * valueNoise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; }
-  return s / 0.9375;
+  for (int i = 0; i < 4; i++) {
+    if (span >= 1.0) break;
+    s += a * (valueNoise(p) - 0.5) * (1.0 - smoothstep(0.45, 1.0, span));
+    p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3;
+    span *= 2.0; a *= 0.5;
+  }
+  return 0.5 + s / 0.9375;
 }
+float fbm(vec2 p) { return fbm(p, 0.0); }
 `;
 
 export const LIGHT_GLSL = /* glsl */ `

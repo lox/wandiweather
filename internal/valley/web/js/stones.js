@@ -171,9 +171,10 @@ void main() {
   float wet = max(lip, 0.8 * uWet);
   albedo *= 1.0 - 0.5 * wet - 0.15 * lip;
   albedo *= 0.55 + 0.45 * smoothstep(-0.1, 0.5, vBall.y);
-  float sun = ridgeSun(vWorld.xz, 0.4) * cloudSun(vWorld);
+  float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, 0.4) * cloud;
+  vec3 bounce = bounceAt(vWorld.xz, cloud, uWet);
   if (sun > 0.001) sun *= nearSun(vWorld, n, eye, noise);
-  o = lightSurface(albedo, n, toEye, sun, vOpen * mix(0.35, 1.0, smoothstep(-0.5, 0.6, vBall.y)), 0.0, 0.7 * wet + 0.14 * lip, vec3(0.0));
+  o = lightSurface(albedo, n, toEye, sun, vOpen * mix(0.35, 1.0, smoothstep(-0.5, 0.6, vBall.y)), 0.0, 0.7 * wet + 0.14 * lip, bounce, vec3(0.0));
 }`;
 
 function upload(mesh, used) {
