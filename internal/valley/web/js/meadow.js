@@ -12,6 +12,7 @@ import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 import { LEAF_LIGHT_GLSL, WIND_GLSL } from './trees.js';
 
 const STRIP = 4; // short runs keep fewer off-screen cells attached to visible ones
+const SEDGE_BLEND = 1.5; // metres either side of a tuft's changeover distance
 
 // Cover classes: 1 grass, 2 garden, 3 orchard, 4 vineyard, 5 soil, 6 clearfell, 7 pine,
 // 8 dry forest, 9 damp forest, 10 riparian, 11 exotic, 12 shrub, 13 water, 14 built.
@@ -165,18 +166,35 @@ void main() {
   gl_Position = uViewProj * vec4(fromCamera(p), 1.0);
 }`;
 
-const BLADE_FRAGMENT = `${PLANT_FRAGMENT_HEAD}
+// Complementary pixel masks keep both silhouettes at full size. The colour
+// pass averages over frames, while the cached shadow map uses a fixed pattern.
+const SEDGE_MASK = /* glsl */ `
+#if defined(BANK_BLADES) || defined(BANK_CARDS)
+flat in float vBlades;
+#endif
+void sedgeMask(float noise) {
+  #ifdef BANK_BLADES
+    if (noise >= vBlades) discard;
+  #endif
+  #ifdef BANK_CARDS
+    if (noise < vBlades) discard;
+  #endif
+}`;
+
+const BLADE_FRAGMENT = `${PLANT_FRAGMENT_HEAD}${SEDGE_MASK}
 void main() {
   float noise = dither(gl_FragCoord.xy, uFrame);
+  sedgeMask(noise);
   o = vec4(lit(vTone * mix(0.72, 1.12, vCoord.y), normalize(vNormal), vCoord.w, noise), 1.0);
 }`;
 
-const CARD_FRAGMENT = `${PLANT_FRAGMENT_HEAD}
+const CARD_FRAGMENT = `${PLANT_FRAGMENT_HEAD}${SEDGE_MASK}
 uniform sampler2DArray uLeafInk, uLeafTilt; uniform vec3 uLeafMean[${LEAF_LAYERS}];
 void main() {
   float noise = dither(gl_FragCoord.xy, uFrame);
   vec4 t = texture(uLeafInk, vCoord.xyz, -1.0);
   if (t.a < 0.42 || fract(noise + 0.37) > smoothstep(0.5, 1.9, distance(uCamera, vWorld))) discard;
+  sedgeMask(noise);
   vec3 c = pow(t.rgb, vec3(2.2)) / uLeafMean[int(vCoord.z + 0.5)];
   if (vTone.r > vTone.g) c = vec3(dot(c, vec3(0.25, 0.65, 0.1))); // dead growth keeps the shape, not the green
   vec3 n = normalize(vNormal);
@@ -233,15 +251,20 @@ bool bankRoot(out vec3 at, out float fade, bool wood) {
   return shape.b < 0.02 && at.y >= root.y - 0.04;
 }`;
 
-// Switch whole tufts at different distances. Cards and individual blades
-// use the same root, including ground paint, litter, shade and wind.
+// Both shapes measure the distance to the same painted root. Only submit
+// both shapes within the transition, staggered from tuft to tuft.
 const BANK_PLANT = /* glsl */ `${BANK_GLSL}${WIND_GLSL}
 uniform float uBlades;
 uniform vec4 uLeaf;
+flat out float vBlades;
 bool growing(out vec3 at, out float fade, bool blades) {
   if (!bankRoot(at, fade, false)) return false;
-  bool close = bank.w == ${TUSSOCK}.0 && distance(uCamera, at) < uBlades * (0.72 + 0.28 * root.w);
-  if (blades != close) return false;
+  vBlades = 0.0;
+  if (bank.w == ${TUSSOCK}.0) {
+    float edge = uBlades * (0.72 + 0.28 * root.w);
+    vBlades = 1.0 - smoothstep(edge - ${SEDGE_BLEND}, edge + ${SEDGE_BLEND}, distance(uCamera, at));
+  }
+  if (blades ? vBlades <= 0.0 : vBlades >= 1.0) return false;
   fade *= 1.0 - smoothstep(0.55 + 0.29 * root.w, 0.99, rootCover(at.xz).r);
   return fade > 0.0;
 }`;
@@ -689,6 +712,8 @@ export class Meadow {
     this.plants = make(BANK_VERTEX, CARD_FRAGMENT, ...sheets(7, [-1, 1], [0, 0.37, 0.72, 1]), { uBlades });
     this.sedges = make(SEDGE_VERTEX, BLADE_FRAGMENT,
       [['position', fan.position, 3], ['normal', fan.normal, 3], ['blade', fan.blade, 3]], fan.index, { uBlades, uReach: this.plants.uniforms.uReach });
+    this.plants.mesh.material.defines = { BANK_CARDS: 1 };
+    this.sedges.mesh.material.defines = { BANK_BLADES: 1 };
     this.limbs = make(LIMB_VERTEX, WOOD_FRAGMENT, ...sheets(5, [0, 0.167, 0.333, 0.5, 0.667, 0.833, 1], LIMB_RINGS));
     // Reuse the same roots and leaves when the nearest sun map refreshes.
     this.casters = new THREE.Group();
@@ -697,13 +722,14 @@ export class Meadow {
       const caster = new THREE.Mesh(mesh.geometry, new THREE.RawShaderMaterial({
         colorWrite: false,
         glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: mesh.material.uniforms,
-        vertexShader: mesh.material.vertexShader, defines: { CAST: 1, FOLIAGE: mesh === this.plants.mesh ? 1 : 0 },
-        fragmentShader: `${HEADER}
+        vertexShader: mesh.material.vertexShader, defines: { ...mesh.material.defines, CAST: 1 },
+        fragmentShader: `${HEADER}${NOISE_GLSL}${SEDGE_MASK}
 in vec4 vCoord; uniform sampler2DArray uLeafInk; out vec4 o;
 void main() {
-  #if FOLIAGE
+  #ifdef BANK_CARDS
     if (texture(uLeafInk, vCoord.xyz).a < 0.42) discard;
   #endif
+  sedgeMask(dither(gl_FragCoord.xy, 0.0));
   o = vec4(1.0);
 }`,
       }));
@@ -789,7 +815,7 @@ void main() {
     if (near && (!this.bankEye || Math.hypot(this.bankEye.x - x, this.bankEye.z - z) > 8)) {
       // Leave a margin for the next eight metres of travel.
       const { plants, limbs, segments } = creekBanks(this.water, x, z, this.plants.uniforms.uReach.value + 8, this.habitat);
-      const close = [], reach = this.sedges.uniforms.uBlades.value + 8;
+      const close = [], reach = this.sedges.uniforms.uBlades.value + SEDGE_BLEND + 8;
       for (let i = 0; i < plants.length; i += 8) {
         if (plants[i + 7] === TUSSOCK && Math.hypot(x - plants[i], z - plants[i + 2]) < reach) close.push(...plants.slice(i, i + 8));
       }

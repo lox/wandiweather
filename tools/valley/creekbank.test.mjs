@@ -3,6 +3,7 @@ import test from 'node:test';
 import { THREE } from '../../internal/valley/web/js/gpu.js';
 import { Meadow } from '../../internal/valley/web/js/meadow.js';
 import { creekBanks } from '../../internal/valley/web/js/creekbank.js';
+import { TUSSOCK } from '../../internal/valley/web/js/leaves.js';
 import { creekBed, creekLevel } from '../../internal/valley/web/js/ribbons.js';
 
 function water() {
@@ -214,6 +215,35 @@ test('only nearby banks draw, and turning in place reuses their instance data', 
   assert.equal(mesh.geometry.attributes.root.data.version, version);
   meadow.select(100, 500, view, 720);
   assert.ok(!mesh.visible);
+});
+
+test('approaching a sedge keeps both shapes ready throughout the transition between uploads', (t) => {
+  const creek = longCreek(0);
+  const { plants } = creekBanks(creek, 0, 320, 60);
+  // A tuft at the far end of the transition range still needs some blades
+  // half a metre beyond the nominal 18 m limit. Walk 8 m without a refresh.
+  const i = plants.findIndex((v, k) => k % 8 === 7 && v === TUSSOCK && plants[k - 4] > 0.98);
+  assert.ok(i >= 0);
+  const x = plants[i - 7], z = plants[i - 5];
+  const meadow = new Meadow({}, creek);
+  const eye = meadow.plants.uniforms.uCamera.value, start = eye.clone();
+  t.after(() => eye.copy(start));
+  function look(distance) {
+    eye.set(x, 43, z + distance);
+    meadow.select(1, 800, new THREE.Matrix4(), 1000);
+  }
+  look(26.5);
+  const version = meadow.sedges.mesh.geometry.attributes.root.data.version;
+  look(18.5);
+  assert.equal(meadow.sedges.mesh.geometry.attributes.root.data.version, version);
+  for (const layer of [meadow.plants, meadow.sedges]) {
+    const { attributes: { root }, instanceCount } = layer.mesh.geometry;
+    let found = false;
+    for (let j = 0; j < instanceCount; j++) {
+      if (root.getX(j) === Math.fround(x) && root.getZ(j) === Math.fround(z)) found = true;
+    }
+    assert.ok(found, 'the same root must be available for the card and the blades');
+  }
 });
 
 test('only nearby creek vegetation casts into the first shadow map', () => {
