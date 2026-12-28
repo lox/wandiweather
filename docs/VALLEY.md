@@ -12,7 +12,7 @@ The model covers 10 km by 18 km at full detail, from Bright to the head of Morse
 | Trees | Meta and WRI canopy height at 1 m, worked out from satellite photos of February 2019, or December 2016 in the eastern quarter | 657,374 crowns stand where the photos show them. 1.8 million more fill the same closed forest. Pines are grown forward, and harvested and replanted blocks follow the satellite pass of 22 December 2026. |
 | Ground colour | Sentinel-2, six two-month composites and the latest clear pass | 10 m pixels. Roofs and tree shadows are painted over with the open ground around them, and evergreen trees keep their summer colour. Grass, stones and leaf shapes are drawn in. |
 | Buildings | Overture outlines, about half with heights | Position and shape are mapped. Walls, roofs, windows and verandas are typical, not real, except at the [public landmarks](#public-landmarks). |
-| Creeks | OpenStreetMap for Morses, its west branch, Growlers and Snowy; Vicmap for the rest | Position and direction are mapped, then moved a few metres where a road would run through the water. Width, speed, bars and stones are typical. |
+| Creeks | OpenStreetMap for Morses, its west branch, Growlers and Snowy, and Vicmap for the rest | The viewer follows the mapped course, with small shifts to avoid roads. It generates the bed, sandbars, rocks, vegetation and fallen timber. Flow speed is an estimate based on slope and the cross section under water. |
 | Roads, bridges, dams | OpenStreetMap | Position is mapped. A way that crosses a flowing creek with no bridge mapped gets a plain one. The two swing bridges follow photos. |
 | Fences, grass, undergrowth, fallen wood | None | Fences follow Vicmap property lines. The rest is a guess from photos, placed by land cover. |
 | Sun, Moon, stars | Computed | Sun and Moon within 0.1° of PyEphem while they are up. |
@@ -82,6 +82,10 @@ Press **F** to toggle the performance panel, or open `/valley?debug` to start wi
 Use **AO + shadows** to compare ambient occlusion and short contact shadows from the same spot. Try the benches and posts at `/valley?debug#253,187,1.7,272,-8`. Each switch restarts the counters. Closing the panel restores both effects.
 
 [`contact.js`](../internal/valley/web/js/contact.js) estimates how much skylight nearby surfaces block and traces the first half metre towards the Sun. It uses the depth of visible objects, so objects outside the frame cannot contribute. The effect fades out between 40 and 80 metres. The existing air pass samples these shadows, applies them to surfaces before adding haze and fog, and leaves the final smoothing to temporal antialiasing.
+
+[`current.js`](../internal/valley/web/js/current.js) builds a 64-metre square map of the rocks and branches around the camera. It updates when the patch of creek bank moves. The map bends ripples around obstacles and locates their downstream wakes. Within 18 metres, a finer water mesh raises small crests over obstructions. Deeper stones show through the water without leaving a wake. These effects approximate the current for display.
+
+[`water.js`](../internal/valley/web/js/water.js) traces nearby reflections through the previous frame’s distance map and samples its resolved colour. Outside the frame, after a camera jump and at a distance, the water uses the sky, canopy heights and terrain instead. Falling rain adds rings at close range.
 
 Choose **Test weather** in the panel to jump to a viewpoint with simulated conditions. Click the effect at the bottom to switch it on and off at the same time of day. **Reset view** brings you back to the starting point. **Exit** or **F** restores your previous view and timeline. To open a scene directly, use `/valley?debug=rays` for sunbeams, or replace `rays` with `mist`, `fog`, `clouds`, `gold` or `rain`.
 

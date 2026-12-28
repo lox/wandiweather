@@ -5,7 +5,7 @@ import { buildBridges } from './bridges.js';
 import { decodeLine } from './decode.js';
 import { earcut } from './earcut.js';
 import { random } from './grow.js';
-import { APPLE_ROW, creekLevel, creekSpeed, orchardRows, sideways, worldLine } from './ribbons.js';
+import { APPLE_ROW, creekBars, creekLevel, orchardRows, passageSpeed, sideways, worldLine } from './ribbons.js';
 import { MATERIAL, Solid, STEEL, TIMBER, skin } from './solid.js';
 
 const BLOCK = 1024;
@@ -309,7 +309,8 @@ export function buildStructures(features, dem) {
     });
   });
 
-  // Boulders lie along the edges of the creeks in runs, with a few out in the stream.
+  // Broken runs of gravel, with occasional riffles angling out into the
+  // current. Space them in metres, independently of the survey vertices.
   features.creeks.forEach((c, id) => {
     const half = c.w / 20;
     if (half < 1.5) return;
@@ -317,21 +318,70 @@ export function buildStructures(features, dem) {
     const line = worldLine(c.p);
     const zs = decodeLine(c.z, 1);
     const across = sideways(line);
+    const along = new Float64Array(zs.length);
     for (let i = 1; i < zs.length; i++) {
-      const at = (k, t) => line[2 * i - 2 + k] + (line[2 * i + k] - line[2 * i - 2 + k]) * t;
-      const l = Math.hypot(line[2 * i] - line[2 * i - 2], line[2 * i + 1] - line[2 * i - 1]);
-      for (const s of [1, -1]) {
-        for (let n = Math.round(l * 2.2 * rnd() ** 2.2); n > 0; n--) {
-          const t = rnd();
-          const edge = rnd() < 0.8;
-          const d = s * half * (edge ? 0.86 + 0.34 * rnd() : 0.8 * rnd());
-          const size = (edge ? 0.10 + 0.46 * rnd() ** 2.4 : 0.09 + 0.24 * rnd() ** 2) * (half > 5 ? 1.25 : 1);
-          const [x, z] = [at(0, t) + across[2 * i] * d, at(1, t) + across[2 * i + 1] * d];
-          const { y, road } = bank(x, z);
-          if (road < 1) continue;
-          tile(x, z).stones.push(x, y + size * 0.1, z, size, zs[i - 1] + (zs[i] - zs[i - 1]) * t + creekLevel(half), rnd());
+      along[i] = along[i - 1] + Math.hypot(line[2 * i] - line[2 * i - 2], line[2 * i + 1] - line[2 * i - 1]);
+    }
+    const length = along[along.length - 1];
+    let i = 1;
+    for (let start = 1 + 5 * rnd(); start < length;) {
+      const riffle = rnd() < 0.64, side = rnd() < 0.5 ? -1 : 1;
+      const span = 4 + 6 * rnd(), groups = 6 + Math.floor(7 * rnd());
+      const slope = (rnd() < 0.5 ? -1 : 1) * (0.48 + 0.48 * rnd());
+      const placed = [];
+      for (let k = 0; k < groups; k++) {
+        const f = (k + rnd()) / groups, at = start + f * span;
+        if (at >= length) break;
+        while (along[i] <= at) i++;
+        const t = (at - along[i - 1]) / (along[i] - along[i - 1]);
+        const mix = (a, b) => a + (b - a) * t;
+        const level = mix(zs[i - 1], zs[i]) + creekLevel(half);
+        const sample = (d) => {
+          const point = (j) => mix(line[j - 2], line[j]) + d * mix(across[j - 2], across[j]);
+          const x = point(2 * i), z = point(2 * i + 1);
+          const bed = bank(x, z);
+          return { x, z, bed, depth: level - bed.y };
+        };
+        // When a bar pushes the water away from the bank, probe for the
+        // actual shallows. Leave some groups where they first landed.
+        const d = side * half * ((riffle ? 0.46 + slope * (f - 0.5) : 0.78) + 0.38 * (rnd() - 0.5));
+        const first = sample(d);
+        let centre = first;
+        if (k % 3 && (first.depth < 0.02 || first.depth > 0.32)) {
+          const other = sample(d + side * half * (first.depth < 0.02 ? -0.44 : 0.20));
+          if (Math.abs(other.depth - 0.15) < Math.abs(first.depth - 0.15)) centre = other;
+        }
+        const settle = (x, z, size, seed, bed) => {
+          if (placed.some(([u, v, r]) => (u - x) ** 2 + (v - z) ** 2 < (0.78 * (r + size)) ** 2)) return;
+          // In a steep riffle even neighbouring cobbles have different waterlines.
+          const { y, road, yard, level: water = level } = bed || bank(x, z);
+          if (road < 1 + size || yard || water - y > 1 || y - water > 0.36) return;
+          // Fine gravel in deep pools is already drawn into the bed.
+          if (water - y > 0.13 + 2 * size) return;
+          placed.push([x, z, size]);
+          tile(x, z).stones.push(x, y - size * 0.14, z, size, water, seed);
+        };
+
+        // Big stones break the surface in the shallows. Let some disappear
+        // under deeper water, and leave room past them in the narrow creeks.
+        const { x, z, depth } = centre;
+        const large = riffle ? k === 2 || rnd() < 0.19 : depth > 0.02 && k % 3 === 2;
+        const radius = large ? Math.min(half * 0.39, 1.3, 0.34 + 0.85 * Math.max(0, depth) + 0.38 * rnd()) : 0.11 + (depth < 0 ? 0.22 : 0.38) * rnd() ** 2;
+        for (let j = 0, count = 4 + Math.floor(6 * rnd()); j < count; j++) {
+          const size = j ? 0.055 + 0.52 * radius * rnd() ** 1.5 : radius;
+          const a = rnd() * 2 * Math.PI, offset = j ? radius + size + 0.62 * rnd() ** 2 : 0;
+          settle(x + Math.cos(a) * offset, z + Math.sin(a) * offset, size, rnd(), j ? null : centre.bed);
+        }
+        // A trail of smaller cobbles left high and dry on the bar.
+        if (centre !== first && first.depth < -0.03 && first.depth > -0.25) {
+          const fine = random(Math.round(first.x * 10) * 7919 + Math.round(first.z * 10));
+          for (let j = 0; j < 6; j++) {
+            const t = 0.65 * fine();
+            settle(first.x + (x - first.x) * t + fine() - 0.5, first.z + (z - first.z) * t + fine() - 0.5, 0.05 + 0.09 * fine() ** 2, fine());
+          }
         }
       }
+      start += span + 3 + 14 * rnd();
     }
   });
 
@@ -404,7 +454,7 @@ export function buildStructures(features, dem) {
 
 function buildWater(features) {
   // x, y, z, metres across, seconds from the head of the creek, half width, speed, or for speed -1 pond, -2 pool
-  const v = [];
+  const v = [], bends = [];
   const index = [];
   for (const c of features.creeks) {
     const half = c.w / 20;
@@ -412,6 +462,7 @@ function buildWater(features) {
     const line = worldLine(c.p);
     const zs = decodeLine(c.z, 1);
     const side = sideways(line);
+    const bars = creekBars(line);
     const n = line.length / 2;
     // Ripples are drawn by how long the water took to arrive, not how far it came. Moved
     // on by speed times the clock instead, they shear where the speed changes, and before
@@ -421,10 +472,12 @@ function buildWater(features) {
     for (let i = 0; i < n; i++) {
       const a = Math.max(0, i - 2);
       const b = Math.min(n - 1, i + 2);
-      const speed = creekSpeed(Math.max(0, zs[a] - zs[b]) / Math.max(1, (b - a) * 8));
+      const fall = Math.max(0, zs[a] - zs[b]) / Math.max(1, (b - a) * 8);
+      const speed = passageSpeed(line[2 * i], line[2 * i + 1], side[2 * i], side[2 * i + 1], half, bars[i], fall);
       if (i) time += (2 * Math.hypot(line[2 * i] - line[2 * i - 2], line[2 * i + 1] - line[2 * i - 1])) / (before + speed);
       before = speed;
       const reach = half + 0.8;
+      bends.push(bars[i], bars[i]);
       const first = v.length / 7;
       for (const s of [1, -1]) v.push(line[2 * i] + side[2 * i] * reach * s, zs[i] + creekLevel(half), line[2 * i + 1] + side[2 * i + 1] * reach * s, reach * s, time, half, speed);
       if (i) index.push(first - 2, first - 1, first, first - 1, first + 1, first);
@@ -436,5 +489,7 @@ function buildWater(features) {
     for (let i = 0; i < ring.length; i += 2) v.push(ring[i], p.z / 10, ring[i + 1], 0, 0, 1, p.pool ? -2 : -1);
     index.push(...earcut(ring).map((k) => k + first));
   }
-  return { data: new Float32Array(v), index: new Uint32Array(index) };
+  const bar = new Float32Array(v.length / 7);
+  bar.set(bends); // zero on ponds and pools
+  return { data: new Float32Array(v), index: new Uint32Array(index), bar };
 }

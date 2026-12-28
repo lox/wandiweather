@@ -1,12 +1,12 @@
-// Grass, ferns and fallen wood around the eye. Nothing is stored: the place, size
-// and kind of each come from hashing the ground cell it lies in, so they stay put
-// as the eye moves over them, and the land-cover map says what grows where.
+// Grass, ferns and fallen wood around the eye. Ground cells and creek reaches
+// seed the growth, so it stays put as the eye moves over it.
 import { THREE, HEADER, unbounded, uniform } from './gpu.js';
+import { creekBanks, TWIG_REACH } from './creekbank.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { CAMERA_GLSL, LAMP_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { BRACKEN_GLSL, PAINT_GLSL } from './ground.js';
 import { FERN, TUSSOCK } from './leaves.js';
-import { SHADOW_GLSL } from './shadows.js';
+import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 import { LEAF_LIGHT_GLSL, WIND_GLSL } from './trees.js';
 
 const STRIP = 16; // cells drawn together in a row, preserving the original draw order
@@ -115,14 +115,139 @@ void main() {
 }`;
 
 const CARD_FRAGMENT = `${PLANT_FRAGMENT_HEAD}
-uniform sampler2DArray uLeafInk; uniform vec3 uLeafMean[20];
+uniform sampler2DArray uLeafInk, uLeafTilt; uniform vec3 uLeafMean[20];
 void main() {
   float noise = dither(gl_FragCoord.xy, uFrame);
   vec4 t = texture(uLeafInk, vCoord.xyz, -1.0);
   if (t.a < 0.42 || fract(noise + 0.37) > smoothstep(0.5, 1.9, distance(uCamera, vWorld))) discard;
   vec3 c = pow(t.rgb, vec3(2.2)) / uLeafMean[int(vCoord.z + 0.5)];
   if (vTone.r > vTone.g) c = vec3(dot(c, vec3(0.25, 0.65, 0.1))); // dead growth keeps the shape, not the green
-  o = vec4(lit(vTone * c, normalize(vNormal), vCoord.w, noise), 1.0);
+  vec3 n = normalize(vNormal);
+  float ao = vCoord.w;
+  if (vCoord.z != ${FERN}.0 && vCoord.z != ${TUSSOCK}.0) {
+    // Each leaf catches its own light, even in a mass of overlapping sprays.
+    vec3 tilt = texture(uLeafTilt, vCoord.xyz, -1.0).rgb;
+    vec3 right = normalize(vec3(n.z, 0.0, -n.x) + 1e-4);
+    n = normalize(n + (tilt.x - 0.5) * right + (tilt.y - 0.5) * cross(n, right));
+    ao *= 0.35 + 0.65 * tilt.b;
+  }
+  o = vec4(lit(vTone * c, n, ao, noise), 1.0);
+}`;
+
+const BANK_GLSL = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${HEIGHT_GLSL}${PAINT_GLSL}
+in vec3 position;
+#ifdef CAST
+${CAST_GLSL}
+vec4 bankPosition(vec3 p) { return castPosition(p); }
+#else
+vec4 bankPosition(vec3 p) { return uViewProj * vec4(fromCamera(p), 1.0); }
+#endif
+in vec4 root, bank; // x, water level, z, seed or wet tip level; plant or limb parameters
+uniform sampler2D uGroundMap;
+uniform float uReach;
+out vec3 vWorld, vNormal, vTone; out vec4 vCoord;
+bool bankRoot(out vec3 at, out float fade, bool wood) {
+  float d = distance(root.xz, uCamera.xz);
+  float reach = wood && bank.w < 0.0 ? min(uReach, ${TWIG_REACH}.0) : uReach;
+  if (d >= reach) return false;
+  fade = 1.0 - smoothstep(0.72 * reach, reach, d);
+  // The CPU already checked submerged wood against the wet channel. A
+  // coarse land-cover cell on shore must not hide it and leave just a wake.
+  if (wood && bank.w > 0.0) { at = root.xyz; return true; }
+  vec2 uv = (root.xz - vec2(-5120.0, -7680.0)) / vec2(10240.0, 17920.0);
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return false;
+  int kind = int(texelFetch(uGroundMap, ivec2(uv * vec2(1024.0, 1792.0)), 0).r * 255.0 + 0.5);
+  bool cleared = kind == 2 || kind == 3 || kind == 4 || kind == 14;
+  if (cleared && !wood) return false;
+  float texel;
+  vec2 p = paintUv(root.xz, texel);
+  if (p.x < 0.0) return false;
+  vec4 paint = textureLod(uPaintKind, p, 0.0);
+  bool road = max(max(paint.r, paint.g), paint.b) > 0.06;
+  if (!wood && (road || paint.a > 0.52)) return false;
+  vec4 shape = textureLod(uPaintShape, p, 0.0);
+  at = vec3(root.x, demHeight(root.xz) + shape.r, root.z);
+  if (wood) {
+    if (bank.w < 0.0) return !road && paint.a > 0.15 && shape.b < -0.005;
+    // Where the bank is cleared, bury the butt but keep the tip in the water.
+    if (road || cleared) at.y = min(at.y, root.y - 0.45);
+    return true;
+  }
+  return shape.b < 0.02 && at.y >= root.y - 0.04;
+}`;
+
+const BANK_VERTEX = /* glsl */ `${BANK_GLSL}${WIND_GLSL}
+void main() {
+  gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
+  vec3 at; float fade;
+  if (!bankRoot(at, fade, false)) return;
+  float k = position.z, t = position.y, seed = root.w;
+  vec3 r = hash23(ivec2(int(seed * 65536.0), int(k)));
+  bool fern = bank.w == ${FERN}.0, sedge = bank.w == ${TUSSOCK}.0;
+  // Outer stems bow towards the light over the channel. A few tips trail
+  // down the bank. The short, upright shoots fill in beneath their arch.
+  float a = 6.2832 * seed + 2.4 * k + 0.55 * r.x;
+  vec2 dir = vec2(cos(a), sin(a)), side = vec2(-dir.y, dir.x);
+  float arch = fern ? 0.82 : sedge ? 0.23 : 0.04 + 0.89 * r.y;
+  float size = bank.z * fade * (0.51 + 0.74 * r.x) * (fern ? 0.68 : sedge ? 0.63 : 1.0);
+  float over = max(0.0, dot(dir, bank.xy));
+  vec2 lean = dir * (0.17 + 0.77 * arch) + bank.xy * (0.17 + 0.51 * over);
+  float drop = arch * (0.9 + 0.84 * over);
+  float gust = min(0.32, windAt(at.xz) * 0.014) * (0.7 + 0.3 * sin(3.1 * uTime + k + seed * 40.0));
+  vec3 p = at;
+  float twist = r.z - 0.5;
+  p.xz += size * (lean * t * (0.4 + 0.6 * t) + uWind.xy * gust * t * t + side * (position.x * (fern ? 0.32 : 0.48) + twist * t * t * 0.34));
+  p.y += size * (t * (1.0 + 0.58 * arch - drop * t) + 0.42 * twist * position.x * t) - 0.045;
+  vWorld = p;
+  vNormal = normalize(vec3(dir.x, 0.3 + t * arch * 2.0, dir.y) + 0.38 * position.x * vec3(side.x, 0.0, side.y));
+  vTone = mix(vec3(0.016, 0.032, 0.015), vec3(0.073, 0.098, 0.029), sedge ? 0.85 : fract(seed * 23.0));
+  float openSky = smoothstep(0.04, 0.88, t);
+  vTone *= (0.71 + 0.48 * r.z) * mix(0.24, 1.08, openSky);
+  vCoord = vec4(0.5 + 0.5 * position.x, 1.0 - t, bank.w, mix(0.15, 1.0, openSky));
+  gl_Position = bankPosition(p);
+}`;
+
+const LIMB_VERTEX = /* glsl */ `${BANK_GLSL}
+void main() {
+  gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
+  vec3 at; float fade;
+  // bank holds the tip xz, butt radius and kind of wood.
+  bool stick = bank.w > 0.5, stranded = bank.w < 0.0;
+  if (stranded && position.z > 0.0) return; // no forks on the little twigs
+  if (!bankRoot(at, fade, true)) return;
+  float seed = hash2(ivec2(floor(root.xz * 100.0))), t = position.y, k = position.z;
+  vec2 span = bank.xy - root.xz;
+  float len = length(span);
+  vec2 dir = span / max(len, 0.01);
+  vec2 side = vec2(-dir.y, dir.x);
+  // Each fork starts on a ring of the bent trunk. Some are snapped off near
+  // the joint and others twist right back up out of the water.
+  vec3 r = hash23(ivec2(int(seed * 65536.0), int(k)));
+  float start = k == 1.0 ? 0.18 : k == 2.0 ? 0.36 : k == 3.0 ? 0.68 : 0.85;
+  bool split = k == 2.0 && bank.z > 0.12;
+  float twig = k == 0.0 ? 0.0 : t * (split ? 0.58 : 0.06 + 0.27 * r.x);
+  float s = k == 0.0 ? t : start + twig * (0.18 + 0.66 * r.y);
+  float bow = sin(s * PI);
+  float turn = bow * (sin(s * 5.0 + seed * 7.0) * 0.034 + sin(s * 17.0 + seed * 12.0) * 0.009);
+  turn += twig * (mod(k, 2.0) - 0.5) * (0.76 + 0.9 * r.z - 0.44 * t);
+  vec3 p = at;
+  p.xz += span * s + side * len * turn;
+  float lift = stick ? bank.z : min(0.08 * len, max(0.0, at.y - root.y));
+  p.y = mix(at.y - (stick ? 0.33 : 1.0) * bank.z, root.w - 0.16 * bank.z, s) + bow * (lift + bank.z * sin(13.0 * s + seed * 8.0));
+  p.y += len * twig * ((split ? -0.29 : 0.66 - r.z) + 0.22 * sin(t * 3.0));
+  float a = position.x * 2.0 * PI;
+  vNormal = vec3(side.x * cos(a), sin(a), side.y * cos(a));
+  float radius = bank.z * (k == 0.0 ? 1.0 - 0.58 * t : (split ? 0.55 : 0.18 + 0.22 * r.x) * (1.0 - 0.83 * t));
+  if (stranded) {
+    float texel; vec2 uv = paintUv(p.xz, texel);
+    p.y = demHeight(p.xz) + textureLod(uPaintShape, uv, 0.0).r + 0.42 * radius * fade;
+  }
+  p += vNormal * radius * fade * step(0.005, min(t, 1.0 - t));
+  vWorld = p;
+  float dry = smoothstep(0.0, 0.18, p.y - mix(root.y, root.w, s));
+  vTone = vec3(0.082, 0.057, 0.038) * mix(0.36, 1.0, dry);
+  vCoord = vec4(position.x, s * len, seed, (0.49 + 0.33 * vNormal.y) * mix(0.52, 1.0, dry));
+  gl_Position = bankPosition(p);
 }`;
 
 const TUFT_VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${HEIGHT_GLSL}${PAINT_GLSL}${WIND_GLSL}${SPOT_GLSL}
@@ -229,7 +354,7 @@ void main() {
 }`;
 
 export class Meadow {
-  constructor(shared) {
+  constructor(shared, water) {
     this.group = new THREE.Group();
     this.perRadian = uniform(1000);
     const common = { ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWind', 'uGusts', 'uTime', 'uFrame', 'uWet', 'uLeaf', 'uNightLights', 'uLamps'), uPerRadian: this.perRadian };
@@ -282,6 +407,27 @@ export class Meadow {
     };
     this.ferns = make(FERN_VERTEX, CARD_FRAGMENT, ...sheets(6, [-1, 0, 1], [0, 0.25, 0.45, 0.65, 0.83, 1]));
     this.wood = make(WOOD_VERTEX, WOOD_FRAGMENT, ...sheets(1, [0, 0.2, 0.4, 0.6, 0.8, 1], [-1, -0.99, -0.5, 0, 0.5, 0.99, 1]));
+    this.water = water;
+    this.plants = make(BANK_VERTEX, CARD_FRAGMENT, ...sheets(7, [-1, 1], [0, 0.37, 0.72, 1]));
+    this.limbs = make(LIMB_VERTEX, WOOD_FRAGMENT, ...sheets(5, [0, 0.167, 0.333, 0.5, 0.667, 0.833, 1], [0, 0.01, 0.18, 0.36, 0.53, 0.68, 0.85, 0.99, 1]));
+    // Reuse the same roots and leaves when the nearest sun map refreshes.
+    this.casters = new THREE.Group();
+    for (const { mesh, uniforms } of [this.plants, this.limbs]) {
+      const caster = new THREE.Mesh(mesh.geometry, new THREE.RawShaderMaterial({
+        glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms,
+        vertexShader: mesh.material.vertexShader, defines: { CAST: 1, FOLIAGE: mesh === this.plants.mesh ? 1 : 0 },
+        fragmentShader: `${HEADER}
+in vec4 vCoord; uniform sampler2DArray uLeafInk; out vec4 o;
+void main() {
+  #if FOLIAGE
+    if (texture(uLeafInk, vCoord.xyz).a < 0.42) discard;
+  #endif
+  o = vec4(1.0);
+}`,
+      }));
+      caster.frustumCulled = false;
+      this.casters.add(caster);
+    }
     this.setDetail(1);
   }
 
@@ -307,8 +453,18 @@ export class Meadow {
     set(this.wood, 0.75, 34 * Math.sqrt(detail));
     this.inner.value = 5.5 * Math.sqrt(detail);
     this.beyond.value = 24 * Math.sqrt(detail);
+    this.plants.uniforms.uReach.value = this.limbs.uniforms.uReach.value = 52 * Math.sqrt(detail);
+    this.bankEye = null;
   }
 
+  cast({ k }) {
+    this.casters.visible = k === 0 && (this.plants.mesh.visible || this.limbs.mesh.visible);
+    this.casters.children[0].visible = this.plants.mesh.visible;
+    this.casters.children[1].visible = this.limbs.mesh.visible;
+  }
+
+  // Return whether the nearest shadow map needs a refresh, even when
+  // only the camera height or the selected detail changes.
   select(clearance, perRadian, view, width) {
     this.perRadian.value = perRadian;
     this.close.mesh.visible = clearance < 4;
@@ -318,9 +474,40 @@ export class Meadow {
     this.ferns.mesh.visible = clearance < 30;
     this.wood.mesh.visible = clearance < 20;
     for (const mesh of this.group.children) {
-      if (mesh.visible) selectStrips(mesh, view.elements, width);
+      if (mesh.visible && mesh.geometry.hasAttribute('stripStart')) selectStrips(mesh, view.elements, width);
     }
+    const { x, z } = this.plants.uniforms.uCamera.value;
+    const near = !!this.water && clearance < 30;
+    if (near && (!this.bankEye || Math.hypot(this.bankEye.x - x, this.bankEye.z - z) > 8)) {
+      // Leave a margin for the next eight metres of travel.
+      const { plants, limbs, obstacles } = creekBanks(this.water, x, z, this.plants.uniforms.uReach.value + 8);
+      setRoots(this.plants.mesh.geometry, plants);
+      setRoots(this.limbs.mesh.geometry, limbs);
+      this.bankEye = { x, z, obstacles };
+    }
+    if (!near) this.bankEye = null;
+    for (const { mesh } of [this.plants, this.limbs]) mesh.visible = near && mesh.geometry.instanceCount > 0;
+    const reach = this.plants.mesh.visible || this.limbs.mesh.visible ? this.plants.uniforms.uReach.value : 0;
+    const changed = reach !== (this.castReach ?? 0);
+    this.castReach = reach;
+    return changed;
   }
+}
+
+function setRoots(geometry, roots) {
+  geometry.instanceCount = roots.length / 8;
+  if (!roots.length) return;
+  let buffer = geometry.attributes.root?.data;
+  if (!buffer || buffer.array.length < roots.length) {
+    if (buffer) geometry.dispose();
+    buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(roots.length * 2), 8).setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('root', new THREE.InterleavedBufferAttribute(buffer, 4, 0));
+    geometry.setAttribute('bank', new THREE.InterleavedBufferAttribute(buffer, 4, 4));
+  }
+  buffer.array.set(roots);
+  buffer.clearUpdateRanges();
+  buffer.addUpdateRange(0, roots.length);
+  buffer.needsUpdate = true;
 }
 
 // Skip a strip only when every cell would fail spot()'s distance or view test.

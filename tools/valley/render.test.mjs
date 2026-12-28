@@ -9,6 +9,7 @@ import { Sky } from '../../internal/valley/web/js/sky.js';
 import { Stones } from '../../internal/valley/web/js/stones.js';
 import { Terrain } from '../../internal/valley/web/js/terrain.js';
 import { Trees } from '../../internal/valley/web/js/trees.js';
+import { waterMesh } from '../../internal/valley/web/js/water.js';
 
 function ground(gpu) {
   return new Ground(gpu, { mesh: Terrain.prototype.mesh }, { cover: { width: 1, height: 1 }, textures: { ground: { means: [] } } });
@@ -198,4 +199,31 @@ test('a narrow viewport submits less grass and widening it restores the original
   const narrow = count(375);
   assert.ok(narrow > 0 && narrow < wide);
   assert.equal(count(1536), wide);
+});
+
+test('walking resolves a quarter-metre shore while a high flyover skips that detail', () => {
+  const terrain = Object.create(Terrain.prototype);
+  terrain.heightRange = () => [0, 1];
+  terrain.mesh({}, 32);
+  const grid = (y) => {
+    const count = terrain.select({ x: 1, y, z: 1 }, y, { intersectsBox: () => true });
+    assert.ok(count < terrain.nodes.count, 'no patches lost to the instance limit');
+    return Math.min(...terrain.nodes.array.slice(0, count * 4).filter((_, i) => i % 4 === 2)) / 32;
+  };
+  assert.ok(grid(2) <= 0.25);
+  assert.ok(grid(100) >= 1);
+});
+
+test('water can reveal the real bed and submerged rocks in both depth conventions', () => {
+  for (const reversedDepthBuffer of [true, false]) {
+    const gpu = renderer();
+    gpu.capabilities.reversedDepthBuffer = reversedDepthBuffer;
+    const land = ground(gpu).mesh({}, 32);
+    const sky = new Sky(gpu, new Ephemeris(-36.7, 147));
+    const river = waterMesh({ data: new Float32Array(), bar: new Float32Array(), index: new Uint32Array() }, {}, {}, {});
+    assert.ok(land.renderOrder < river.renderOrder && river.renderOrder < sky.dome.renderOrder);
+    assert.ok(river.material.depthWrite);
+    assert.equal(river.material.blending, THREE.CustomBlending);
+    assert.equal(river.material.blendDst, THREE.OneMinusSrcAlphaFactor);
+  }
 });

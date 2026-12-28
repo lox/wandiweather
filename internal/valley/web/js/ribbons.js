@@ -2,19 +2,32 @@
 // paints them into the textures that colour and reshape the terrain. Runs in the worker.
 import { decodeLine } from './decode.js';
 import { earcut } from './earcut.js';
-import { smoothstep } from './maths.js';
+import { clamp, smoothstep } from './maths.js';
 
 const SURFACE = { asphalt: 0, gravel: 1, dirt: 2, concrete: 3, wood: 4, creek: 5, dam: 6, shade: 7 }; // shade: bare ground under a bridge
 
 // The bed of a creek against its surveyed line, a channel broken by bars and
 // pools, and how far the water stands above that line.
 export const BED_GLSL = /* glsl */ `
-float creekBed(float d, float half_, vec2 xz) {
-  float k = d / half_, size = min(half_ * 0.11, 0.6);
-  float bars = valueNoise(xz * 0.22) * 0.6 + valueNoise(xz * 0.9 + 19.0) * 0.4 - 0.5;
-  return size * (0.6 * k * k - 0.8) + size * 1.7 * bars * smoothstep(1.15, 0.5, k);
-}
 float creekLevel(float half_) { return half_ > 5.0 ? 0.3 : half_ > 2.0 ? 0.16 : 0.1; }
+float creekDrift(vec2 p) {
+  return 0.46 * sin(dot(p, vec2(0.12, 0.162))) + 0.34 * sin(dot(p, vec2(0.185, -0.092))) + 0.16 * sin(dot(p, vec2(0.315, 0.248)));
+}
+float shoal(vec2 p) {
+  return smoothstep(-0.28, 0.72, 0.56 * sin(dot(p, vec2(0.245, -0.147))) + 0.33 * sin(dot(p, vec2(0.103, 0.284))) + 0.2 * sin(dot(p, vec2(0.452, 0.33))));
+}
+float creekBed(float across, float half_, float bend, vec2 xz) {
+  // Match the worker's cross section, breaking up the waterline at pebble scale.
+  float k = abs(across) / half_, size = min(half_ * 0.14, 0.72);
+  float gravel = valueNoise(xz * 0.75) * 0.7 + valueNoise(xz * 3.8) * 0.3 - 0.5;
+  float run = shoal(xz), bar = smoothstep(0.0, 0.89, sign(across) * (bend + creekDrift(xz)));
+  float scallop = 0.15 * sin(dot(xz, vec2(0.57, -0.83))) + 0.11 * sin(dot(xz, vec2(1.24, 0.47))) - 0.04;
+  scallop += 0.10 * smoothstep(0.35, 1.5, -sign(across) * bend);
+  float edge = max(0.14, 1.05 - 0.84 * bar - 0.07 * run + (1.0 - bar) * scallop + 0.23 * gravel);
+  float depth = (creekLevel(half_) + 1.07 * size) * (1.0 - 0.71 * run);
+  float shelf = size * (0.20 + 0.22 * bar) * smoothstep(edge - 0.14, edge + 0.36, k);
+  return creekLevel(half_) + shelf - depth * (1.0 - smoothstep(0.20 * edge, edge, k)) + 0.14 * size * gravel;
+}
 float creekBank(float half_) { return min(3.4, 0.8 + half_ * 0.75); } // metres from the water's edge to natural ground
 vec2 roadEdge(int surface) { return surface == 0 ? vec2(1.3, 2.6) : vec2(0.4, surface == 1 ? 2.2 : 1.8); } // metres of level verge beside a road, then of cut or fill
 float landing(float past, bool walled) { return 1.0 - smoothstep(1.5, walled ? 2.0 : 3.3, past); } // how much of a road is left this far past its end, under a deck
@@ -188,15 +201,30 @@ function nearYards(yards) {
 // The highest the ground may stand under a deck that is held up from below.
 const headroom = (y, kind) => y - deckDepth(kind) - 0.15;
 
+// Gravel accumulates on the inside of a bend. Use the signed turn at
+// each survey point, with a slower side-to-side drift on straighter runs.
+// The ground, water and rocks all interpolate the same offsets.
+export function creekBars(line) {
+  const bars = new Float32Array(line.length / 2);
+  for (let i = 2; i + 2 < line.length; i += 2) {
+    const x = line[i], z = line[i + 1];
+    const ax = x - line[i - 2], az = z - line[i - 1];
+    const bx = line[i + 2] - x, bz = line[i + 3] - z;
+    const turn = (az * bx - ax * bz) / (Math.hypot(ax, az) * Math.hypot(bx, bz) || 1);
+    bars[i / 2] = 1.65 * turn;
+  }
+  return bars;
+}
+
 // Looks up the line whose edge lies nearest a point, if any is within pad of it.
-// Lines are given as [points, half width, heights, surface], and end round, or
+// Lines are given as [points, half width, heights, surface, optional bar offsets], and end round, or
 // square as a ribbon does.
 export function nearLine(lines, pad, square = false) {
   const cells = new Map();
-  for (const [p, half, y, surface] of lines) {
+  for (const [p, half, y, surface, bars] of lines) {
     const reach = half + pad;
     for (let i = 2; i < p.length; i += 2) {
-      const s = [p[i - 2], p[i - 1], p[i], p[i + 1], half, y ? y[i / 2 - 1] : 0, y ? y[i / 2] : 0, surface, square && i === 2, square && i === p.length - 2];
+      const s = [p[i - 2], p[i - 1], p[i], p[i + 1], half, y ? y[i / 2 - 1] : 0, y ? y[i / 2] : 0, surface, square && i === 2, square && i === p.length - 2, bars, i / 2];
       for (let x = Math.floor((Math.min(s[0], s[2]) - reach) / 32); x <= Math.floor((Math.max(s[0], s[2]) + reach) / 32); x++) {
         for (let z = Math.floor((Math.min(s[1], s[3]) - reach) / 32); z <= Math.floor((Math.max(s[1], s[3]) + reach) / 32); z++) {
           const key = x * 4096 + z;
@@ -209,7 +237,7 @@ export function nearLine(lines, pad, square = false) {
   return (x, z) => {
     let best = null;
     let edge = pad;
-    for (const [x0, z0, x1, z1, half, y0, y1, surface, first, last] of cells.get(Math.floor(x / 32) * 4096 + Math.floor(z / 32)) || []) {
+    for (const [x0, z0, x1, z1, half, y0, y1, surface, first, last, bars, i] of cells.get(Math.floor(x / 32) * 4096 + Math.floor(z / 32)) || []) {
       const dx = x1 - x0;
       const dz = z1 - z0;
       const along = ((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1);
@@ -219,9 +247,45 @@ export function nearLine(lines, pad, square = false) {
       if (d - half >= edge) continue;
       edge = d - half;
       best = { d, half, y: y0 + (y1 - y0) * t, surface, along: t * Math.hypot(dx, dz) };
+      if (bars) {
+        best.across = (x - x0) * dz < (z - z0) * dx ? -d : d;
+        best.bend = bars[i - 1] + (bars[i] - bars[i - 1]) * t;
+      }
     }
     return best;
   };
+}
+
+// Bends set the side on which sediment collects. The thread of water
+// also wanders between survey points, crossing shallow runs between pools.
+export function creekDrift(x, z) {
+  return 0.46 * Math.sin(0.12 * x + 0.162 * z) + 0.34 * Math.sin(0.185 * x - 0.092 * z) + 0.16 * Math.sin(0.315 * x + 0.248 * z);
+}
+
+export function creekBed({ across, half, bend }, x, z) {
+  const k = Math.abs(across) / half, size = Math.min(half * 0.14, 0.72);
+  const run = smoothstep(-0.28, 0.72, 0.56 * Math.sin(0.245 * x - 0.147 * z) + 0.33 * Math.sin(0.103 * x + 0.284 * z) + 0.2 * Math.sin(0.452 * x + 0.33 * z));
+  const bar = smoothstep(0, 0.89, Math.sign(across) * (bend + creekDrift(x, z)));
+  const scallop = 0.15 * Math.sin(0.57 * x - 0.83 * z) + 0.11 * Math.sin(1.24 * x + 0.47 * z) - 0.04;
+  const scour = 0.10 * smoothstep(0.35, 1.5, -Math.sign(across) * bend);
+  const edge = 1.05 - 0.84 * bar - 0.07 * run + (1 - bar) * (scallop + scour);
+  const depth = (creekLevel(half) + 1.07 * size) * (1 - 0.71 * run);
+  const shelf = size * (0.20 + 0.22 * bar) * smoothstep(edge - 0.14, edge + 0.36, k);
+  return creekLevel(half) + shelf - depth * (1 - smoothstep(0.20 * edge, edge, k));
+}
+
+// Sample the wetted cross section. For the same discharge, a wide pool
+// flows more slowly than a shallow neck. Limit the fastest riffles.
+export function passageSpeed(x, z, nx, nz, half, bend, fall) {
+  const level = creekLevel(half);
+  let sum = 0;
+  for (let j = 0; j < 12; j++) {
+    const across = half * ((j + 0.5) / 6 - 1);
+    const bed = creekBed({ across, half, bend }, x + nx * across, z + nz * across);
+    sum += Math.max(0, level - bed);
+  }
+  const typical = 0.39 * (level + Math.min(half * 0.14, 0.72));
+  return Math.min(2.6, creekSpeed(fall) * clamp(12 * typical / Math.max(sum, 0.01), 0.5, 2.3) ** 0.75);
 }
 
 // The ground as bridges, creeks, yards and roads leave it, cut as RIBBON_FRAGMENT cuts it: its
@@ -233,7 +297,10 @@ export function banks(features, yards, dem) {
     ...approaches.map(({ line, half, zs }) => [line, half, zs, true]),
   ], 6, true);
   const landed = nearLine(landings.map((l) => [l.line, l.road.w / 20, l.zs, l]), 3.9, true);
-  const creeks = nearLine(features.creeks.map((c) => [worldLine(c.p), c.w / 20, decodeLine(c.z, 1)]), 3.4, true);
+  const creeks = nearLine(features.creeks.map((c) => {
+    const line = worldLine(c.p);
+    return [line, c.w / 20, decodeLine(c.z, 1), null, creekBars(line)];
+  }), 3.4, true);
   const roads = nearLine(features.roads.map((r) => [worldLine(r.p), r.w / 20, decodeLine(r.z, 1), r.s]), 3.9, true);
   const near = nearYards(yards);
   return (x, z) => {
@@ -248,7 +315,7 @@ export function banks(features, yards, dem) {
     if (span && span.y < y) y += (span.y - y) * undercut(span.d, span.half) * (span.surface ? approach(span.along) : 1);
     const c = creeks(x, z);
     if (c) {
-      const bed = c.half > 1.4 ? Math.min(c.half * 0.11, 0.6) * (0.6 * (c.d / c.half) ** 2 - 0.8) : 0;
+      const bed = c.half > 1.4 ? creekBed(c, x, z) : 0;
       y += (c.y + bed - y) * (1 - smoothstep(c.half * 0.7, c.half + creekBank(c.half), c.d));
     }
     let yard = null;
@@ -261,7 +328,7 @@ export function banks(features, yards, dem) {
     if (l) lay({ ...l, surface: l.surface.road.s }, landing(l.along, l.surface.walled));
     const r = roads(x, z);
     if (r) lay(r, 1);
-    return { y, off: c ? c.d - c.half : Infinity, half: c?.half, road, yard };
+    return { y, off: c ? c.d - c.half : Infinity, half: c?.half, level: c && c.half >= 1.5 ? c.y + creekLevel(c.half) : undefined, road, yard };
   };
 }
 
@@ -269,6 +336,7 @@ export function buildRibbons(features) {
   const quads = [];
   const add = (line, zs, half, surface, marks, order, beyond) => {
     const side = sideways(line, beyond);
+    const bars = surface === SURFACE.creek ? creekBars(line) : null;
     const [verge, batter] = surface === SURFACE.creek ? [0, creekBank(half)] : surface === SURFACE.shade ? [0.5, 5.5] : roadEdge(surface);
     const reach = half + verge + batter;
     const n = line.length / 2;
@@ -281,7 +349,7 @@ export function buildRibbons(features) {
       for (const s of [1, -1]) {
         const px = x + side[2 * i] * reach * s;
         const pz = z + side[2 * i + 1] * reach * s;
-        v.set([px, pz, zs[i], reach * s, half, along, surface + 8 * marks], (i * 2 + (s < 0 ? 1 : 0)) * 7);
+        v.set([px, pz, zs[i], reach * s, half, bars ? bars[i] : along, surface + 8 * marks], (i * 2 + (s < 0 ? 1 : 0)) * 7);
       }
     }
     for (let i = 0; i + 1 < n; i++) quads.push({ order, v, i });

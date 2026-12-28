@@ -9,5 +9,5 @@ export {
   InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBuffer, InterleavedBufferAttribute, LessDepth, LessEqualCompare, LessEqualDepth, LinearFilter,
   LinearMipmapLinearFilter, LinearSRGBColorSpace, Matrix3, Matrix4, Mesh, NearestFilter, NoBlending, NoColorSpace, NoToneMapping, OneFactor,
   OneMinusSrcAlphaFactor, PerspectiveCamera, RGBAFormat, RGFormat, RawShaderMaterial, RedFormat, RepeatWrapping, Scene, Sphere, Texture,
-  UnsignedByteType, Vector2, Vector3, Vector4, WebGL3DRenderTarget, WebGLCoordinateSystem, WebGLRenderTarget, WebGLRenderer,
+  UnsignedByteType, Vector2, Vector3, Vector4, WebGL3DRenderTarget, WebGLCoordinateSystem, WebGLRenderTarget, WebGLRenderer, ZeroFactor,
 } from "three";

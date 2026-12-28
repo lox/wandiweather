@@ -5,8 +5,10 @@ import { clamp } from './maths.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { EARTH_RADIUS } from './frame.js';
 
-const REACH = 124; // metres from the eye before the smallest patches, 32 m across, give way
+const REACH = 124; // metres from the eye before 32 m patches give way
 const DEPTH = 13; // 32 m << 13 covers the far elevation grid
+const MIN_LEVEL = -2; // 8 m patches underfoot
+const STRIDE = 2 ** (DEPTH - MIN_LEVEL); // patches per axis at the finest level
 
 export class Terrain {
   constructor(renderer, dem, half) {
@@ -75,7 +77,7 @@ void main() {
 
   // Lowest and highest ground in a patch, with room for trees above.
   heightRange(x, z, size, level) {
-    const key = ((level * 8192 + Math.round((x + 131072) / size)) * 8192) + Math.round((z + 131072) / size);
+    const key = (level * STRIDE + Math.round((x + 131072) / size)) * STRIDE + Math.round((z + 131072) / size);
     let r = this.bounds.get(key);
     if (!r) {
       let lo = Infinity;
@@ -88,7 +90,9 @@ void main() {
         }
       }
       const slack = Math.min(400, size * 0.25);
-      r = [lo - slack, hi + slack + 45];
+      // The shader cuts creeks below the DEM. Keep the 32 m patch's
+      // allowance when subdividing along their banks.
+      r = [lo - Math.max(8, slack), hi + slack + 45];
       if (this.bounds.size > 40000) this.bounds.clear();
       this.bounds.set(key, r);
     }
@@ -111,7 +115,9 @@ void main() {
       box.max.set(x + size - eye.x, hi - eye.y, z + size - eye.z);
       if (!frustum.intersectsBox(box)) return;
       const finer = REACH * 2 ** (level - 1);
-      if (level > 0 && near2 < finer * finer) {
+      // Split the last metre cells twice more underfoot so the mesh
+      // follows narrow gravel shelves and the water cuts a ragged shore.
+      if (level > MIN_LEVEL && near2 < finer * finer) {
         const half = size / 2;
         // Nearest first, so the depth test rejects hidden ground early.
         const right = eye.x > x + half ? 1 : 0;

@@ -150,9 +150,9 @@ export class NearShadows {
     };
   }
 
-  // Redraw everything next time: the casters themselves have changed.
-  forget() {
-    for (const c of this.cascades) c.centre.x = NaN;
+  // Redraw the affected maps next time the casters change.
+  forget(count = this.cascades.length) {
+    for (let i = 0; i < count; i++) this.cascades[i].centre.x = NaN;
   }
 
   // cast(cascade) prepares the casters for one map and returns how many there are.

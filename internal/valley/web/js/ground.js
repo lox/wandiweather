@@ -13,7 +13,7 @@ const PATCH_SIZE = 24; // texels read back under the eye
 
 const RIBBON_VERTEX = /* glsl */ `${HEADER}
 in vec3 position; // x, z, height
-in vec4 ribbon; // distance from the centre line, half width, distance along, surface + 8 * marks
+in vec4 ribbon; // distance from the centre line, half width, distance along or bar offset, surface + 8 * marks
 uniform vec3 uWindow; // x0, z0, 1 / extent
 out vec3 vPos; out vec4 vRibbon;
 void main() {
@@ -25,22 +25,29 @@ const RIBBON_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${HEIGHT_GLSL}${BED_GL
 in vec3 vPos; in vec4 vRibbon;
 uniform float uTexel; // metres
 layout(location = 0) out vec4 oKind; // asphalt, gravel, dirt, and all of them plus creek bed; concrete is asphalt and gravel both at once
-layout(location = 1) out vec4 oShape; // height change, paint, water depth, all by weight
+layout(location = 1) out vec4 oShape; // height change, paint, signed water depth, all by weight
 void main() {
   int code = int(vRibbon.w + 0.5), surface = code & 7, marks = code >> 3;
   float d = abs(vRibbon.x), half_ = vRibbon.y, along = vRibbon.z;
   float rag = (valueNoise(vPos.xy * 1.7) + 0.5 * valueNoise(vPos.xy * 5.0) - 0.75), soft = uTexel * 0.7;
   vec4 kind = vec4(0.0); float cover = 0.0, paint = 0.0, water = 0.0, w, high = vPos.z - demHeight(vPos.xy);
   if (surface == 5) {
-    float edge = half_ + rag * min(0.6, half_ * 0.4);
+    float edge = half_ + rag * min(0.95, half_ * 0.4) + (valueNoise(vPos.xy * 0.38) - 0.5) * min(half_ * 0.6, 1.6);
     w = 1.0 - smoothstep(half_ * 0.7, half_ + creekBank(half_), d);
     // Stones show a little way above the water, then the bank is grassed.
     float above = -high * (1.0 - w) - creekLevel(half_);
     cover = (1.0 - smoothstep(edge - soft - 0.15, edge + soft + 0.35, d)) * (1.0 - smoothstep(0.0, 0.25, above - 0.2 * rag));
     if (half_ > 1.4) {
-      float bed = creekBed(d, half_, vPos.xy);
+      float bed = creekBed(vRibbon.x, half_, vRibbon.z, vPos.xy);
+      // A cut bank can be green all the way down to the water. Expose
+      // long shelves only on the side that actually collects sediment.
+      float deposit = smoothstep(-0.32, 0.55, sign(vRibbon.x) * (vRibbon.z + creekDrift(vPos.xy)));
+      float lip = half_ * (0.58 + 0.5 * deposit) + 0.78 * rag;
+      cover *= 1.0 - smoothstep(lip - soft, lip + 0.24 + soft, d);
       high += bed;
-      water = max(0.0, creekLevel(half_) - bed) * smoothstep(half_ + 0.5, half_ * 0.75, d);
+      // On the slope use the bed after it blends into the valley floor.
+      float depth = creekLevel(half_) + high * (1.0 - w) - bed;
+      water = depth < 0.0 ? max(-0.5, depth) : depth * (1.0 - smoothstep(half_ * 0.75, half_ + 0.5, d));
     }
   } else if (surface == 6) {
     w = 1.0 - smoothstep(0.0, 1.0, d);
@@ -428,13 +435,36 @@ void main() {
         nGround = normalize(vec3(nGround.x / nGround.y - cut.x, 1.0, nGround.z / nGround.y - cut.y));
         if (kind.a > 0.01) {
           Mix r = Mix(vec3(0.0), vec2(0.0), 0.0);
-          vec3 seal = mix(vec3(0.105, 0.100, 0.094), vec3(0.135, 0.127, 0.117), broad), gravel = vec3(0.27, 0.215, 0.155), dirt = mix(vec3(0.25, 0.165, 0.10), sat * 1.6, 0.35), stones = vec3(0.175, 0.135, 0.088), concrete = vec3(0.325, 0.312, 0.285) * (0.82 + 0.3 * valueNoise(xz * 0.9));
+          vec3 seal = mix(vec3(0.105, 0.100, 0.094), vec3(0.135, 0.127, 0.117), broad), gravel = vec3(0.27, 0.215, 0.155), dirt = mix(vec3(0.25, 0.165, 0.10), sat * 1.6, 0.35), stones = vec3(0.145, 0.117, 0.094), concrete = vec3(0.325, 0.312, 0.285) * (0.82 + 0.3 * valueNoise(xz * 0.9));
           float all_ = kind.r + kind.g + kind.b, slab = max(0.0, all_ - kind.a), bed = max(0.0, kind.a - all_), fallen = bed * smoothstep(0.62, 0.45, nGround.y);
           bed -= fallen; kind.a -= fallen; // no stones lie on the side of a road's fill
           kind.rg -= slab;
+          float sand = 0.0;
+          vec3 fine = vec3(0.0);
+          if (bed > 0.01) {
+            // Pale sand settles on gently shelving bars, sorting into finer
+            // patches between the runs of coarse, darker river gravel.
+            float silt = 0.45 * valueNoise(xz * 0.39) + 0.27 * valueNoise(xz * 1.5) + 0.18 * valueNoise(xz * 7.0) + 0.1 * valueNoise(xz * 18.0);
+            float flat_ = smoothstep(0.88, 0.995, nGround.y);
+            float rim = shape.b + 0.047 * (valueNoise(xz * 6.0) - 0.5);
+            float wet = smoothstep(-0.13, -0.01, rim);
+            sand = flat_ * smoothstep(0.43, 0.76, silt + 0.06 * (1.0 - wet)) * (1.0 - smoothstep(0.02, 0.23, rim));
+            fine = mix(vec3(0.122, 0.084, 0.050), vec3(0.275, 0.185, 0.118), silt) * (1.0 - 0.64 * wet);
+            stones = mix(stones, vec3(0.075, 0.066, 0.058), silt);
+            // Patches of earth and moss show on steeper cut banks.
+            float slope = 1.0 - smoothstep(0.74, 0.98, nGround.y);
+            stones = mix(stones, mix(vec3(0.049, 0.030, 0.016), vec3(0.037, 0.045, 0.013), silt), slope);
+            stones *= 0.95 - 0.61 * wet;
+            gloss = max(gloss, bed * wet * 0.35);
+          }
           if (footprint < 1.0) {
-            lay(r, 5, kind.r, 2.6, xz, seal); lay(r, 4, kind.g, 1.6, xz, gravel); lay(r, 3, kind.b, 2.1, xz, dirt); lay(r, 6, bed, 1.5, xz, stones); lay(r, 5, slab, 2.6, xz, concrete);
-          } else { r.colour = seal * kind.r + gravel * kind.g + dirt * kind.b + stones * bed + concrete * slab; r.weight = kind.a; }
+            lay(r, 5, kind.r, 2.6, xz, seal);
+            lay(r, 4, kind.g, 1.6, xz, gravel);
+            lay(r, 3, kind.b, 2.1, xz, dirt);
+            lay(r, 6, bed * (1.0 - sand), 1.23, xz, stones);
+            lay(r, 4, bed * sand, 1.15, xz, fine);
+            lay(r, 5, slab, 2.6, xz, concrete);
+          } else { r.colour = seal * kind.r + gravel * kind.g + dirt * kind.b + mix(stones, fine, sand) * bed + concrete * slab; r.weight = kind.a; }
           vec3 roadColour = r.colour / max(r.weight, 1e-4);
           roadColour = mix(roadColour, vec3(0.62, 0.61, 0.57), clamp(shape.g, 0.0, 1.0) * 0.85);
           made = mix(made, roadColour, kind.a);
@@ -454,7 +484,7 @@ void main() {
       made *= 1.0 - max(uWet, puddle) * mix(0.55, 0.32, clamp(turf, 0.0, 1.0));
       gloss = max(gloss, puddle);
       shift *= 1.0 - puddle;
-      if (water > 0.0) { made *= mix(1.0, 0.5, smoothstep(0.0, 0.12, water)); gloss = max(gloss, 0.6); }
+      if (water > 0.0) { made *= mix(1.0, 0.5, smoothstep(0.0, 0.12, water)); gloss = max(gloss, 0.24 * smoothstep(0.01, 0.13, water)); }
     }
     nGround = normalize(vec3(nGround.x + shift.x * 0.75 * nGround.y, nGround.y, nGround.z + shift.y * 0.75 * nGround.y));
     colour = mix(sat, made, inCore);
