@@ -69,9 +69,15 @@ uniform vec4 uWind;
 uniform float uFrame, uTime, uCloudy, uRain;
 out vec4 o;
 uniform sampler2D uLastColour, uLastDistance;
+uniform vec4 uLastDistanceGrid;
 uniform mat4 uLastView;
 uniform vec3 uLastEye;
 uniform bool uReflect;
+
+// Only distance is on the rotating air grid. Colour has already been resolved.
+float lastDistance(vec2 uv) {
+  return textureLod(uLastDistance, uv * uLastDistanceGrid.xy + uLastDistanceGrid.zw, 0.0).r;
+}
 
 // Trace against the range image already made by the air pass. Both it and
 // the resolved colour still belong to the last camera at this point. Walk
@@ -85,7 +91,7 @@ vec4 reflectedBank(vec3 r, float eye) {
     vec4 q = start + step_ * t;
     if (q.w <= 0.0 || any(greaterThan(abs(q.xy), vec2(q.w)))) break;
     vec2 uv = q.xy / q.w * 0.5 + 0.5;
-    float scene = textureLod(uLastDistance, uv, 0.0).r;
+    float scene = lastDistance(uv);
     if (scene < length(p + r * t)) {
       // A foreground silhouette, or the water itself at a grazing angle.
       if (scene < length(p) + 0.08 || t * r.y < 0.045) break;
@@ -93,7 +99,7 @@ vec4 reflectedBank(vec3 r, float eye) {
         float mid = (near_ + t) * 0.5;
         vec4 clip = start + step_ * mid;
         vec2 at = clip.xy / clip.w * 0.5 + 0.5;
-        float d = textureLod(uLastDistance, at, 0.0).r;
+        float d = lastDistance(at);
         if (d < length(p + r * mid)) { t = mid; uv = at; scene = d; }
         else near_ = mid;
       }
@@ -366,7 +372,7 @@ export function waterMesh({ data, index, bar }, shared, post, air) {
   const mesh = new THREE.Mesh(g, new THREE.RawShaderMaterial(waterMaterial({
     ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWind', 'uFrame', 'uTime', 'uCloudy'),
     uReflect: uniform(false), uLastView: uniform(post.previous), uLastEye: uniform(post.lastCamera),
-    uLastColour: uniform(null), uLastDistance: uniform(null),
+    uLastColour: uniform(null), uLastDistance: uniform(null), uLastDistanceGrid: uniform(air.distanceGrid),
   })));
   mesh.onBeforeRender = (_renderer, _scene, camera) => {
     const u = mesh.material.uniforms;

@@ -395,7 +395,7 @@ export class Viewer {
     renderer.autoClear = false;
     renderer.clear(true, true, false);
     renderer.render(this.scene, camera);
-    const seen = this.air.run(this.buffer.texture, this.buffer.depthTexture, this.frameIndex);
+    const seen = this.air.run(this.buffer.texture, this.buffer.depthTexture, this.frameIndex, this.jitter);
     this.post.run({
       colour: seen, depth: this.buffer.depthTexture, size: this.size, jitter: this.jitter, viewProj: this.viewProj, camera: camera.position,
       cloudDrift: this.air.cloud.uCloudDrift.value, time: this.time, dt, night: this.sky.night, dusk: this.sky.dusk,

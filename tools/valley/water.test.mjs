@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Air } from '../../internal/valley/web/js/air.js';
 import { THREE, vec3 } from '../../internal/valley/web/js/gpu.js';
+import { noClouds } from '../../internal/valley/web/js/shadows.js';
 import { buildStructures } from '../../internal/valley/web/js/structures.js';
 import { banks, buildRibbons, creekLevel } from '../../internal/valley/web/js/ribbons.js';
 import { waterMesh } from '../../internal/valley/web/js/water.js';
@@ -46,6 +48,35 @@ test('reflections follow the last completed frame and skip stale history after j
   post.reset = true;
   render();
   assert.equal(u.uReflect.value, false);
+});
+
+test('reflected rays find the air texel that sampled them through jitter, rotating picks and partial blocks', () => {
+  const air = new Air({ setRenderTarget() {}, render() {} }, {
+    sky: { uniforms: {} }, ridges: {}, floor: { data: new Uint16Array(1), size: 1 }, shared: noClouds(),
+    near: { shared: {} }, ground: { paint: { shared: {} }, terrain: { demUniforms: {} } },
+  });
+  const post = { lastCamera: vec3(), history: [{}, { texture: {} }] };
+  const mesh = waterMesh({ data: new Float32Array(), bar: new Float32Array(), index: new Uint32Array() }, {}, post, air);
+  const camera = new THREE.PerspectiveCamera();
+  for (const divide of [2, 3]) {
+    air.divide = divide;
+    air.resize({ x: 641, y: 359 });
+    const { width, height } = air.half;
+    for (let i = 0; i < divide ** 2; i++) {
+      const jitter = { x: 0.31 - i * 0.08, y: -0.42 + i * 0.1 };
+      air.run(null, null, i, jitter);
+      mesh.onBeforeRender(null, null, camera);
+      const grid = mesh.material.uniforms.uLastDistanceGrid.value;
+      const pick = air.march.uniforms.uPick.value;
+      for (const [x, y] of [[0, 0], [81, 42], [width - 1, height - 1]]) {
+        // Project the ray actually marched by this block onto the unjittered history.
+        const u = (x * divide + pick.x + 0.5 - jitter.x) / air.full.x;
+        const v = (y * divide + pick.y + 0.5 - jitter.y) / air.full.y;
+        assert.ok(Math.abs((u * grid.x + grid.z) * width - (x + 0.5)) < 1e-9);
+        assert.ok(Math.abs((v * grid.y + grid.w) * height - (y + 0.5)) < 1e-9);
+      }
+    }
+  }
 });
 
 test('cobbles settle in shallows and exposed gravel, away from roads and yards', () => {

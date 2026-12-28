@@ -85,7 +85,7 @@ Use **AO + shadows** to compare ambient occlusion and short contact shadows from
 
 [`current.js`](../internal/valley/web/js/current.js) maps the waterline of rocks and fallen timber in a 64-metre square around the camera. It updates when the patch of creek bank moves. The current splits around each rock and the wet parts of each main stem. Water can pass under a dry arch. Faster runs break into flecks of whitewater on the upstream face, with smaller ripples trailing downstream. Within 18 metres, a finer water mesh raises the crests. These effects approximate the current for display.
 
-[`water.js`](../internal/valley/web/js/water.js) traces nearby reflections through the previous frame’s distance map and samples its resolved colour. Outside the frame, after a camera jump and at a distance, the water uses the sky, canopy heights and terrain instead. Falling rain adds rings at close range.
+[`water.js`](../internal/valley/web/js/water.js) traces nearby reflections on the previous frame’s air sampling grid, then reads the colour from the full resolved image. Outside the frame, after a camera jump and at a distance, the water uses the sky, canopy heights and terrain instead. Falling rain adds rings at close range.
 
 Choose **Test weather** in the panel to jump to a viewpoint with simulated conditions. Click the effect at the bottom to switch it on and off at the same time of day. **Reset view** brings you back to the starting point. **Exit** or **F** restores your previous view and timeline. To open a scene directly, use `/valley?debug=rays` for sunbeams, or replace `rays` with `mist`, `fog`, `clouds`, `gold` or `rain`.
 

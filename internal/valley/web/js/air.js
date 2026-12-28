@@ -408,6 +408,7 @@ ${MARCH}`,
       uniforms: { ...samples, ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uFarZ'), uColour: uniform(null), uDepth: uniform(null), uAir: uniform(null), uWhere: uniform(null) },
     });
     this.divide = 2;
+    this.distanceGrid = vec4();
   }
 
   resize({ x, y }) {
@@ -458,7 +459,7 @@ ${MARCH}`,
     draw(this.renderer, this.shade, this.shadeMap);
   }
 
-  run(colour, depth, frameIndex) {
+  run(colour, depth, frameIndex, jitter = { x: 0, y: 0 }) {
     const m = this.march.uniforms;
     m.uDepth.value = depth;
     m.uDivide.value = this.divide;
@@ -466,6 +467,13 @@ ${MARCH}`,
     const k = frameIndex % (this.divide * this.divide);
     m.uPick.value.set(k % this.divide, Math.floor(k / this.divide));
     draw(this.renderer, this.march, this.half);
+    // Keep the inverse of the march's sample grid with the distance image.
+    // From unjittered UV, add jitter in render pixels, subtract the chosen
+    // pixel centre and address the centre of its block, including any padding.
+    const dx = 1 / (this.divide * this.half.width), dy = 1 / (this.divide * this.half.height);
+    const pick = m.uPick.value, centre = (this.divide - 1) * 0.5;
+    this.distanceGrid.set(this.full.x * dx, this.full.y * dy,
+      (jitter.x - pick.x + centre) * dx, (jitter.y - pick.y + centre) * dy);
     const c = this.compose.uniforms;
     c.uColour.value = colour;
     c.uDepth.value = depth;
