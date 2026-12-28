@@ -56,6 +56,26 @@ test('cloud tracking uses camera motion relative to the wind and pauses across a
   assert.equal(uBlend.value, 1, 'a cut must discard the previous view');
 });
 
+test('temporal filtering follows the banking wing instead of smearing it across the hillside', () => {
+  const post = new Post(renderer());
+  post.resize(64, 32);
+  const camera = new THREE.Vector3(5, 720, -1000);
+  const wing = new THREE.Matrix4().makeTranslation(5, 710, -1020);
+  const draw = () => post.run({
+    camera, tracked: wing, viewProj: new THREE.Matrix4(), cloudDrift: new THREE.Vector2(),
+    size: new THREE.Vector2(64, 32), jitter: new THREE.Vector2(), time: 0, dt: 1 / 60, night: 0, dusk: 0, low: 0, murk: 0,
+  });
+  draw();
+  // Move together one metre east and bank 90°. A point 4 m to the right
+  // of the seat now lies 4 m below it. Recover its previous pixel.
+  camera.x++;
+  wing.makeRotationZ(-Math.PI / 2).setPosition(6, 710, -1020);
+  draw();
+  const point = new THREE.Vector3(0, -14, -20);
+  point.applyMatrix4(post.temporal.uniforms.uTrackedToPrevious.value);
+  assert.ok(point.distanceTo(new THREE.Vector3(4, -10, -20)) < 1e-6);
+});
+
 test('a steady sky reuses its table, but time, height and haze each refresh it', async () => {
   const gpu = renderer();
   const sky = new Sky(gpu, new Ephemeris(-36.7, 147));

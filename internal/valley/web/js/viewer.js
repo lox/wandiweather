@@ -8,6 +8,7 @@ import { Ground } from './ground.js';
 import { Terrain } from './terrain.js';
 import { Trees } from './trees.js';
 import { Air } from './air.js';
+import { Thermals } from './thermals.js';
 import { Built } from './built.js';
 import { Stones } from './stones.js';
 import { Current } from './current.js';
@@ -115,6 +116,7 @@ export class Viewer {
     const eye = this.camera.position;
     const [, { map }, shapes, { places }] = await Promise.all([this.ground.load(this.pixels.ground), this.ask('ground'), this.ask('trees', { leafSize: this.pixels.leaves }), this.ask('features')]);
     this.places = places;
+    this.thermals = new Thermals(this.dem, manifest.cover, map);
     this.ground.setMap(map);
     tell(0.5);
     this.setSeason(this.time);
@@ -340,7 +342,7 @@ export class Viewer {
 
   updateCamera() {
     const { camera } = this;
-    camera.rotation.set(this.pitch, -this.yaw, 0, 'YXZ');
+    camera.rotation.set(this.pitch, -this.yaw, this.roll ?? 0, 'YXZ');
     this.clearance = Math.max(0, camera.position.y - this.dem.at(camera.position.x, camera.position.z));
     if (!this.reversed) camera.near = clamp(this.clearance * 0.05, 0.15, 5);
     camera.updateProjectionMatrix();
@@ -388,7 +390,7 @@ export class Viewer {
     this.blow(dt);
     this.updateCamera();
     this.updateLight();
-    this.air.castShadows(this.camera.position);
+    this.air.castShadows(this.camera.position, dt);
     this.ground.shared.uClearance.value = this.clearance;
     this.ground.paint.update(camera.position);
     if (this.clearance < 30) this.ground.paint.readLift(camera.position.x, camera.position.z);
@@ -404,6 +406,7 @@ export class Viewer {
     const seen = this.air.run(this.buffer.texture, this.buffer.depthTexture, this.frameIndex, this.jitter);
     this.post.run({
       colour: seen, depth: this.buffer.depthTexture, size: this.size, jitter: this.jitter, viewProj: this.viewProj, camera: camera.position,
+      tracked: this.tracked?.visible ? this.tracked.matrixWorld : null,
       cloudDrift: this.air.cloud.uCloudDrift.value, time: this.time, dt, night: this.sky.night, dusk: this.sky.dusk,
       low: smoothstep(8, -1, this.sky.sun.altitude), murk: frame.uCloudy.value * smoothstep(25, 3, this.sky.sun.altitude),
       overlay: this.rain.rate > 0.02 && ((into) => this.rain.draw(renderer, into, this.buffer.depthTexture, this.post.height / (2 * Math.tan((camera.fov * Math.PI) / 360)))),

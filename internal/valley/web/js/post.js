@@ -6,7 +6,7 @@ import { lerp } from './maths.js';
 
 const TEMPORAL = /* glsl */ `
 uniform sampler2D uColour, uDepth, uHistory;
-uniform mat4 uInvViewProj, uToPrevious;
+uniform mat4 uInvViewProj, uToPrevious, uTrackedToPrevious;
 uniform vec3 uMoved; // camera movement since the last frame
 uniform vec3 uCloudMoved; // camera movement relative to the clouds
 uniform bool uTrackClouds;
@@ -36,7 +36,7 @@ void main() {
   vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0);
   float total = 0.0, best = 0.0, stored = uFarZ;
   float parallax = 0.0;
-  bool distant = true;
+  bool distant = true, tracked = false, soaring = false;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec2 q = clamp(centre + ivec2(x, y), ivec2(0), top);
     vec4 sample_ = texelFetch(uColour, q, 0);
@@ -49,7 +49,11 @@ void main() {
     m1 += c; m2 += c * c;
     // The nearest depth is furthest from the far plane in either depth mode.
     float z = texelFetch(uDepth, q, 0).r;
-    if (abs(z - uFarZ) > abs(stored - uFarZ)) stored = z;
+    if (abs(z - uFarZ) > abs(stored - uFarZ)) {
+      stored = z;
+      soaring = sample_.a < -3.5;
+      tracked = !soaring && sample_.a < -2.5;
+    }
   }
   vec3 now = sum / total;
   m1 /= 9.0;
@@ -62,6 +66,7 @@ void main() {
   vec3 previous = p.xyz / p.w + uMoved;
   if (sky && cloud > 0.0 && uTrackClouds) previous = normalize(p.xyz) + uCloudMoved * (0.001 * parallax / total);
   vec4 q = uToPrevious * vec4(previous, 1.0);
+  if (tracked) q = uTrackedToPrevious * vec4(p.xyz / p.w, 1.0);
   vec2 was = q.xy / q.w * 0.5 + 0.5;
   bool lost = uBlend >= 1.0 || q.w <= 0.0 || any(lessThan(was, vec2(0.0))) || any(greaterThan(was, vec2(1.0)));
   if (lost) { o = vec4(unsquash(max(toRgb(now), 0.0)), cloud); return; }
@@ -92,6 +97,9 @@ void main() {
   float k = (0.05 + 0.10 * smoothstep(0.5, 12.0, speed)) * mix(0.35, 1.0, best);
   // After a cut, average the samples so the first noisy ray doesn't dominate.
   if (cloud > 0.0 || receiver) k = max(k, uBlend);
+  // Birds and other wings move independently of both terrain and pilot.
+  // Prefer this frame so a thin canopy stays visible against the sky.
+  if (soaring) k = max(k, 0.7);
   o = vec4(unsquash(max(toRgb(mix(old, now, k)), 0.0)), cloud);
 }`;
 
@@ -180,6 +188,7 @@ export class Post {
   constructor(renderer) {
     this.renderer = renderer;
     this.previous = new THREE.Matrix4();
+    this.lastTracked = new THREE.Matrix4();
     this.lastCamera = vec3();
     this.lastDrift = vec2();
     this.lastTime = null;
@@ -187,7 +196,7 @@ export class Post {
     this.temporal = pass({
       fragment: TEMPORAL,
       uniforms: {
-        ...pick('uDepthParams', 'uFarZ'), uInvViewProj: uniform(new THREE.Matrix4()),
+        ...pick('uDepthParams', 'uFarZ'), uInvViewProj: uniform(new THREE.Matrix4()), uTrackedToPrevious: uniform(new THREE.Matrix4()),
         uColour: uniform(null), uDepth: uniform(null), uHistory: uniform(null), uToPrevious: uniform(new THREE.Matrix4()), uMoved: uniform(vec3()),
         uCloudMoved: uniform(vec3()), uTrackClouds: uniform(false),
         uJitter: uniform(vec2()), uSize: uniform(vec2()), uOutput: uniform(vec2()), uBlend: uniform(0),
@@ -214,7 +223,7 @@ export class Post {
     this.reset = true;
   }
 
-  run({ colour, depth, size, jitter, viewProj, camera, cloudDrift, time, night, dusk, low, murk, dt, overlay }) {
+  run({ colour, depth, size, jitter, viewProj, camera, tracked, cloudDrift, time, night, dusk, low, murk, dt, overlay }) {
     const { renderer } = this;
     const [into, from] = this.history;
     const t = this.temporal.uniforms;
@@ -225,6 +234,12 @@ export class Post {
     // need the camera jitter, which the temporal filter applies separately.
     t.uInvViewProj.value.copy(viewProj).invert();
     t.uToPrevious.value.copy(this.previous);
+    if (tracked) {
+      // Current camera-relative point -> point on the wing -> previous clip.
+      const relative = t.uTrackedToPrevious.value.makeTranslation(-camera.x, -camera.y, -camera.z).multiply(tracked);
+      relative.invert().premultiply(this.lastTracked);
+      this.lastTracked.makeTranslation(-camera.x, -camera.y, -camera.z).multiply(tracked).premultiply(viewProj);
+    }
     t.uMoved.value.copy(camera).sub(this.lastCamera);
     t.uCloudMoved.value.set(this.lastDrift.x - cloudDrift.x, 0, this.lastDrift.y - cloudDrift.y).add(t.uMoved.value);
     // Scrubbing and playing the day can replace the sky in one frame.

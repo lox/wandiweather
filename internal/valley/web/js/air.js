@@ -1,7 +1,7 @@
 // Everything between the eye and the hills: haze with the ridges' shadows in it,
 // valley fog, clouds and rain. Marched at reduced size, then laid over the scene.
 import { THREE, dataTexture, draw, pass, target, uniform, vec2, vec3, vec4 } from './gpu.js';
-import { clamp, smoothstep } from './maths.js';
+import { clamp, lerp, smoothstep } from './maths.js';
 import { DEPTH_GLSL, EARTH_RADIUS, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { ATMOSPHERE_GLSL } from './sky.js';
 import { CANOPY_GLSL, CLOUD_SUN_GLSL } from './shadows.js';
@@ -354,8 +354,8 @@ void main() {
   }
   // Clouds can hang in front of distant hills. Only exclude the same
   // foreground as the fallback above, where parallax belongs to the surface.
-  // Mark contact receivers separately for temporal filtering in post.js.
-  float nearTag = receiver ? -2.0 : -1.0;
+  // Mark moving geometry and contact receivers separately for post.js.
+  float nearTag = surface.a > 2.5 ? -4.0 : surface.a > 1.5 ? -3.0 : receiver ? -2.0 : -1.0;
   o = vec4(max(c * air.a + air.rgb, 0.0), reach < 2000.0 ? nearTag : parallax / total);
 }`;
 
@@ -376,6 +376,7 @@ export class Air {
     fill.dispose();
 
     this.cloud = { uCloudNoise: uniform(t), uCloud: uniform(vec4(1, 2000, 800, 1)), uCloudDrift: uniform(vec4(0, 0, 0.03, 0)), uDirect: uniform(1) };
+    this.shadeAge = 1; // read the first sheet immediately
     this.shadeMap = target(SHADE.size, SHADE.size, { type: THREE.UnsignedByteType });
     this.shared = shared; // uCloudShade and uCloudSheet, which every lit material holds
     shared.uCloudShade.value = this.shadeMap.texture;
@@ -425,7 +426,13 @@ ${MARCH}`,
   // measured from the noise itself.
   setWeather({ cover, base, thick, heap, density, high, fog, fogDepth, fogTop, creekMist, rain, sunbeams = true }) {
     this.march.uniforms.uSunbeams.value = sunbeams;
-    this.cloud.uCloud.value.set(cover < 0.02 ? 1 : threshold(cover, heap), base, thick, heap);
+    // Don't carry a different sky into practice or a new time of day.
+    const layer = this.cloud.uCloud.value;
+    if (!heap || Math.abs(layer.y - base) > 150 || Math.abs(layer.w - heap) > 0.2) {
+      this.groundShade = null;
+      this.shadeAge = Infinity; // invalidate a pending read too
+    }
+    layer.set(cover < 0.02 ? 1 : threshold(cover, heap), base, thick, heap);
     this.cloud.uCloudDrift.value.z = density;
     this.cloud.uCloudDrift.value.w = high;
     // Even thin ice cloud dims the beam. Close the last gaps in a full deck.
@@ -447,7 +454,7 @@ ${MARCH}`,
 
   // Centre the sheet where the ray from the eye reaches cloud base. In the
   // evening that can be tens of kilometres away, well outside a map at the eye.
-  castShadows(eye) {
+  castShadows(eye, dt = 1 / 60) {
     const { extent, size } = SHADE;
     const cell = extent / size;
     const sun = this.shade.uniforms.uSunDir.value;
@@ -457,6 +464,41 @@ ${MARCH}`,
     const z = Math.round((eye.z + sun.z * slant) / cell) * cell - extent / 2;
     this.shared.uCloudSheet.value.set(x, z, 1 / extent, base);
     draw(this.renderer, this.shade, this.shadeMap);
+
+    // Heating changes slowly. Keep the last complete sheet while the next
+    // comes back from the GPU, along with the projection that produced it.
+    if (!this.cloud.uCloud.value.w) return;
+    this.shadeAge += dt;
+    if (this.shadeAge > 2) this.groundShade = null;
+    if (this.shadeAge < 1 || this.readingShade || !this.renderer.readRenderTargetPixelsAsync) return;
+    this.shadeAge = 0;
+    const values = this.spareShade ?? new Uint8Array(size * size * 4);
+    const snapshot = { x, z, base, sun: sun.clone(), drift: this.cloud.uCloudDrift.value.clone(), values };
+    this.readingShade = this.renderer.readRenderTargetPixelsAsync(this.shadeMap, 0, 0, size, size, values).then(() => {
+      this.spareShade = this.groundShade?.values;
+      this.groundShade = this.shadeAge > 2 ? null : snapshot;
+    }).catch((error) => {
+      this.groundShade = null;
+      console.warn('Could not read cloud shadows for ground heating, retrying next second', error);
+    }).finally(() => { this.readingShade = null; });
+  }
+
+  // As in CLOUD_SUN_GLSL, with the clouds carried by the wind between reads.
+  cloudSun(x, y, z) {
+    if (!this.groundShade) return 1;
+    const { x: left, z: top, base, sun, drift, values } = this.groundShade;
+    const { size, extent } = SHADE;
+    const now = this.cloud.uCloudDrift.value;
+    const slant = Math.max(base - y, 0) / Math.max(sun.y, 0.05);
+    const u = (x + sun.x * slant - left - (now.x - drift.x)) / extent;
+    const v = (z + sun.z * slant - top - (now.y - drift.y)) / extent;
+    if (Math.min(u, v) < 0 || Math.max(u, v) > 1) return 1;
+    const a = clamp(u * size - 0.5, 0, size - 1);
+    const b = clamp(v * size - 0.5, 0, size - 1);
+    const i = Math.floor(a), j = Math.floor(b);
+    const at = (col, row) => values[(row * size + col) * 4];
+    const right = Math.ceil(a), bottom = Math.ceil(b);
+    return lerp(lerp(at(i, j), at(right, j), a - i), lerp(at(i, bottom), at(right, bottom), a - i), b - j) / 255;
   }
 
   run(colour, depth, frameIndex, jitter = { x: 0, y: 0 }) {

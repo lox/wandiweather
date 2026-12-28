@@ -13,6 +13,15 @@ function weather({ dewpoint = 11.5, wind_speed = 1, rain_rate = 0, altitude = 6 
   return new Weather({ readings, hours: [], past: [], current: {}, rain_rate }).at(Date.parse(time), altitude);
 }
 
+test('daylight remains distinct from heating under cloud', () => {
+  const time = '2026-04-25T20:00:00Z';
+  const overcast = new Weather({ readings: [], past: [], hours: [{ time, cloud_cover: 100 }], rain_rate: 0 });
+  const noon = overcast.at(Date.parse(time), 40);
+  assert.equal(noon.day, 1);
+  assert.equal(noon.heap, 0);
+  assert.equal(overcast.at(Date.parse(time), -6).day, 0);
+});
+
 function atmosphere() {
   const renderer = { setRenderTarget() {}, render() {} };
   return new Air(renderer, {
@@ -163,4 +172,95 @@ test('air reconstruction tracks the moving sample within each 2×2 or 3×3 block
     }
     assert.equal(phases.size, divide ** 2);
   }
+});
+
+test('ground heating reads the red channel along the same Sun ray and filters like the shadow texture', async () => {
+  const air = atmosphere();
+  const { width: size, texture } = air.shadeMap;
+  assert.equal(texture.format, THREE.RGBAFormat);
+  assert.equal(texture.type, THREE.UnsignedByteType);
+  const base = 1300;
+  air.setWeather({ ...weather(), base });
+  frame.uSunDir.value.set(0.5, 0.01, -0.25);
+  air.renderer.readRenderTargetPixelsAsync = async (map, x, y, w, h, pixels) => {
+    assert.equal(map, air.shadeMap);
+    assert.deepEqual([x, y, w, h], [0, 0, size, size]);
+    assert.ok(pixels instanceof Uint8Array);
+    assert.equal(pixels.length, size * size * 4);
+    const middle = (size / 2 * size + size / 2) * 4;
+    pixels.set([32, 0, 0, 255], middle);
+    pixels[middle + 4] = 96;
+    pixels[middle + size * 4] = 128;
+    pixels[middle + size * 4 + 4] = 144;
+    pixels[0] = 81;
+    return pixels;
+  };
+  assert.equal(air.cloudSun(0, 0, 0), 1);
+  air.castShadows(vec3(0, base, 0), 0.01);
+  await air.readingShade;
+  const sheet = air.shared.uCloudSheet.value;
+  const cell = 1 / (sheet.z * size);
+  // The shader clamps the low Sun's vertical component at 0.05.
+  const x = cell / 2 - 1000, z = cell / 2 + 500;
+  assert.equal(air.cloudSun(x, base - 100, z), 32 / 255);
+  assert.equal(air.cloudSun(cell / 2, base + 500, cell / 2), 32 / 255);
+  assert.equal(air.cloudSun(cell, base, cell), 100 / 255);
+  assert.equal(air.cloudSun(sheet.x, base, sheet.y), 81 / 255);
+  assert.equal(air.cloudSun(sheet.x - 1, base, sheet.y), 1);
+});
+
+test('cloud shadows keep their captured projection, follow drift and limit pending reads', async () => {
+  const air = atmosphere();
+  const reads = [];
+  air.renderer.readRenderTargetPixelsAsync = (...args) => {
+    const read = Promise.withResolvers();
+    reads.push(read);
+    const pixels = args[5];
+    const size = air.shadeMap.width;
+    pixels[(size / 2 * size + size / 2) * 4] = 64 * reads.length;
+    return read.promise;
+  };
+  const eye = vec3(0, 1000, 0);
+  frame.uSunDir.value.set(0, 1, 0);
+  air.castShadows(eye, 0.1);
+  const cell = 1 / (air.shared.uCloudSheet.value.z * air.shadeMap.width);
+  frame.uSunDir.value.set(1, 1, 0);
+  air.castShadows(vec3(400, 800, 100), 0.5);
+  reads[0].resolve();
+  await air.readingShade;
+  assert.equal(air.cloudSun(cell / 2, 0, cell / 2), 64 / 255);
+  air.cloud.uCloudDrift.value.set(200, -75, 0, 0);
+  const sample = () => air.cloudSun(200 + cell / 2, 0, -75 + cell / 2);
+  assert.equal(sample(), 64 / 255);
+  air.castShadows(eye, 0.25);
+  assert.equal(reads.length, 1);
+  air.castShadows(eye, 0.25);
+  air.castShadows(eye, 1);
+  assert.equal(reads.length, 2);
+  assert.equal(sample(), 64 / 255);
+  reads[1].resolve();
+  await air.readingShade;
+  assert.equal(sample(), 0);
+});
+
+test('switching skies discards old shadows, including a read still in flight', async () => {
+  const air = atmosphere();
+  const eye = vec3(0, 500, 0);
+  frame.uSunDir.value.set(0, 1, 0);
+  const sky = weather({ altitude: 45 });
+  air.setWeather({ ...sky, heap: 1, cover: 0.6 });
+  let reads = 0;
+  air.renderer.readRenderTargetPixelsAsync = async () => { reads++; };
+  air.castShadows(eye, 1);
+  await air.readingShade;
+  assert.equal(air.cloudSun(0, 500, 0), 0);
+  air.castShadows(eye, 1);
+  air.setWeather({ ...sky, heap: 0, cover: 1 });
+  await air.readingShade;
+  air.castShadows(eye, 1);
+  assert.equal(reads, 2, 'skip readback while thermal heating is off');
+  air.setWeather({ ...sky, heap: 1, cover: 0.22 });
+  assert.equal(air.cloudSun(0, 500, 0), 1);
+  air.castShadows(eye, 0.01);
+  assert.equal(reads, 3, 'sample the new sky on its first frame');
 });

@@ -185,7 +185,7 @@ export class Weather {
       held: read && this.due.rain.at(ms) == null, // on the last reading, for want of a forecast
       base: GROUND + lerp(settled, falling ? Math.min(rising, 900) : rising, day),
       thick: 420 + 420 * heap + 900 * clamp(gloom) * (1 - heap),
-      heap,
+      day, heap,
       density: 0.028 + 0.012 * clamp(gloom),
       high: Math.min(1, veil),
       fog: 0.007 * Math.max(fog, scud),
