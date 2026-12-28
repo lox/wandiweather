@@ -30,6 +30,59 @@ func setupTestStore(t *testing.T) *Store {
 	return store
 }
 
+func TestActiveAlertsUseElapsedTimeAcrossZones(t *testing.T) {
+	s := setupTestStore(t)
+	now := time.Now()
+	eucla, err := time.LoadLocation("Australia/Eucla") // Numeric zone name: +0845 +0845.
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A UTC poller parsing VicEmergency's +11:00 timestamps gets an unnamed zone.
+	issued := now.Add(-time.Hour).In(time.FixedZone("", 11*3600))
+	updated := issued.Add(15 * time.Minute)
+	for id, seen := range map[string]time.Time{
+		"fresh":         now.Add(-29 * time.Minute).In(time.FixedZone("PST", -8*3600)),
+		"expired":       now.Add(-31 * time.Minute).In(s.loc),
+		"eucla-fresh":   now.Add(-29 * time.Minute).In(eucla),
+		"eucla-expired": now.Add(-31 * time.Minute).In(eucla),
+	} {
+		a := emergency.Alert{ID: id, Severity: emergency.SeverityWarning}
+		if id == "fresh" || id == "expired" {
+			a.Created, a.Updated = issued, updated
+		}
+		if err := s.UpsertAlert(a, seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alerts, err := s.GetActiveAlerts(30 * time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, a := range alerts {
+		got[a.ID] = true
+		if a.ID == "fresh" && (!a.Created.Equal(issued) || !a.Updated.Equal(updated)) {
+			t.Fatalf("bulletin timestamps changed: %v, %v", a.Created, a.Updated)
+		}
+	}
+	if len(alerts) != 2 || !got["fresh"] || !got["eucla-fresh"] {
+		t.Fatalf("want only fresh warnings, got %v", got)
+	}
+}
+
+func TestAlertSightingSurvivesMelbourneRollback(t *testing.T) {
+	s := setupTestStore(t)
+	now := time.Date(2026, time.January, 10, 19, 0, 0, 0, s.loc)
+	if err := s.UpsertAlert(emergency.Alert{ID: "wind"}, now.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// The previous release compares wall-clock text in the poller's zone.
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM emergency_alerts WHERE last_seen_at > ?`, now.Add(-30*time.Minute)).Scan(&id); err != nil {
+		t.Fatalf("previous reader lost fresh warning: %v", err)
+	}
+}
+
 func TestActiveAlertsKeepLatestBOMBulletin(t *testing.T) {
 	s := setupTestStore(t)
 	now := time.Now().UTC()
