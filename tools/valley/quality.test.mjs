@@ -55,6 +55,36 @@ test('choosing Auto samples real frames without synchronous draws or readbacks',
   assert.ok(viewer.scale > initial);
 });
 
+test('Auto can reach Full at a steady 48 Hz and still notices missed refreshes', (t) => {
+  const { quality, viewer, frames } = scene(t);
+  quality.start();
+  const tick = 1000 / 48;
+  frames(48 * 30, 20.8, 20.9, 20.8);
+  assert.equal(viewer.scale, 1);
+  frames(40, tick, tick, 2 * tick);
+  assert.ok(viewer.scale < 1);
+  frames(48 * 12, tick);
+  assert.equal(viewer.scale, 1);
+});
+
+test('Auto remembers the browser cadence when every other refresh is missed from the first draw', (t) => {
+  const { quality, viewer, frames } = scene(t);
+  const callbacks = [];
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
+  globalThis.requestAnimationFrame = (fn) => callbacks.push(fn);
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'requestAnimationFrame', original);
+    else delete globalThis.requestAnimationFrame;
+  });
+  quality.measureRefresh();
+  for (let i = 0; callbacks.length && i < 40; i++) callbacks.shift()(i * 1000 / 60);
+  quality.start();
+  frames(40, 1000 / 30);
+  assert.equal(viewer.scale, 0.5);
+  frames(60 * 12, 1000 / 60);
+  assert.equal(viewer.scale, 1);
+});
+
 test('Auto reduces the cost of post-processing only below High', (t) => {
   const { quality, viewer } = scene(t);
   for (const tier of [3, 2, 1, 0]) {
