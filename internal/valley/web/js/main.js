@@ -168,6 +168,8 @@ async function boot() {
     }
   };
   const first = refresh();
+  const quality = new Quality(viewer);
+  quality.measureRefresh();
   await viewer.load((share) => { $('progress').value = share; });
   const sound = new ValleySound(viewer);
   document.addEventListener('visibilitychange', () => sound.visibility(document.hidden));
@@ -180,7 +182,6 @@ async function boot() {
   const soaring = new Soaring(explorer);
   const vario = new Vario();
   let varioEnabled = false;
-  const quality = new Quality(viewer);
   viewer.stand(...start);
   explorer.mode = linked?.mode ?? 'fly';
 

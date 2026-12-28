@@ -324,10 +324,19 @@ function localWaves(mesh, data, bar, index) {
   mesh.refine = (reaches) => {
     // Restore the old window and mask only the new triangles. Keep the
     // worker's index intact for the other consumers of the mapped banks.
-    if (!last.length && !reaches.length) return;
-    for (const i of last) far.array.set(index.subarray(i, i + 6), i);
-    for (const i of reaches) far.array.fill(0, i, i + 6);
-    far.needsUpdate = true;
+    if (last.length === reaches.length && last.every((i, k) => i === reaches[k])) return;
+    const before = new Set(last), after = new Set(reaches);
+    for (const i of last) {
+      if (after.has(i)) continue;
+      far.array.set(index.subarray(i, i + 6), i);
+      far.addUpdateRange(i, 6);
+    }
+    for (const i of reaches) {
+      if (before.has(i)) continue;
+      far.array.fill(0, i, i + 6);
+      far.addUpdateRange(i, 6);
+    }
+    if (far.updateRanges.length) far.needsUpdate = true;
     last = reaches;
     fine.visible = reaches.length > 0;
     if (!fine.visible) return;
@@ -351,6 +360,8 @@ function localWaves(mesh, data, bar, index) {
       }
     }
     fine.geometry.instanceCount = count;
+    buffer.clearUpdateRanges();
+    buffer.addUpdateRange(0, k);
     buffer.needsUpdate = true;
   };
 }

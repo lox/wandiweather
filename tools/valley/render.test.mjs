@@ -1,20 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { GroundLight } from '../../internal/valley/web/js/bounce.js';
+import { Built } from '../../internal/valley/web/js/built.js';
 import { Ephemeris } from '../../internal/valley/web/js/ephemeris.js';
 import { Ground } from '../../internal/valley/web/js/ground.js';
 import { THREE } from '../../internal/valley/web/js/gpu.js';
 import { Meadow } from '../../internal/valley/web/js/meadow.js';
 import { Post } from '../../internal/valley/web/js/post.js';
+import { indexRibbons } from '../../internal/valley/web/js/ribbons.js';
 import { Sky } from '../../internal/valley/web/js/sky.js';
 import { Stones } from '../../internal/valley/web/js/stones.js';
 import { Terrain } from '../../internal/valley/web/js/terrain.js';
 import { Trees } from '../../internal/valley/web/js/trees.js';
+import { Viewer } from '../../internal/valley/web/js/viewer.js';
 import { waterMesh } from '../../internal/valley/web/js/water.js';
 
 function ground(gpu) {
   return new Ground(gpu, { mesh: Terrain.prototype.mesh }, { cover: { width: 1, height: 1 }, textures: { ground: { means: [] } } });
 }
+
+test('Auto bounds temporal filtering on large displays without resizing the final image', () => {
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    renderer: { setPixelRatio() {}, setSize() {} }, camera: {}, air: { resize() {} },
+    post: new Post(renderer()), scale: 1,
+  });
+  viewer.resize(1554, 1023, 2);
+  viewer.setScale(0.5, 0.625);
+  assert.deepEqual(viewer.output, [3108, 2046]);
+  assert.deepEqual(viewer.size.toArray(), [1554, 1023]);
+  assert.deepEqual([viewer.post.width, viewer.post.height], [1943, 1279]);
+  viewer.resize(1920, 1080, 1);
+  assert.deepEqual([viewer.post.width, viewer.post.height], [1920, 1080]);
+  viewer.resize(1920, 1080, 2);
+  assert.deepEqual([viewer.post.width, viewer.post.height], [2400, 1350]);
+  viewer.setScale(0.5);
+  assert.deepEqual([viewer.post.width, viewer.post.height], viewer.output);
+});
 
 // Count work at the renderer boundary without needing a GPU.
 function renderer() {
@@ -188,6 +209,47 @@ test('the last individual trees can hide terrain before it is shaded, with sky d
   assert.ok(terrain.renderOrder < sky.dome.renderOrder);
 });
 
+test('only dry daylight can skip puddles and lamplight, with the same depth and texture inputs', () => {
+  for (const reversedDepthBuffer of [true, false]) {
+    const land = ground({ capabilities: { reversedDepthBuffer } });
+    const surface = land.mesh({}, 32);
+    const wet = surface.material;
+    land.selectMaterial(0, 0.001);
+    const dry = surface.material;
+    assert.equal(dry.defines.DRY_DAY, 1);
+    assert.equal(dry.depthFunc, wet.depthFunc);
+    assert.equal(dry.uniforms, wet.uniforms);
+    assert.equal(dry.vertexShader, wet.vertexShader);
+    land.selectMaterial(0.00001, 0);
+    assert.equal(surface.material, wet);
+    land.selectMaterial(0, 0);
+    assert.equal(surface.material, dry);
+    land.selectMaterial(0, 0.0021);
+    assert.equal(surface.material, wet);
+  }
+});
+
+test('the shadow atlas only needs depth writes for trees, bank plants and buildings', () => {
+  const trees = new Trees();
+  const lod = { attributes: { bend: new THREE.BufferAttribute(new Uint8Array(12), 4, true) }, index: new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1) };
+  trees.shapes = [{ height: 15, lods: [lod, lod] }];
+  trees.materials(ground(renderer()).shared);
+  const meadow = new Meadow({}, null, null);
+  const pos = new Float32Array([0, 0, 0, 1, 1, 1, 2, 2, 0]);
+  const solid = { position: pos, uv: pos, normal: pos, tint: pos, info: pos, index: lod.index.array };
+  const built = new Built({ solids: [solid], tiles: [], cables: [] }, null, {});
+  const casters = [trees.cardCaster];
+  for (const group of [trees.casters, meadow.casters, built.casters]) {
+    group.traverse(o => { if (o.material) casters.push(o.material); });
+  }
+  assert.equal(casters.length, 5);
+  for (const material of casters) {
+    assert.ok(material.depthWrite);
+    assert.equal(material.colorWrite, false);
+  }
+  assert.ok(trees.cardMaterial.colorWrite && meadow.plants.mesh.material.colorWrite && built.blocks[0].mesh.material.colorWrite);
+});
+
 test('terrain leaves an already drawn surface visible when both have exactly the same depth', () => {
   const terrain = ground(renderer()).mesh({}, 32);
   assert.ok(terrain.material.depthTest);
@@ -289,4 +351,100 @@ test('water can reveal the real bed and submerged rocks in both depth convention
     assert.equal(river.material.blending, THREE.CustomBlending);
     assert.equal(river.material.blendDst, THREE.OneMinusSrcAlphaFactor);
   }
+});
+
+test('the same viewpoint uses the same road detail on arrival from either direction', () => {
+  for (const extent of [128, 512, 2048, 8192]) {
+    const at = (start) => {
+      const { paint } = ground(renderer());
+      paint.update({ x: start, z: -start });
+      paint.update({ x: extent * 7 / 128, z: -extent * 7 / 128 });
+      return paint.shared.uPaintWindow.value;
+    };
+    assert.deepEqual(at(0), at(extent / 16));
+  }
+});
+
+test('small movements within a grid cell reuse the painted roads', () => {
+  const gpu = renderer();
+  const { paint } = ground(gpu);
+  const fly = (x) => paint.update({ x, z: 0 });
+  fly(0);
+  assert.equal(gpu.draws, 4);
+  for (let i = 0; i < 60; i++) fly(i % 2 ? -3.9 : 3.9);
+  assert.equal(gpu.draws, 4);
+  fly(8);
+  assert.equal(gpu.draws, 5, 'only the 128 m tile needs recentering');
+  fly(4000);
+  assert.equal(gpu.draws, 9, 'a cut refreshes every level immediately');
+});
+
+test('small steps reuse the road patch and leave room for bilinear foot samples', async () => {
+  const gpu = renderer();
+  const { paint } = ground(gpu);
+  for (let i = 0; i <= 6; i++) {
+    const x = i / 8;
+    paint.update({ x, z: 0 });
+    paint.readLift(x, 0);
+    await new Promise(setImmediate);
+    assert.equal(paint.waterDepth(x + 0.4, 0), 0);
+  }
+  assert.equal(gpu.reads, 1);
+  paint.readLift(1, 0);
+  assert.equal(gpu.reads, 2, 'start the next read before walking off the patch');
+});
+
+test('tree shadows submit all wood and only the leaves that can cast at full foliage', () => {
+  const trees = new Trees();
+  // The low half of the bend byte is wood. The high half orders leaf
+  // sprays by when they fall. Even in summer only the first 70% cast.
+  const bend = new Uint8Array(12 * 4);
+  for (const [i, card] of [0, 127, 150, 245].entries()) {
+    for (let j = 0; j < 3; j++) bend[(i * 3 + j) * 4 + 2] = card;
+  }
+  const lod = {
+    attributes: { bend: new THREE.BufferAttribute(bend, 4, true) },
+    index: new THREE.BufferAttribute(Uint16Array.from({ length: 12 }, (_, i) => i), 1),
+  };
+  trees.shapes = [{ height: 12, lods: [lod, lod] }];
+  trees.materials(ground(renderer()).shared);
+  const { light, cast } = trees.near[0];
+  assert.deepEqual([...cast.parts[0].index.array], [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(light.parts[0].index.count, 12, 'the visible canopy is untouched');
+});
+
+test('a moving paint window keeps crossing roads and their layer order without submitting the whole valley', () => {
+  const gpu = renderer();
+  const { paint } = ground(gpu);
+  const data = [], index = [];
+  const road = (x, z, width) => {
+    const k = data.length / 7;
+    for (const u of [x, x + width]) for (const v of [z, z + 1]) data.push(u, v, 400, 0, 1, 0, 0);
+    index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+  };
+  for (let i = 0; i < 800; i++) road(1000 + i, 0, 2);
+  road(-160, 1, 320); // both ends outside the small window
+  road(10, 1, 15);
+  for (let i = 0; i < 800; i++) road(1000 + i, 0, 2);
+  road(-10, 1, 15); // final partial block
+  paint.add(indexRibbons(Float32Array.from(data)));
+  const uploaded = paint.scene.children[0].geometry.index;
+  const snapshots = [];
+  gpu.render = scene => {
+    const g = scene.children[0].geometry;
+    assert.equal(g.index, uploaded);
+    assert.equal(g.index.version, 0, 'moving the window should not upload any new indices');
+    const { start, count } = g.drawRange;
+    snapshots.push([...g.index.array.slice(start, start + count)]);
+  };
+  paint.update({ x: 0, z: 0 });
+  assert.ok(snapshots[0].length < index.length / 4);
+  const visible = new Set([...index.slice(4800, 4812), ...index.slice(-6)]);
+  assert.deepEqual(snapshots[0].filter(i => visible.has(i)), index.filter(i => visible.has(i)));
+  assert.deepEqual(snapshots[3], index);
+  paint.update({ x: 1500, z: 0 });
+  assert.ok(snapshots[4].includes(500 * 4));
+  assert.ok(!snapshots[4].includes(800 * 4));
+  paint.update({ x: -4096, z: 0 });
+  assert.deepEqual(snapshots[8], [], 'no geometry near the camera');
 });

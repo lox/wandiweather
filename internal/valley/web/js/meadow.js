@@ -10,7 +10,7 @@ import { Litter } from './litter.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 import { LEAF_LIGHT_GLSL, WIND_GLSL } from './trees.js';
 
-const STRIP = 16; // cells drawn together in a row, preserving the original draw order
+const STRIP = 4; // short runs keep fewer off-screen cells attached to visible ones
 
 // Cover classes: 1 grass, 2 garden, 3 orchard, 4 vineyard, 5 soil, 6 clearfell, 7 pine,
 // 8 dry forest, 9 damp forest, 10 riparian, 11 exotic, 12 shrub, 13 water, 14 built.
@@ -18,7 +18,7 @@ const SPOT_GLSL = /* glsl */ `${ROOT_GLSL}
 in float stripStart;
 uniform sampler2D uGroundMap, uAlbedo, uNormalCore;
 uniform int uCount; uniform float uCell, uReach;
-struct Spot { vec3 at; vec3 r; vec3 tone; vec3 up; int kind; float canopy; float eye; float fade; };
+struct Spot { vec3 at; vec2 uv; vec3 r; vec3 tone; vec3 up; int kind; float canopy; float eye; float fade; };
 // Unlike the jittered sample for breaking up cell edges, keep substantial
 // new growth and fallen trunks strictly on wooded ground.
 bool wooded(vec2 xz) {
@@ -45,18 +45,26 @@ bool spot(out Spot s) {
   #endif
   vec4 m = texelFetch(uGroundMap, ivec2(uv * vec2(1024.0, 1792.0) + (vec2(hash2(cell + 77), hash2(cell + 131)) - 0.5) * 0.9), 0) * 255.0;
   s.kind = int(m.r + 0.5); s.canopy = m.b / 255.0;
-  float h = demHeight(xz), texel; vec2 p = paintUv(xz, texel);
+  s.at = vec3(xz.x, 0.0, xz.y);
+  s.uv = uv;
+  return true;
+}
+// Test the cover, density and size of a plant before sampling sixteen
+// elevation texels for every vertex of every potential stem.
+bool placeSpot(inout Spot s) {
+  float texel, lift = 0.0;
+  vec2 p = paintUv(s.at.xz, texel);
   if (p.x >= 0.0) {
     vec4 k = textureLod(uPaintKind, p, 0.0), shape = textureLod(uPaintShape, p, 0.0);
     if (k.a > 0.08 + 0.35 * s.r.z * s.r.z || shape.b > 0.02) return false;
-    h += shape.r;
+    lift = shape.r;
   }
-  s.at = vec3(xz.x, h, xz.y);
+  s.at.y = demHeight(s.at.xz) + lift;
   s.eye = distance(s.at, uCamera);
-  vec3 seen = textureLod(uAlbedo, uv, 0.0).rgb;
+  vec3 seen = textureLod(uAlbedo, s.uv, 0.0).rgb;
   s.tone = seen * seen * 0.5;
   s.tone *= min(1.0, 0.075 / dot(s.tone, vec3(0.3, 0.6, 0.1))); // where the ground is bare, it is no guide to how bright grass is
-  vec2 n = textureLod(uNormalCore, uv, 0.0).rg;
+  vec2 n = textureLod(uNormalCore, s.uv, 0.0).rg;
   s.up = vec3(n.x, sqrt(max(0.05, 1.0 - dot(n, n))), n.y);
   return true;
 }
@@ -97,7 +105,7 @@ void main() {
   // Blades thin out one by one towards the edge of their layer.
   float sward = swardHeight(s.kind, s.at.xz, s.canopy), edge = uReach * (0.5 + 0.5 * fract(blade.w * 13.0 + s.r.y));
   float tall = sward * (0.55 + 0.75 * blade.w) * smoothstep(edge, edge * 0.8, distance(s.at.xz, uCamera.xz));
-  if (tall < 0.012) return;
+  if (tall < 0.012 || !placeSpot(s)) return;
   float a = (blade.z + s.r.z) * 6.2832, t = position.y, dry = fract(blade.w * 17.0 + s.r.x * 5.0);
   // Where stock have not grazed it down, some has run up to seed over summer.
   bool seed = fract(blade.w * 29.0 + s.r.z * 13.0) > 1.0 - 0.02 * uLeaf.x && sward > 0.17 && s.kind != 2;
@@ -297,7 +305,7 @@ void main() {
   float tall = swardHeight(s.kind, s.at.xz, s.canopy);
   // Clumps of taller, tougher grass stand above the sward.
   float rank_ = smoothstep(0.5, 0.95, s.r.z);
-  if (s.kind == 2 || tall < 0.06) return;
+  if (s.kind == 2 || tall < 0.06 || !placeSpot(s)) return;
   float steep = (uCamera.y - s.at.y) / s.eye; // from above, crossed cards would show as an X
   tall = (tall * 1.05 + 0.09 * rank_) * (0.7 + 0.6 * s.r.y) * s.fade * smoothstep(uInner, uInner * 1.5, s.eye + 6.0 * rank_) * smoothstep(0.5, 0.25, steep);
   if (tall < 0.03) return;
@@ -330,7 +338,7 @@ void main() {
   float scrub = s.kind < 8 ? 0.0 : smoothstep(0.36, 0.79, valueNoise(s.at.xz * 0.19 - 81.0)) * (damp ? 0.88 : 0.51);
   if (s.r.z >= max(1.25 * bed, scrub) || !wooded(s.at.xz)) return;
   s.fade *= 1.0 - smoothstep(0.43 + 0.39 * s.r.x, 0.99, rootCover(s.at.xz).r);
-  if (s.fade <= 0.0) return;
+  if (s.fade <= 0.0 || !placeSpot(s)) return;
   bool bush = scrub > 0.1 + 0.71 * bed && s.r.z < scrub;
   // Each frond stands on its own stalk, rises, and lies over towards the light.
   float k = position.z, own = fract(s.r.x * 9.0 + k * 0.618), a = (k + 0.7 * own) / 6.0 * 6.2832 + s.r.y * 6.0, t = position.y;
@@ -380,7 +388,7 @@ void main() {
   // Keep the twigs and branches in place. The largest pieces now grow
   // separately, so the detail on a log never costs a vertex on a twig.
   float share = fallenWood(s.kind);
-  if (s.r.z > share || s.r.z <= 0.02 * share) return;
+  if (s.r.z > share || s.r.z <= 0.02 * share || !placeSpot(s)) return;
   float own = hash2(ivec2(floor(s.at.xz * 11.0))), branch = step(s.r.z, 0.2 * share);
   float long_ = mix(0.16 + 0.5 * own, 0.7 + 1.6 * own, branch) * 0.5;
   float thick = mix(0.007 + 0.006 * own, 0.018 + 0.026 * own, branch) * smoothstep(0.0, 0.4, s.fade);
@@ -409,7 +417,7 @@ float bow(float t, float phase) { return (sin(t * 2.4 + phase) - sin(phase)) * 0
 void main() {
   gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
   Spot s;
-  if (!spot(s) || s.r.z >= fallenWood(s.kind)) return;
+  if (!spot(s) || s.r.z >= fallenWood(s.kind) || !placeSpot(s)) return;
   float k = position.z, own = hash2(ivec2(floor(s.at.xz * 11.0)));
   float damp = s.kind == 9 || s.kind == 10 ? 1.0 : 0.22 * s.canopy;
   float age = fract(own * 43.0), fade = s.fade * (1.0 - smoothstep(14.0, 20.0, abs(s.at.y - uCamera.y)));
@@ -510,8 +518,27 @@ void main() {
   o = contactLight(sky + direct, sky, direct);
 }`;
 
+// Keep one bit per cover cell after the ground texture leaves the CPU.
+// The shader still decides which individual plants can grow.
+function woodland({ map, width, height, x0, y1, cell }) {
+  const bits = new Uint8Array(Math.ceil(width * height / 8));
+  for (let i = 0; i < width * height; i++) {
+    const kind = map[i * 4];
+    if (kind >= 6 && kind <= 12) bits[i >> 3] |= 1 << (i & 7);
+  }
+  return (x, z, rx, rz) => {
+    const left = Math.max(0, Math.floor((x - rx - x0) / cell)), right = Math.min(width - 1, Math.floor((x + rx - x0) / cell));
+    const top = Math.max(0, Math.floor((z - rz + y1) / cell)), bottom = Math.min(height - 1, Math.floor((z + rz + y1) / cell));
+    for (let j = top; j <= bottom; j++) {
+      for (let i = j * width + left; i <= j * width + right; i++) if (bits[i >> 3] & (1 << (i & 7))) return true;
+    }
+    return false;
+  };
+}
+
 export class Meadow {
-  constructor(shared, water, terrain) {
+  constructor(shared, water, terrain, cover) {
+    this.wooded = cover && woodland(cover);
     this.group = new THREE.Group();
     this.perRadian = uniform(1000);
     const common = { ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWind', 'uGusts', 'uTime', 'uFrame', 'uWet', 'uLeaf', 'uNightLights', 'uLamps'), uPerRadian: this.perRadian };
@@ -573,6 +600,7 @@ export class Meadow {
     this.casters = new THREE.Group();
     for (const { mesh, uniforms } of [this.plants, this.limbs]) {
       const caster = new THREE.Mesh(mesh.geometry, new THREE.RawShaderMaterial({
+        colorWrite: false,
         glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms,
         vertexShader: mesh.material.vertexShader, defines: { CAST: 1, FOLIAGE: mesh === this.plants.mesh ? 1 : 0 },
         fragmentShader: `${HEADER}
@@ -595,7 +623,9 @@ void main() {
   // Detail 1 is some 20,000 clumps of blades; lower thins and draws in the grass.
   setDetail(detail) {
     this.litter.setDetail(detail);
-    const set = ({ mesh, uniforms }, cell, reach) => {
+    const set = (layer, cell, reach) => {
+      const { mesh, uniforms } = layer;
+      layer.view = null;
       const count = Math.ceil((2 * reach) / cell);
       uniforms.uCell.value = cell;
       uniforms.uReach.value = reach;
@@ -631,17 +661,35 @@ void main() {
   select(clearance, perRadian, view, width) {
     this.litter.select(clearance, perRadian, view, width);
     this.perRadian.value = perRadian;
-    this.close.mesh.visible = clearance < 4;
-    this.blades.mesh.visible = clearance < 9;
-    this.tufts.mesh.visible = clearance < 30;
-    this.sward.mesh.visible = clearance < 60;
-    this.ferns.mesh.visible = clearance < 30;
-    this.wood.mesh.visible = clearance < 20;
-    this.logs.mesh.visible = clearance < 20;
-    for (const mesh of this.group.children) {
-      if (mesh.visible && mesh.geometry.hasAttribute('stripStart')) selectStrips(mesh, view.elements, width);
-    }
+    // Grass follows the eye in the shader. Forest strips also depend on
+    // the ground below them, so refresh those at metre intervals.
     const { x, z } = this.plants.uniforms.uCamera.value;
+    const px = Math.round(x), pz = Math.round(z);
+    const show = (layer, limit, margin) => {
+      layer.mesh.visible = clearance < limit;
+      if (!layer.mesh.visible) return;
+      const woods = margin != null && this.wooded;
+      const moved = woods && (layer.x !== px || layer.z !== pz);
+      if (moved || layer.width !== width || !layer.view?.equals(view)) {
+        // Allow half a metre for rounding the eye plus 10 cm for float error.
+        const keep = woods && ((dx, dz, rx, rz) => woods(px + dx, pz + dz, rx + margin + 0.6, rz + margin + 0.6));
+        selectStrips(layer.mesh, view.elements, width, keep);
+        layer.x = px;
+        layer.z = pz;
+        layer.width = width;
+        (layer.view ??= new THREE.Matrix4()).copy(view);
+      }
+      layer.mesh.visible = layer.mesh.geometry.instanceCount > 0;
+    };
+    show(this.close, 4);
+    show(this.blades, 9);
+    show(this.tufts, 30);
+    show(this.sward, 60);
+    // Ferns and log centres must pass wooded(). Twigs use spot()'s
+    // cover sample shifted by up to 0.45 of a ten-metre cell.
+    show(this.ferns, 30, 0);
+    show(this.wood, 20, 4.5);
+    show(this.logs, 20, 0);
     const near = !!this.water && clearance < 30;
     if (near && (!this.bankEye || Math.hypot(this.bankEye.x - x, this.bankEye.z - z) > 8)) {
       // Leave a margin for the next eight metres of travel.
@@ -675,15 +723,20 @@ function setRoots(geometry, roots) {
   buffer.needsUpdate = true;
 }
 
-// Skip a strip only when every cell would fail spot()'s distance or view test.
+// Skip a strip only when every cell would fail a distance, view or cover test.
 // Expand by a cell for the eye's position within it and a pixel for camera jitter.
-function selectStrips({ geometry, material }, m, width) {
+function selectStrips({ geometry, material }, m, width, keep) {
   const { uCount, uCell, uReach } = material.uniforms;
+  if (keep && !keep(0, 0, uReach.value, uReach.value)) {
+    geometry.instanceCount = 0;
+    return;
+  }
   const count = uCount.value, cell = uCell.value;
   const half = (STRIP / 2 + 1) * cell;
   const radius = Math.hypot(half, cell);
   const reach2 = (uReach.value + radius) ** 2;
-  const close2 = (3 + radius) ** 2;
+  const logs = material.defines.LOGS;
+  const close2 = ((logs ? 7 : 3) + radius) ** 2;
   const padX = half * Math.abs(m[0]) + cell * Math.abs(m[8]);
   const padW = half * Math.abs(m[3]) + cell * Math.abs(m[11]);
   const starts = geometry.attributes.stripStart;
@@ -700,8 +753,9 @@ function selectStrips({ geometry, material }, m, width) {
       if (d2 > close2) {
         const w = m[3] * x - 1.5 * m[7] + m[11] * z + m[15] + padW;
         const side = m[0] * x - 1.5 * m[4] + m[8] * z + m[12];
-        if (w < 0 || Math.abs(side) > w * (1.35 + 1 / width) + 2 + padX) continue;
+        if (w < (logs ? -3 : 0) || Math.abs(side) > 1.35 * w + Math.abs(w) / width + (logs ? 9 : 2) + padX) continue;
       }
+      if (keep && !keep(x - cell / 2, z, half - cell / 2, cell)) continue;
     }
     starts.array[n++] = start;
   }

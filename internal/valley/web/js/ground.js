@@ -4,10 +4,10 @@ import { THREE, HEADER, dataTexture, draw, loadArray, loadTexture, pass, settled
 import { clamp, lerp, smoothstep } from './maths.js';
 import { BOUNCE_LIGHT_GLSL, BOUNCE_MAP_GLSL, OBJECT_BOUNCE_GLSL } from './bounce.js';
 import { HEIGHT_GLSL } from './dem.js';
-import { CAMERA_GLSL, LAMP_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
-import { BED_GLSL, LINES_GLSL } from './ribbons.js';
+import { CAMERA_GLSL, LAMP_GLSL, LAMP_THRESHOLD, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
+import { BED_GLSL, LINES_GLSL, ribbonRange } from './ribbons.js';
 import { SHADOW_GLSL } from './shadows.js';
-import { PATCH_GLSL } from './terrain.js';
+import { CUT_REACH, PATCH_GLSL } from './terrain.js';
 
 const EXTENTS = [128, 512, 2048, 8192]; // metres across each level of the painted textures
 const PATCH_SIZE = 24; // texels read back under the eye
@@ -118,13 +118,14 @@ class GroundPaint {
     };
   }
 
-  add({ data, index }) {
+  add({ data, index, ranges }) {
     const g = unbounded(new THREE.BufferGeometry());
     const b = new THREE.InterleavedBuffer(data, 7);
     g.setAttribute('position', new THREE.InterleavedBufferAttribute(b, 3, 0));
     g.setAttribute('ribbon', new THREE.InterleavedBufferAttribute(b, 4, 3));
     g.setIndex(new THREE.BufferAttribute(index, 1));
     const mesh = new THREE.Mesh(settled(g), this.material);
+    this.select = (x, z, half) => g.setDrawRange(...ribbonRange(ranges, x, z, half));
     mesh.frustumCulled = false;
     this.scene.add(mesh);
     for (const w of this.windows) w.x = NaN;
@@ -164,7 +165,9 @@ class GroundPaint {
     // Road and creek heights are fixed in world space, even when the texture scrolls.
     const left = cx - 64 + corner[0] * cell;
     const top = cz - 64 + corner[1] * cell;
-    if (this.patch && left === this.patch.window[0] && top === this.patch.window[1]) return;
+    // Keep half the patch in reserve for interpolation and movement while
+    // the next GPU read is in flight.
+    if (this.patch && Math.max(Math.abs(left - this.patch.window[0]), Math.abs(top - this.patch.window[1])) <= PATCH_SIZE / 4 * cell) return;
     this.reading = true;
     const values = new Uint16Array(PATCH_SIZE * PATCH_SIZE * 4);
     this.renderer.readRenderTargetPixelsAsync(this.rt, corner[0], corner[1], PATCH_SIZE, PATCH_SIZE, values, undefined, 1).then(() => {
@@ -184,6 +187,7 @@ class GroundPaint {
       w.x = x;
       w.z = z;
       const half = w.extent / 2;
+      this.select?.(x, z, half);
       this.window.value.set(x - half, z - half, 1 / w.extent);
       this.texel.value = w.extent / tile;
       this.shared.uPaintWindow.value[k].set(x - half, z - half, 1 / w.extent, 0);
@@ -262,10 +266,17 @@ void mapAt(vec2 xz, out vec3 colour, out vec3 normal, out float inCore) {
   vec2 ea = min(a, 1.0 - a), eb = min(b, 1.0 - b);
   inCore = smoothstep(0.0, 0.02, min(ea.x, ea.y));
   float mid = smoothstep(0.0, 0.05, min(eb.x, eb.y));
-  vec3 t = mix(texture(uAlbedoFar, c).rgb, texture(uAlbedoMid, b).rgb, mid);
-  vec2 n = mix(texture(uNormalFar, c).rg, texture(uNormalMid, b).rg, mid);
-  t = mix(t, texture(uAlbedo, a).rgb, inCore);
-  n = mix(n, texture(uNormalCore, a).rg, inCore);
+  // Inside the fine survey the other four anisotropic reads have zero
+  // weight. Take gradients before branching so the seams keep their mip levels.
+  vec2 bx = dFdx(b), by = dFdy(b), cx = dFdx(c), cy = dFdy(c);
+  vec3 t = texture(uAlbedo, a).rgb;
+  vec2 n = texture(uNormalCore, a).rg;
+  if (inCore < 1.0) {
+    vec3 outer = mix(textureGrad(uAlbedoFar, c, cx, cy).rgb, textureGrad(uAlbedoMid, b, bx, by).rgb, mid);
+    vec2 slope = mix(textureGrad(uNormalFar, c, cx, cy).rg, textureGrad(uNormalMid, b, bx, by).rg, mid);
+    t = mix(outer, t, inCore);
+    n = mix(slope, n, inCore);
+  }
   colour = t * t * 0.5;
   normal = vec3(n.x, sqrt(max(0.01, 1.0 - dot(n, n))), n.y);
 }
@@ -359,7 +370,7 @@ void main() {
   // Patches of two sizes meet only if both work out the same height there, so what is
   // added to the ground depends on where it is and never on the size of the patch.
   vec2 xz = patchVertex(PATCH);
-  float texel, eye = eyeDistance(xz), h = demHeight(xz), cuts = smoothstep(940.0, 700.0, eye); // beyond, cells are too wide for a creek or a road
+  float texel, eye = eyeDistance(xz), h = demHeight(xz), cuts = smoothstep(${CUT_REACH}.0, 700.0, eye); // beyond, cells are too wide for a creek or a road
   vec2 uv = paintUv(xz, texel);
   if (uv.x >= 0.0 && cuts > 0.0) h += textureLod(uPaintShape, uv, 0.0).r * cuts;
   // The patch grid uses clearance under the eye. Match the trees on the
@@ -381,7 +392,12 @@ in vec4 vBounce;
 in vec3 vWorld; in vec2 vShell, vRoots;
 uniform vec3 uCamera, uGroundMean[8];
 uniform sampler2DArray uGroundA, uGroundN;
-uniform float uWet, uFrame;
+uniform float uFrame;
+#ifdef DRY_DAY
+const float uWet = 0.0;
+#else
+uniform float uWet;
+#endif
 out vec4 o;
 
 vec2 gX, gY;
@@ -594,7 +610,10 @@ void main() {
       float near = nearSun(vWorld, n, eye, noise);
       s *= near < 1.0 || eye < uNearReach ? near : canopySun(xz, 0.3, slope, noise);
     }
-    surface = lightSurface(colour, nGround, toEye, s, open, 0.0, gloss, bounce, colour * (dapple + lampLight(vWorld, nGround)));
+    #ifndef DRY_DAY
+    dapple += lampLight(vWorld, nGround);
+    #endif
+    surface = lightSurface(colour, nGround, toEye, s, open, 0.0, gloss, bounce, colour * dapple);
   }
   if (shell > 0.0) {
     // Once a pixel spans several crowns, use the filtered height already
@@ -691,22 +710,26 @@ void main() {
   }
 
   mesh(shared, patch) {
-    this.material = new THREE.RawShaderMaterial({
+    const options = {
       glslVersion: THREE.GLSL3,
       defines: { PATCH: `${patch}.0` },
       uniforms: { ...this.terrain.demUniforms, ...this.shared, ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWet', 'uFrame', 'uNightLights', 'uLamps') },
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-    });
-    const mesh = this.terrain.mesh(this.material, patch);
+      depthFunc: this.renderer.capabilities.reversedDepthBuffer ? THREE.LessDepth : THREE.LessEqualDepth,
+    };
+    this.material = new THREE.RawShaderMaterial(options);
+    this.dry = new THREE.RawShaderMaterial({ ...options, defines: { ...options.defines, DRY_DAY: 1 } });
+    this.surface = this.terrain.mesh(this.material, patch);
     // Let trees and buildings hide ground before shading it. At equal depth
     // keep the object on top. Standard depth has too many ties between
     // distant hills for that rule, so keep the original order there.
-    if (this.renderer.capabilities.reversedDepthBuffer) {
-      mesh.renderOrder = 80; // after tree cards, before the sky
-      this.material.depthFunc = THREE.LessDepth;
-    }
-    return mesh;
+    if (this.renderer.capabilities.reversedDepthBuffer) this.surface.renderOrder = 80; // after tree cards, before the sky
+    return this.surface;
+  }
+
+  selectMaterial(wet, nightLights) {
+    this.surface.material = wet === 0 && nightLights <= LAMP_THRESHOLD ? this.dry : this.material;
   }
 
   setCanopy(raster) {

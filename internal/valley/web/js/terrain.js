@@ -2,9 +2,10 @@
 // quadtree of grid patches displaced by the elevation model.
 import { THREE, dataTexture, draw, pass, target, unbounded, uniform, vec4 } from './gpu.js';
 import { clamp } from './maths.js';
-import { HEIGHT_GLSL } from './dem.js';
+import { BLEND_CORE, HEIGHT_GLSL } from './dem.js';
 import { EARTH_RADIUS } from './frame.js';
 
+export const CUT_REACH = 940; // beyond here the ground follows the DEM or rises into the canopy
 const REACH = 124; // metres from the eye before 32 m patches give way
 const DEPTH = 13; // 32 m << 13 covers the far elevation grid
 const MIN_LEVEL = -2; // 8 m patches underfoot
@@ -124,6 +125,57 @@ void main() {
       this.bounds.set(key, r);
     }
     return r;
+  }
+
+  // Can a ridge hide the whole square, including its highest corner?
+  // Cut vertical sections through the terrain perpendicular to the longer
+  // axis of the view. One uninterrupted section above every ray is enough.
+  hides(eye, clearance, x, z, radius, top) {
+    const dx = x - eye.x, dz = z - eye.z;
+    const east = Math.abs(dx) > Math.abs(dz);
+    const along = east ? dx : dz, across = east ? dz : dx;
+    const near = Math.abs(along) - radius, far = near + 2 * radius;
+    // Only beyond the last painted road or creek cut (940 m). Restrict
+    // the range so even the coarsest triangles meet the section lines.
+    if (near <= CUT_REACH || far > 6000 || clearance > 3000) return false;
+    const start = east ? eye.x : eye.z, side = east ? eye.z : eye.x;
+    const grid = this.dem.core;
+    const origin = east ? grid.x0 : grid.z0, edge = east ? grid.z0 : grid.x0;
+    const slope = (top - eye.y) / (top > eye.y ? near : far);
+    const left = (across - radius) / (across < radius ? near : far);
+    const right = (across + radius) / (across > -radius ? near : far);
+    const sign = Math.sign(along);
+    for (let plane = Math.ceil((sign * start + CUT_REACH) / 256) * 256; plane < sign * start + near; plane += 256) {
+      const d = plane - sign * start;
+      const a = left * d, b = right * d;
+      // A level with cell size s needs a distance >= REACH * s / 2.
+      // Morphing can join two cells. Include both ends of any crossing
+      // edge and the curvature drop at the most distant vertex.
+      const distance = Math.sqrt(d * d + Math.max(a * a, b * b) + clearance * clearance);
+      if (distance >= REACH * 64) break;
+      const pad = distance < REACH * 16 ? 32 : distance < REACH * 32 ? 64 : 128;
+      const lo = side + a - pad, hi = side + b + pad, at = plane * sign;
+      if (at < origin + BLEND_CORE || at > (east ? grid.x1 : grid.z1) - BLEND_CORE ||
+          lo < edge + BLEND_CORE || hi > (east ? grid.z1 : grid.x1) - BLEND_CORE) continue;
+      const ceiling = eye.y + slope * d + (distance + pad) ** 2 / (2 * EARTH_RADIUS) + 2;
+      // The cubic spline is a weighted average of four coefficients
+      // along each axis. A single low coefficient vetoes this section.
+      const first = Math.floor((at - origin) / grid.cell - 0.5) - 1;
+      const from = Math.floor((lo - edge) / grid.cell - 0.5) - 1;
+      const to = Math.floor((hi - edge) / grid.cell - 0.5) + 2;
+      let blocked = true;
+      for (let i = first; i < first + 4 && blocked; i++) {
+        const base = east ? i : i * grid.width, step = east ? grid.width : 1;
+        for (let j = from; j <= to; j++) {
+          if (!(grid.coef[base + step * j] > ceiling)) {
+            blocked = false;
+            break;
+          }
+        }
+      }
+      if (blocked) return true;
+    }
+    return false;
   }
 
   // Chooses patches for the eye. clearance is the eye's height above the ground.

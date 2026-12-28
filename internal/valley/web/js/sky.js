@@ -184,10 +184,14 @@ void main() {
     float lit = smoothstep(-0.02, 0.12, dot(normal, uSunDir));
     L = mix(L, L + uMoonDisc * pow(map, vec3(2.2)) * (lit + 0.0025), smoothstep(1.0, 0.97, m));
   } else {
-    vec3 q = uToEquatorial * d;
-    // Lambert's equal-area map, with the south celestial pole in the middle.
-    vec3 way = textureLod(uMilkyWay, 0.5 + q.xy / sqrt(8.0 * max(1.0 - q.z, 1e-6)), 0.0).rgb;
-    L += (pow(way, vec3(2.0)) * vec3(1.0, 0.95, 0.92) * uStarGain * 0.7 + uNightGlow * (1.0 + 1.5 * pow(1.0 - max(d.y, 0.0), 4.0))) * sky.a * up;
+    vec3 glow = uNightGlow * (1.0 + 1.5 * pow(1.0 - max(d.y, 0.0), 4.0));
+    if (uStarGain > 0.0) {
+      vec3 q = uToEquatorial * d;
+      // Lambert's equal-area map, with the south celestial pole in the middle.
+      vec3 way = textureLod(uMilkyWay, 0.5 + q.xy / sqrt(8.0 * max(1.0 - q.z, 1e-6)), 0.0).rgb;
+      glow += pow(way, vec3(2.0)) * vec3(1.0, 0.95, 0.92) * uStarGain * 0.7;
+    }
+    L += glow * sky.a * up;
   }
   o = vec4(max(L, 0.0), 1.0);
 }`;
@@ -319,6 +323,7 @@ export class Sky {
     points.isPoints = true;
     points.frustumCulled = false;
     points.renderOrder = 101;
+    this.stars = points;
     this.group.add(points);
   }
 
@@ -351,7 +356,7 @@ export class Sky {
   }
 
   // Sets the sky for an instant, seen through haze mie from metres above the sea.
-  update(ms, { mie, cameraHeight }) {
+  update(ms, { mie, cameraHeight, live = false }) {
     const { uniforms: u, renderer } = this;
     this.sun = this.ephemeris.sun(ms);
     this.moon = this.ephemeris.moon(ms);
@@ -386,6 +391,7 @@ export class Sky {
     u.uMoonDisc.value.setScalar(Math.min(1.4e-1 * this.exposure, 9) * (this.night * 0.9 + 0.1));
     u.uNightGlow.value.set(0.7, 0.95, 1.1).multiplyScalar(3e-9 * this.exposure);
     u.uStarGain.value = 6e-8 * this.exposure * smoothstep(-3, -11, s);
+    if (this.stars) this.stars.visible = u.uStarGain.value > 0;
 
     this.sunLight = sunT.map((t) => t * this.exposure);
     this.moonLight = [0.85, 0.93, 1.1].map((c, i) => c * moonT[i] * moonPower * this.exposure);
@@ -393,15 +399,21 @@ export class Sky {
     // it leaves behind still far outshines the Moon by then.
     this.useMoon = s < -3.3;
 
-    const air = `${mie.toFixed(2)}`;
-    if (air !== this.baked) {
+    const air = mie.toFixed(2);
+    const changed = air !== this.baked;
+    if (changed) {
       this.baked = air;
       draw(renderer, this.transmittancePass, this.transmittance);
       draw(renderer, this.multiPass, this.multi);
     }
-    // A paused timeline can reuse the table until the air or the eye's height changes.
+    // The Sun moves about 0.001° in a quarter second. Keep the discs exact,
+    // but give the scattered light that much leeway while the clock runs.
+    // Measure from the last draw so small changes eventually add up.
     const last = this.lastView;
-    if (!last || ms !== last.ms || cameraHeight !== last.height || mie !== last.mie) {
+    const reuse = last && !changed && (live
+      ? Math.abs(ms - last.ms) < 250 && Math.abs(cameraHeight - last.height) < 0.5 && Math.abs(mie - last.mie) < 0.005
+      : ms === last.ms && cameraHeight === last.height && mie === last.mie);
+    if (!reuse) {
       draw(renderer, this.viewPass, this.view);
       this.lastView = { ms, height: cameraHeight, mie, exposure: this.exposure };
     }

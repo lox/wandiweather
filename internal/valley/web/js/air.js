@@ -83,6 +83,7 @@ uniform vec4 uCloudSheet;
 uniform vec3 uSunDir;
 out vec4 o;
 void main() {
+  if (uDirect == 0.0) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
   vec2 xz = uCloudSheet.xy + vUv / uCloudSheet.z;
   float depth = 0.0, ds = uCloud.z / 9.0;
   vec3 d = uSunDir / max(uSunDir.y, 0.05);
@@ -238,11 +239,13 @@ void main() {
   // Fog is shallow, so few steps would land in it by chance, and grain would show. A
   // ray that passes its top, going in or out, keeps ten of the sixteen for the inside.
   float cut = stop, share = 1.0;
+#ifndef DRY
   if (uFog.x > 0.0) {
     float low = textureLod(uFloor, (uCamera.xz + d.xz * (up < 0.0 ? stop : 0.0) - vec2(-30720.0, -29720.0)) / 61440.0, 0.0).r;
     float at = (min(uFog.z + 60.0, low + 1.45 * uFog.y + 6.0) - y0) / (up < 0.0 ? min(up, -1e-4) : max(up, 1e-4));
     if (at > 0.0 && at < stop) { cut = at; share = up < 0.0 ? 0.375 : 0.625; }
   }
+#endif
   vec3 T = vec3(1.0), Lh = vec3(0.0), Lf = vec3(0.0), bare = vec3(0.0); float Tf = 1.0, last = 0.0;
   float pr = phaseRayleigh(c), pm = phaseMie(c, MIE_G), pf = mix(hg(c, 0.72), 0.0796, 0.45);
   vec3 skyAll = greyed(skyLight(vec3(0.0, 1.0, 0.0)));
@@ -262,12 +265,17 @@ void main() {
     // A little diffuse light still reaches air under the canopy.
     if (uSunbeams && uAfterglow.y > 0.0 && lit > 0.0) lit *= mix(0.14, 1.0, canopySun(p, t));
     vec3 sunAt = uLightTop * sunTransmittance(R_GROUND + p.y * 0.001, uSunDir.y);
-    vec3 multi = (uLightTop * scatteredAgain(uSunDir.y, p.y * 0.001) + uAfterglow.x * scatteredAgain(uAfterglow.y, p.y * 0.001)) * (ra + mi);
-    multi = mix(multi * mix(0.45, 1.0, cloudSun(p + vec3(0.0, 400.0, 0.0))), skyAll * 0.62 * (ra + mi), uCloudy);
+    vec3 multi = skyAll * 0.62 * (ra + mi);
+    if (uCloudy < 1.0) {
+      vec3 clear = uLightTop * scatteredAgain(uSunDir.y, p.y * 0.001);
+      if (uAfterglow.x > 0.0) clear += uAfterglow.x * scatteredAgain(uAfterglow.y, p.y * 0.001);
+      multi = mix(clear * (ra + mi) * mix(0.45, 1.0, cloudSun(p + vec3(0.0, 400.0, 0.0))), multi, uCloudy);
+    }
     vec3 step_ = exp(-ex * ds * 0.001), one = sunAt * (ra * pr + mi * pm);
     vec3 gain = (1.0 - step_) / ex;
     Lh += T * Tf * (one * lit + multi) * gain;
     bare += T * (one + multi) * gain;
+#ifndef DRY
     float under, f = fogAt(p, t, under) + wetAir;
     if (f > 0.0) {
       float fogStep = exp(-f * ds);
@@ -277,6 +285,7 @@ void main() {
       Lf += T * Tf * S * (1.0 - fogStep);
       Tf *= fogStep;
     }
+#endif
     T *= step_;
   }
   float Ts = dot(T, vec3(0.3333));
@@ -393,8 +402,7 @@ export class Air {
     this.mistDrift = uniform(vec3());
     this.rain = uniform(0);
     const samples = { uDivide: uniform(2), uPick: uniform(vec2()), uContacts: uniform(true) };
-    this.march = pass({
-      defines: { STEPS: HAZE_STEPS },
+    const march = {
       fragment: `${NOISE_GLSL}${LIGHT_GLSL}${DEPTH_GLSL}${ATMOSPHERE_GLSL}${CLOUD_GLSL}${CLOUD_SUN_GLSL}${CANOPY_GLSL}${PAINT_GLSL}${HEIGHT_GLSL}
 float n0(vec2 p) { return textureLod(uCloudNoise, vec3(p / 47000.0, 0.1), 0.0).g * 0.8; }
 ${MARCH}`,
@@ -405,7 +413,11 @@ ${MARCH}`,
         uShadowTop: ridges.top, uFloor: uniform(dataTexture(data, size, size, { format: THREE.RedFormat, type: THREE.HalfFloatType })),
         ...samples, uDepth: uniform(null), uFull: uniform(vec2()), uLightTop: this.lightTop, uAfterglow: this.afterglow, uFog: this.fog, uRain: this.rain, uSteps: uniform(44),
       },
-    });
+    };
+    // Share all uniforms and march the same rays. A dry sky needs no
+    // fog boundary, creek bed lookups or second transmission accumulator.
+    this.march = pass({ ...march, defines: { STEPS: HAZE_STEPS } });
+    this.dry = pass({ ...march, defines: { STEPS: HAZE_STEPS, DRY: 1 } });
     this.compose = pass({
       fragment: DEPTH_GLSL + COMPOSE,
       uniforms: { ...samples, ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uFarZ'), uColour: uniform(null), uDepth: uniform(null), uAir: uniform(null), uWhere: uniform(null) },
@@ -469,23 +481,39 @@ ${MARCH}`,
     const { extent, size } = SHADE;
     const cell = extent / size;
     const sun = this.shade.uniforms.uSunDir.value;
-    const base = this.cloud.uCloud.value.y;
+    const layer = this.cloud.uCloud.value, drift = this.cloud.uCloudDrift.value;
+    const base = layer.y, direct = this.cloud.uDirect.value;
     const slant = Math.max(base - eye.y, 0) / Math.max(sun.y, 0.05); // as in cloudSun
-    const x = Math.round((eye.x + sun.x * slant) / cell) * cell - extent / 2;
-    const z = Math.round((eye.z + sun.z * slant) / cell) * cell - extent / 2;
+    // Snap in cloud space. Wind translates the whole field, so moving its
+    // origin gives the same nine samples per ray without tracing them again.
+    const left = Math.round((eye.x + sun.x * slant - drift.x) / cell) * cell - extent / 2;
+    const top = Math.round((eye.z + sun.z * slant - drift.y) / cell) * cell - extent / 2;
+    const x = left + drift.x, z = top + drift.y;
     this.shared.uCloudSheet.value.set(x, z, 1 / extent, base);
-    draw(this.renderer, this.shade, this.shadeMap);
+    const last = this.lastShade;
+    // Even with the shallowest allowed ray, a 1e-5 change in direction
+    // shifts the far end through a 1 km cloud by less than 5 m (one texel is 81 m).
+    // Weather interpolates every frame. Compare with the last draw, so
+    // even slow changes eventually refresh the 8-bit sheet.
+    if (!last || left !== last.left || top !== last.top || sun.distanceToSquared(last.sun) >= 1e-10 ||
+        (direct === 0) !== (last.direct === 0) || Math.abs(direct - last.direct) >= 0.0001 ||
+        Math.abs(layer.x - last.layer.x) >= 0.0001 || Math.abs(layer.w - last.layer.w) >= 0.0001 ||
+        Math.abs(layer.y - last.layer.y) >= 0.1 || Math.abs(layer.z - last.layer.z) >= 0.1 ||
+        Math.abs(drift.z - last.density) >= 1e-6) {
+      draw(this.renderer, this.shade, this.shadeMap);
+      this.lastShade = { left, top, direct, layer: layer.clone(), density: drift.z, sun: sun.clone() };
+    }
 
     // Heating changes slowly. Keep the last complete sheet while the next
     // comes back from the GPU, along with the projection that produced it.
-    if (!this.cloud.uCloud.value.w) return;
+    if (!layer.w) return;
     this.shadeAge += dt;
     if (this.shadeWait > 0) this.shadeWait -= dt;
     if (this.shadeAge > SHADE_TIMEOUT) this.groundShade = null;
     if (this.shadeAge < 1 || this.readingShade || !this.renderer.readRenderTargetPixelsAsync) return;
     this.shadeAge = 0;
     const values = this.spareShade ?? new Uint8Array(size * size * 4);
-    const snapshot = { x, z, base, sun: sun.clone(), drift: this.cloud.uCloudDrift.value.clone(), values };
+    const snapshot = { x, z, base: this.lastShade.layer.y, sun: this.lastShade.sun, drift: drift.clone(), values };
     this.readingShade = this.renderer.readRenderTargetPixelsAsync(this.shadeMap, 0, 0, size, size, values).then(() => {
       this.spareShade = this.groundShade?.values;
       this.groundShade = this.shadeAge > SHADE_TIMEOUT ? null : snapshot;
@@ -522,7 +550,7 @@ ${MARCH}`,
     m.uFull.value.copy(this.full);
     const k = frameIndex % (this.divide * this.divide);
     m.uPick.value.set(k % this.divide, Math.floor(k / this.divide));
-    draw(this.renderer, this.march, this.half);
+    draw(this.renderer, this.fog.value.x > 0 || this.rain.value > 0 ? this.march : this.dry, this.half);
     // Keep the inverse of the march's sample grid with the distance image.
     // From unjittered UV, add jitter in render pixels, subtract the chosen
     // pixel centre and address the centre of its block, including any padding.

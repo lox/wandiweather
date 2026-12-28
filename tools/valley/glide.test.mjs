@@ -525,3 +525,13 @@ test('in a tight spiral the chase view looks down and keeps the banked canopy on
     assert.equal(viewer.pitch, straight);
   }
 });
+
+test('the Tour reaches the bridge without losing the camera on the last approach frame', () => {
+  const explorer = visitor(70);
+  explorer.tour([{ x: -112, z: -630, height: 1.8, seconds: 8 }]);
+  for (let i = 0; i < 8 * 60; i++) explorer.update(1 / 60, air);
+  const eye = explorer.viewer.camera.position;
+  assert.ok(Math.abs(eye.y - 401.8) < 1e-6, 'the eye stays 1.8 m above level ground');
+  assert.equal(eye.x, -112);
+  assert.equal(eye.z, -630);
+});
