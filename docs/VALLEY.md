@@ -106,7 +106,7 @@ Browsers on Windows translate the shaders to Direct3D, whose compiler refuses so
 Only terrain near creek banks needs the quarter-metre grid. Where two reaches overlap, the edge of one bank must leave the neighbouring channel wet. To check the blend on the GPU, open `/valley?still` and run this in the console after `valley.loaded` becomes true. All four depth samples should be about 33 cm.
 
 ```js
-const { THREE } = await import(new URL('../js/gpu.js', valley.model + '/'))
+const { THREE } = await import(document.querySelector('[href$="/gpu.js"]').href)
 const { paint } = valley.ground
 const x = 1889.26, z = 973.97
 paint.update({ x, z })
