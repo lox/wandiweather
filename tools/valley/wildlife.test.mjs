@@ -3,7 +3,8 @@ import test from 'node:test';
 import { growFauna, ROO } from '../../internal/valley/web/js/fauna.js';
 import { THREE } from '../../internal/valley/web/js/gpu.js';
 import { openGrass } from '../../internal/valley/web/js/paddocks.js';
-import { Wildlife, foothold } from '../../internal/valley/web/js/wildlife.js';
+import { findPerches, foothold } from '../../internal/valley/web/js/perches.js';
+import { Wildlife } from '../../internal/valley/web/js/wildlife.js';
 
 const models = growFauna();
 const fair = { day: 1, rain: 0, wind: [1, 0], gust: 2, wet: 0 };
@@ -19,16 +20,16 @@ function extent({ position }, axis) {
 }
 
 // A sloping lawn 400 m across, closed beyond, with a row of gums along two sides.
-function scene({ eye = [0, 30, 0] } = {}) {
+function scene({ eye = [0, 30, 0], row = 120, fences = [-60, 60] } = {}) {
   const position = new Float32Array([0, 0, 0, 1.5, 5, 0, -1.5, 5.5, 0, 0, 10, 0.2]);
   const shape = {
-    height: 10, radius: 3,
-    lods: [{ attributes: {
-      position: { array: position, count: 4 }, normal: { array: new Int8Array(16).fill(0).map((_, i) => (i % 4 === 1 ? 127 : 0)) },
-      bend: { array: new Uint8Array([0, 20, 0, 0, 90, 20, 0, 0, 90, 20, 0, 0, 200, 90, 255, 0]) },
-    } }],
+    form: 0, height: 10, radius: 3,
+    lods: [{
+      position, normal: new Int8Array(16).map((_, i) => (i % 4 === 1 ? 127 : 0)),
+      bend: new Uint8Array([0, 20, 0, 0, 90, 20, 0, 0, 90, 20, 0, 0, 200, 90, 255, 0]),
+    }],
   };
-  const gums = Array.from({ length: 48 }, (_, i) => ({ x: -180 + 15 * (i % 24), z: i < 24 ? 120 : -120, y: HILL * (-180 + 15 * (i % 24)), height: 12, form: 0, shape: 0, wide: 1, turn: 0.4, hash: i / 48 }));
+  const gums = Array.from({ length: 48 }, (_, i) => ({ x: -180 + 15 * (i % 24), z: i < 24 ? row : -row, y: HILL * (-180 + 15 * (i % 24)), height: 12, form: 0, shape: 0, wide: 1, turn: 0.4, hash: i / 48 }));
   const camera = new THREE.PerspectiveCamera(62, 1, 0.15, 10000);
   camera.position.set(eye[0], HILL * eye[0] + eye[1], eye[2]);
   const viewer = {
@@ -40,7 +41,9 @@ function scene({ eye = [0, 30, 0] } = {}) {
   };
   const n = 40;
   const open = { data: new Uint8Array(n * n).fill(2), width: n, height: n, cell: 10, x0: -200, z0: -200 };
-  const wildlife = new Wildlife(viewer, { models, open }, [], {});
+  const posts = [];
+  for (let x = -190; x < 190; x += 4) for (const z of fences) posts.push(x, HILL * x, z, 0.12); // each 1.2 m high
+  const wildlife = new Wildlife(viewer, { models, open, perches: findPerches([shape]) }, [posts], {});
   const all = (kind) => [...wildlife.all()].filter((a) => !kind || a.kind === kind || a.species === kind);
   const run = (seconds, air = fair, walking = false, each) => {
     for (let t = 0; t < seconds; t += 1 / 30) {
@@ -139,25 +142,61 @@ test('a frightened kangaroo will not cross closed ground', () => {
   const { viewer, wildlife, all, run } = scene();
   const roo = all('kangaroo')[0];
   const { data, width, height, cell, x0 } = wildlife.open;
-  const column = Math.floor((roo.x - 18 - x0) / cell); // a road across its way out
+  const column = Math.floor((roo.x - 12 - x0) / cell); // a road across its way out
   for (let j = 0; j < height; j++) data[j * width + column] = 0;
   viewer.camera.position.set(roo.x + 4, HILL * (roo.x + 4) + 1.7, roo.z);
   const from = { x: roo.x, z: roo.z };
   run(9, fair, true, () => assert.ok(wildlife.isOpen(roo.x, roo.z)));
-  assert.ok(Math.hypot(roo.x - from.x, roo.z - from.z) > 10, 'it still got away');
+  assert.ok(Math.hypot(roo.x - from.x, roo.z - from.z) > 20, 'it went round');
+});
+
+test('a kangaroo turning to flee does not swing over a fence', () => {
+  const { viewer, wildlife, all, run } = scene();
+  viewer.camera.position.x += 100; // near enough to watch, too far to frighten
+  const roo = all('kangaroo')[0];
+  const { data, width, height, cell, x0 } = wildlife.open;
+  const column = Math.floor((roo.x - x0) / cell) + 1;
+  for (let j = 0; j < height; j++) data[j * width + column] = 0;
+  const z = roo.z;
+  Object.assign(roo, { x: x0 + column * cell - 0.2, heading: Math.PI / 2 }); // nose to the fence
+  roo.goTo({ x: roo.x - 0.5, z: z - 30 }, 8);
+  run(8, fair, false, () => assert.ok(wildlife.isOpen(roo.x, roo.z)));
+  assert.ok(z - roo.z > 20, `it went ${(z - roo.z).toFixed(1)} m`);
+});
+
+test('a shadow map is redrawn when an animal in it leaves, and holds no others', () => {
+  const { viewer, wildlife, all, run } = scene();
+  const { cascades } = viewer.near;
+  const roo = all('kangaroo')[0];
+  viewer.camera.position.set(roo.x + 20, HILL * (roo.x + 20) + 30, roo.z);
+  run(1);
+  const shown = (k) => { wildlife.cast({ k }); return all().filter((a) => a.shade.visible); };
+  assert.ok(shown(1).includes(roo));
+  assert.ok(shown(1).every((a) => a.kind === 'kangaroo')); // birds are too small to matter that far off
+  assert.equal(shown(2).length + shown(3).length, 0);
+  viewer.camera.position.x += 5000;
+  cascades.forEach((c) => { c.centre.x = 0; });
+  run(1);
+  assert.ok(Number.isNaN(cascades[1].centre.x));
+  assert.equal(shown(1).length, 0);
 });
 
 test('birds keep moving on in fair weather, sit out rain and are gone by night', () => {
-  const { all, run } = scene();
-  const flown = (air) => {
+  const { viewer, all, run } = scene();
+  const flown = (air, seconds = 70) => {
     const seen = new Set();
-    run(70, air, false, () => all('bird').forEach((b) => b.flight && seen.add(b)));
+    run(seconds, air, false, () => all('bird').forEach((b) => b.flight && seen.add(b)));
     return seen.size;
   };
   assert.ok(all('bird').length > 5);
   const settled = { ...fair, rain: 4 };
   run(20, settled); // those already on the wing come down
   assert.equal(flown(settled), 0);
+  const home = viewer.camera.position.clone();
+  const near = all('bird').find((b) => !b.at.ground);
+  viewer.camera.position.set(near.x + 1, near.y, near.z);
+  assert.equal(flown(settled, 5), 0); // not even for someone close by
+  viewer.camera.position.copy(home);
   assert.ok(all('bird').some((b) => b.mesh.visible));
   assert.ok(flown(fair) > all('bird').length / 2);
   run(1, { ...fair, day: 0 });
@@ -165,12 +204,19 @@ test('birds keep moving on in fair weather, sit out rain and are gone by night',
   assert.ok(all('kangaroo').some((k) => k.mesh.visible));
 });
 
-test('no two birds share a perch, and a call comes from one that is there', () => {
-  const { viewer, wildlife, all, run } = scene();
-  run(120, fair, false, () => {
+test('no two birds share a perch, whatever their flock', () => {
+  const { all, run } = scene({ row: 40, fences: [] });
+  // Magpies, rosellas and galahs want some of the same limbs here.
+  const wanted = [...new Set(all('bird').map((b) => b.home))].flatMap((h) => h.perches.map((p) => `${p.x},${p.y},${p.z}`));
+  assert.ok(new Set(wanted).size < wanted.length);
+  run(300, fair, false, () => {
     const taken = all('bird').filter((b) => !b.flight && !b.at.ground).map((b) => `${b.x},${b.y},${b.z}`);
     assert.equal(new Set(taken).size, taken.length);
   });
+});
+
+test('a call comes from a bird that is there', () => {
+  const { viewer, wildlife, all } = scene();
   const singer = all('bird').find((b) => !b.flight);
   viewer.camera.position.set(singer.x + 12, singer.y + 1, singer.z);
   wildlife.update(0, fair);

@@ -2,20 +2,19 @@
 // map, so the same families live in the same places whoever is looking.
 // Only those near the eye move or are drawn.
 import { BIRDS, COVER } from './fauna.js';
-import { WOOD } from './forest.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { PUSH, STANCE, TAU, hopHeight, hopStance, poseFlying, poseKangaroo, posePerched, rotation } from './gait.js';
 import { HEADER, THREE, settled, unbounded, uniform, vec4 } from './gpu.js';
 import { SURFACE_GLSL } from './ground.js';
 import { clamp, lerp, smoothstep } from './maths.js';
 import { LAWN } from './paddocks.js';
+import { GUMS, foothold } from './perches.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 import { WIND_GLSL } from './trees.js';
 
 const BONES = { kangaroo: 19, bird: 10 };
 const CELL = 200; // metres between homes
 const NEAR = { kangaroo: 520, bird: 260 };
-const GUMS = [0, 1, 2, 11];
 
 const BODY_GLSL = /* glsl */ `
 uniform mat4 uBones[BONES], uPlace;
@@ -88,56 +87,6 @@ const random = (seed) => () => {
 const angleTo = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
 
-// Places on a tree's mesh where a bird could stand: the tops of limbs thick
-// enough to hold it, barest first. room is how far off the nearest leaves are.
-function footholds(shape) {
-  const { position, normal, bend } = shape.lods[0].attributes;
-  const found = [];
-  const leaves = [];
-  for (let i = 0; i < position.count; i += 4) if (bend.array[4 * i + 2] > 127) leaves.push(position.array.slice(3 * i, 3 * i + 3));
-  for (let i = 0; i < position.count; i++) {
-    const [x, y, z] = [position.array[3 * i], position.array[3 * i + 1], position.array[3 * i + 2]];
-    const thick = (bend.array[4 * i + 1] / 255) * WOOD;
-    if (bend.array[4 * i + 2] > 127 || normal.array[4 * i + 1] < 64 || thick < 0.012 || thick > 0.10) continue;
-    if (Math.hypot(x, z) < 0.5 || y < 0.22 * shape.height || y > 0.98 * shape.height) continue;
-    if (found.some((f) => Math.hypot(f.p[0] - x, f.p[1] - y, f.p[2] - z) < 0.7)) continue;
-    let room = 3;
-    for (const [u, v, w] of leaves) {
-      // Leaves hang, so those overhead hide a bird less than those beside it.
-      const d = Math.hypot(u - x, v > y ? (v - y) * 0.7 : v - y, w - z);
-      if (d < room) room = d;
-    }
-    found.push({ room, p: [x, y, z], n: [0, 1, 2].map((k) => normal.array[4 * i + k] / 127), thick, bend: [0, 2, 2, 3].map((k) => bend.array[4 * i + k] / 255) });
-  }
-  return found.sort((a, b) => b.room + b.n[1] - a.room - a.n[1]);
-}
-
-// Flocks sit on top of the crown: the highest leaves, spread a wingspan apart.
-function crownTops(shape) {
-  const { position, bend } = shape.lods[0].attributes;
-  const tops = new Map();
-  for (let i = 0; i < position.count; i++) {
-    if (bend.array[4 * i + 2] <= 127) continue;
-    const [x, y, z] = position.array.slice(3 * i, 3 * i + 3);
-    const key = `${Math.round(x / 0.9)},${Math.round(z / 0.9)}`;
-    if (!(tops.get(key)?.p[1] >= y)) tops.set(key, { p: [x, y, z], n: [0, 1, 0], thick: 0, bend: [bend.array[4 * i] / 255, 0, 0, 0] });
-  }
-  return [...tops.values()].sort((a, b) => b.p[1] - a.p[1]).slice(0, 6);
-}
-
-// The point grown() in trees.js puts that foothold at.
-export function foothold({ p, n, thick, bend }, shape, tree) {
-  const tall = tree.height / shape.height;
-  const size = [tree.wide, tall, tree.wide];
-  const round = tall ** 1.1 * (tree.wide / tall) ** 0.35;
-  const [x, y, z] = p.map((v, k) => (v - n[k] * thick) * size[k] + n[k] * thick * round);
-  const [c, s] = [Math.cos(tree.turn), Math.sin(tree.turn)];
-  return {
-    x: tree.x + x * c - z * s, y: tree.y + y, z: tree.z + x * s + z * c,
-    perch: [tree.x, tree.z, tree.height, tree.hash], branch: bend, heading: Math.atan2(x * c - z * s, x * s + z * c) + Math.PI / 2,
-  };
-}
-
 class Animal {
   constructor(wildlife, species, seed) {
     this.wildlife = wildlife;
@@ -163,6 +112,7 @@ class Animal {
       m.frustumCulled = false;
       m.visible = false;
     }
+    this.casts = [false, false];
     this.pitch = this.roll = 0;
     this.wait = 0;
   }
@@ -189,7 +139,6 @@ class Animal {
     this.mesh.geometry = level;
     this.shade.geometry = levels[Math.min(2, levels.indexOf(level) + 1)];
     this.mesh.visible = pixels > 1.6;
-    this.shade.visible = this.mesh.visible && far < 130;
   }
 }
 const scale = new THREE.Vector3();
@@ -341,8 +290,12 @@ class Kangaroo extends Animal {
     const last = this.phase;
     this.phase = (this.phase + dt / period) % 1;
     const step = this.speed * dt * (this.phase < PUSH ? 0.82 : 1.08);
-    this.x += step * Math.sin(this.heading);
-    this.z += step * Math.cos(this.heading);
+    const [x, z] = [this.x + step * Math.sin(this.heading), this.z + step * Math.cos(this.heading)];
+    // Turning towards the goal can swing it wide, over a fence it set out clear
+    // of. Then it turns on the spot, or gives up if it already faces the way.
+    const open = this.wildlife.isOpen(x, z);
+    if (open) Object.assign(this, { x, z });
+    const stuck = !open && Math.abs(angleTo(this.heading, Math.atan2(dx, dz))) < 0.01;
     hopStance(this.phase, this.goal);
     const k = ease(16, dt);
     for (let i = 0; i < this.goal.length; i++) this.angles[i] = lerp(this.angles[i], this.goal[i], k);
@@ -352,7 +305,7 @@ class Kangaroo extends Animal {
     const low = poseKangaroo(this.wildlife.models.kangaroo.joints, this.pose, this.bones);
     this.lift = this.phase < PUSH ? -low : Math.max(-low, hopHeight(this.phase, 0.14 + 0.035 * this.speed, this.push, this.land));
     this.moving.value = 1;
-    if (left < 1.2 && this.phase < last) {
+    if (stuck || (left < 1.2 && this.phase < last)) {
       this.to = null;
       this.mood = 'alert';
       this.wait = this.between(1.5, 5);
@@ -386,7 +339,7 @@ class Bird extends Animal {
   spot() {
     const { home, wildlife } = this;
     const feeds = home.ground && this.random() < (FORAGES[this.species] ?? 0);
-    const free = home.perches.filter((p) => !p.taken);
+    const free = home.perches.filter((p) => !wildlife.taken.has(p.key));
     if (feeds) {
       const at = home.ground;
       const a = this.random() * TAU;
@@ -401,7 +354,7 @@ class Bird extends Animal {
 
   settle(at) {
     this.at = at;
-    if (!at.ground) at.taken = this;
+    if (!at.ground) this.wildlife.taken.set(at.key, this);
     this.x = at.x;
     this.y = at.y;
     this.z = at.z;
@@ -414,11 +367,21 @@ class Bird extends Animal {
     this.stop = 0;
   }
 
+  leavePerch(at) {
+    if (this.wildlife.taken.get(at.key) === this) this.wildlife.taken.delete(at.key);
+  }
+
+  dispose() {
+    super.dispose();
+    this.leavePerch(this.at);
+    if (this.flight) this.leavePerch(this.flight.to);
+  }
+
   fly(to = this.spot()) {
     if (this.flight) return;
     const from = { x: this.x, y: this.y + 0.12, z: this.z };
-    if (this.at.taken === this) this.at.taken = null;
-    if (!to.ground) to.taken = this;
+    this.leavePerch(this.at);
+    if (!to.ground) this.wildlife.taken.set(to.key, this);
     this.perch.value.set(0, 0, 0, 0);
     const d = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
     this.flight = { from, to, t: 0, d, time: d / FLIGHT[this.species].speed + 0.9, rise: Math.min(9, 0.8 + 0.12 * d), wide: this.between(-0.22, 0.22) * d };
@@ -442,7 +405,7 @@ class Bird extends Animal {
     const near = Math.hypot(this.x - eye.x, this.y - eye.y, this.z - eye.z);
     if (this.flight) return this.travel(dt);
     this.wait -= dt;
-    if (near < FLIGHT[species].shy * shy * this.home.shy && this.stop <= 0) {
+    if (calm && near < FLIGHT[species].shy * shy * this.home.shy && this.stop <= 0) {
       const spots = Array.from({ length: 5 }, () => this.spot());
       const away = (p) => Math.hypot(p.x - eye.x, p.z - eye.z);
       this.stop = 2;
@@ -562,7 +525,7 @@ const KNOWN = [
 ];
 
 export class Wildlife {
-  constructor(viewer, { models, open }, posts, shared) {
+  constructor(viewer, { models, open, perches }, posts, shared) {
     this.viewer = viewer;
     this.open = open;
     this.posts = posts;
@@ -577,8 +540,9 @@ export class Wildlife {
       }
       this.models[name] = { joints: levels[0].joints, length: hi - lo, levels: levels.map(geometry) };
     }
-    this.footholds = viewer.trees.shapes.map(footholds);
-    this.crowns = viewer.trees.shapes.map(crownTops);
+    this.gums = perches;
+    this.taken = new Map(); // which bird has each perch, whatever its flock
+    this.stir = [false, false];
     this.homes = new Map();
     this.age = [0, 0];
   }
@@ -638,8 +602,9 @@ export class Wildlife {
     trunks.sort((a, b) => (crown ? b.height - a.height : Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)));
     for (const tree of trunks.slice(0, 14)) {
       const shape = trees.shapes[tree.shape];
-      const bare = crown ? this.crowns[tree.shape]
-        : this.footholds[tree.shape].filter(({ p, room }) => room > 0.7 && p[1] > low * shape.height && p[1] < high * shape.height).slice(0, 8);
+      const { holds, tops } = this.gums[tree.shape];
+      const bare = crown ? tops
+        : holds.filter(({ p, room }) => room > 0.7 && p[1] > low * shape.height && p[1] < high * shape.height).slice(0, 8);
       const first = Math.floor(tree.hash * 97);
       for (let i = 0; i < Math.min(each, bare.length); i++) found.push(foothold(bare[(first + i) % bare.length], shape, tree));
     }
@@ -653,7 +618,8 @@ export class Wildlife {
       near.sort((a, b) => a[0] - b[0]);
       found.unshift(...near.filter(([, p], i) => i % 3 === 0 && !this.shaded(p.x, p.z)).slice(0, 6).map(([, p]) => p));
     }
-    return found;
+    for (const p of found) p.key = `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}`;
+    return found.filter((p) => !this.taken.has(p.key));
   }
 
   // An open spot in a cell with room around it, or null.
@@ -716,7 +682,7 @@ export class Wildlife {
     const reach = NEAR.kangaroo;
     for (const [key, home] of this.homes) {
       if (Math.hypot(home.x - eye.x, home.z - eye.z) < reach + 1.5 * CELL) continue;
-      home.animals.forEach((a) => a.dispose());
+      home.animals.forEach((a) => { this.shadow(a, true); a.dispose(); });
       this.homes.delete(key);
     }
     let next = null;
@@ -741,30 +707,41 @@ export class Wildlife {
     if (viewer.clearance < 400) this.gather(eye);
     const perRadian = viewer.size.y / (2 * Math.tan((viewer.camera.fov * Math.PI) / 360));
     const mood = { calm: air.day > 0.12 && air.rain < 1.5 && Math.hypot(...air.wind) < 10, shy: walking ? 1 : 1.3 };
-    const stir = [false, false];
     for (const a of this.all()) {
       const off = Math.hypot((a.x ?? 0) - eye.x, (a.z ?? 0) - eye.z);
       const seen = off < NEAR[a.kind] && viewer.clearance < 400 && (a.kind === 'kangaroo' || air.day > 0.02);
       if (!seen) {
-        a.mesh.visible = a.shade.visible = false;
+        a.mesh.visible = false;
+        this.shadow(a);
         continue;
       }
       if (a.kind === 'kangaroo') a.update(dt, eye, walking ? 9 : 12);
       else a.update(dt, eye, mood);
       a.draw(a.kind === 'kangaroo' ? 'kangaroo' : a.form(), eye, perRadian);
-      if (a.shade.visible && a.moving.value) {
-        if (a.far < 34) stir[0] = true;
-        else if (a.kind === 'kangaroo') stir[1] = true;
-      }
+      this.shadow(a);
     }
-    // The shadow maps are only redrawn when something in them has moved, and
-    // not at every frame even then.
+    // A map is redrawn when an animal in it moves, comes or goes, though not at every frame.
     [1 / 30, 1 / 8].forEach((least, k) => {
       this.age[k] += dt;
-      if (!stir[k] || this.age[k] < least) return;
+      if (!this.stir[k] || this.age[k] < least) return;
       this.age[k] = 0;
+      this.stir[k] = false;
       viewer.near.cascades[k].centre.x = NaN;
     });
+  }
+
+  // Close animals cast into the sharpest shadow map and kangaroos into the next as well.
+  shadow(a, gone = !a.mesh.visible) {
+    [a.far < 34, a.kind === 'kangaroo' && a.far < 130].forEach((within, k) => {
+      const casts = within && !gone;
+      if (casts !== a.casts[k] || (casts && a.moving.value)) this.stir[k] = true;
+      a.casts[k] = casts;
+    });
+  }
+
+  // Leaves in the scene only what one shadow map should hold.
+  cast({ k }) {
+    for (const a of this.all()) a.shade.visible = a.casts[k] ?? false;
   }
 
   // The nearest bird of a kind lifts its head and calls, if there is one in earshot.

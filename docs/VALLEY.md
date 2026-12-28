@@ -92,7 +92,8 @@ The species live in the district, but the animals are simulated: nobody has surv
 - [`fauna.js`](../internal/valley/web/js/fauna.js) sculpts and paints each animal at life size, in three levels of detail. No model or texture is downloaded.
 - [`gait.js`](../internal/valley/web/js/gait.js) sets the joint angles for grazing, hopping, perching and flight.
 - [`paddocks.js`](../internal/valley/web/js/paddocks.js) maps the open grass. Fences, roads, creeks, ponds and houses close it, so a mob keeps to its own paddock.
-- [`wildlife.js`](../internal/valley/web/js/wildlife.js) chooses homes and perches, moves the animals and draws them in the valley's own light and shadow. `KNOWN` lists the two families that Places promises. If the forest changes, check that the kookaburras' gum still stands.
+- [`perches.js`](../internal/valley/web/js/perches.js) finds the bare limbs and crown tops of each gum shape.
+- [`wildlife.js`](../internal/valley/web/js/wildlife.js) chooses homes, moves the animals and draws them in the valley's own light and shadow. `KNOWN` lists the two families that Places promises. If the forest changes, check that the kookaburras' gum still stands.
 
 ## Gliding
 

@@ -8,6 +8,7 @@ import { growTrees } from './grow.js';
 import { buildLandmarks } from './landmarks.js';
 import { paintLeaves } from './leaves.js';
 import { openGrass } from './paddocks.js';
+import { findPerches } from './perches.js';
 import { buildRibbons } from './ribbons.js';
 import { buildStructures } from './structures.js';
 
@@ -15,6 +16,7 @@ let dem;
 let manifest;
 let features;
 let landCover;
+let perches;
 
 const toHalf = (() => {
   const f = new Float32Array(1);
@@ -75,11 +77,15 @@ const tasks = {
 
   structures: () => buildStructures(features, dem),
 
-  trees: ({ leafSize }) => ({ shapes: growTrees(), leaves: paintLeaves(leafSize) }),
+  trees({ leafSize }) {
+    const shapes = growTrees();
+    perches = findPerches(shapes);
+    return { shapes, leaves: paintLeaves(leafSize) };
+  },
 
   forest: ({ from }, part) => unpackForest({ manifest, features, cover: landCover, from }, part),
 
-  fauna: () => ({ models: growFauna(), open: openGrass(landCover, manifest.cover, features) }),
+  fauna: () => ({ models: growFauna(), open: openGrass(landCover, manifest.cover, features), perches }),
 };
 
 function buffers(value, out = []) {

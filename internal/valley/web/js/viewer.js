@@ -413,7 +413,7 @@ export class Viewer {
     if (this.clearance < 30) this.ground.paint.readLift(camera.position.x, camera.position.z);
     this.selectScene();
     this.near.update(camera.position, camera.getWorldDirection(vec3()), (x, z) => this.dem.at(x, z), this.clearance, frame.uSunDir.value.toArray(), (c) => {
-      this.trees.cast(c); this.roots.cast(c); this.built.cast(c); this.meadow.cast(c); this.stones.cast(c);
+      this.trees.cast(c); this.roots.cast(c); this.built.cast(c); this.meadow.cast(c); this.stones.cast(c); this.wildlife?.cast(c);
     }, 4);
     this.sky.uniforms.uPixel.value = Math.max(1, this.size.y / 1080);
     renderer.setRenderTarget(this.buffer);
