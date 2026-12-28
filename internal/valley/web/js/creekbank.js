@@ -102,8 +102,8 @@ function strand(limbs, a, b, length, nx, nz, half, dry, near) {
 // cross-section is a pair of vertices, offset past the actual water's edge.
 export function creekBanks({ data, index, bar }, eyeX, eyeZ, reach, habitat) {
   const plants = [], limbs = [], segments = [];
-  const near = (x, z) => (x - eyeX) ** 2 + (z - eyeZ) ** 2 <= reach * reach;
-  const nearTwig = (x, z) => near(x, z) && (x - eyeX) ** 2 + (z - eyeZ) ** 2 <= (TWIG_REACH + 8) ** 2;
+  const inRange = (x, z) => (x - eyeX) ** 2 + (z - eyeZ) ** 2 <= reach * reach;
+  const nearTwig = (x, z) => inRange(x, z) && (x - eyeX) ** 2 + (z - eyeZ) ** 2 <= (TWIG_REACH + 8) ** 2;
   const edge = (i) => {
     const other = i + Math.sign(data[i + 3]) * 7;
     const x = data[i], z = data[i + 2];
@@ -150,7 +150,10 @@ export function creekBanks({ data, index, bar }, eyeX, eyeZ, reach, habitat) {
         return lerp(patches[p], patches[p + 1], smoothstep(p, p + 1, 3 * t));
       };
       const floodLine = (patch, bend) => (1.84 - 0.63 * patch) * smoothstep(0.15, 0.62, bend);
-      const count = habitat && !site ? 0 : Math.ceil(length * 6);
+      // A clearing behind a bank can leave a grassy strip at the water.
+      // In that case keep the default mix and check each root and runner.
+      const near = habitat && !site ? (x, z) => inRange(x, z) && habitat(x, z, nx, nz) : inRange;
+      const count = Math.ceil(length * 6);
       for (let k = 0; k < count; k++) {
         const t = (k + rnd()) / count;
         const u = lerp(a.x, b.x, t), v = lerp(a.z, b.z, t);
@@ -200,7 +203,7 @@ export function creekBanks({ data, index, bar }, eyeX, eyeZ, reach, habitat) {
           const t = spread(), back = 2.35 + width * spread(), seed = spread();
           const u = lerp(a.x, b.x, t), v = lerp(a.z, b.z, t);
           const x = u - nx * back, z = v - nz * back;
-          if (!near(x, z)) continue;
+          if (!inRange(x, z)) continue;
           const density = 0.56 * lerp(from, to, t) + 0.44 * patchAt(t) - 0.22 * gravel(t, u, v);
           if (seed > bramble * smoothstep(0.23, 0.68, density) || !habitat(x, z, nx, nz)?.scrub) continue;
           plants.push(x, lerp(a.y, b.y, t), z, seed, nx, nz, 1.28 + patchAt(t) * 0.85, BRAMBLE);
@@ -225,7 +228,7 @@ export function creekBanks({ data, index, bar }, eyeX, eyeZ, reach, habitat) {
       const stick = wood() < 0.51, large = !stick && wood() < 0.34;
       const back = stick ? -half * (0.45 + 0.24 * wood()) : 0.65 + 0.78 * wood();
       const x = u - nx * back, z = v - nz * back;
-      if (!near(x, z)) continue;
+      if (!inRange(x, z)) continue;
       const across = half * (large ? 1.22 + 0.28 * wood() : 0.58 + 0.38 * wood() + 0.24 * Math.tanh(bend));
       const downstream = (stick ? 0.68 + wood() : 2.7 * wood() - 1.0) / length;
       const tipX = u + nx * across + downstream * (b.x - a.x);

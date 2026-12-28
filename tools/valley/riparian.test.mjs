@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { creekBanks, bankHabitat } from '../../internal/valley/web/js/creekbank.js';
+import { creekBanks, bankHabitat, RUNNER_MAX } from '../../internal/valley/web/js/creekbank.js';
 import { BRAMBLE, FERN, TUSSOCK, bramble } from '../../internal/valley/web/js/leaves.js';
 import { THREE } from '../../internal/valley/web/js/gpu.js';
 import { Meadow } from '../../internal/valley/web/js/meadow.js';
@@ -9,8 +9,8 @@ import { random } from '../../internal/valley/web/js/grow.js';
 
 // Opposite banks on a straight reach, with independent tree cover on either
 // side. Rotating a camera or crossing a cell must not move the rooted plants.
-function site(east, west, rise = 0) {
-  const grid = { width: 6, height: 42, x0: -30, y1: 10, cell: 10 };
+function site(east, west, rise = 0, boundary = 0) {
+  const grid = { width: 6, height: 42, x0: boundary - 30, y1: 10, cell: 10 };
   const pixels = new Uint8Array(4 * grid.width * grid.height);
   for (let i = 0; i < pixels.length; i += 4) {
     const [kind, shade] = i / 4 % grid.width < 3 ? west : east;
@@ -53,6 +53,16 @@ test('the same bend carries low grass on open ground and thickets back up the op
     assert.ok(!thickets(open).some(([x]) => x > half + 3));
     assert.deepEqual(roots(water, habitat, 38), all.filter(([x, , z]) => Math.hypot(x, z - 200) <= 38));
   }
+});
+
+test('a garden behind a grassy strip excludes only roots inside the garden', () => {
+  // Water ends at x = 3.5 m. The sample at x = 6.5 m falls in the garden.
+  const water = stream(3.5), garden = 5;
+  const strip = roots(water).filter(([x]) => x > 0 && x < garden);
+  assert.ok(strip.some((p) => p[6] <= RUNNER_MAX));
+  assert.ok(strip.some((p) => p[6] > RUNNER_MAX));
+  const mixed = roots(water, site([2, 0], pasture, 0, garden));
+  assert.deepEqual(mixed.filter(([x]) => x > 0), strip);
 });
 
 test('shaded tributaries favour ferns and leave open bars and cleared land bare', () => {
