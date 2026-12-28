@@ -7,6 +7,7 @@ import { Labels } from './labels.js';
 import { Quality } from './quality.js';
 import { FrameStats, WEATHER_SCENES, WeatherPreview } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
+import { address, cameraPlace, placeActions } from './saved-place.js';
 
 const MINUTE = 60e3;
 const REFRESH = 5 * MINUTE; // the station reports every five minutes
@@ -43,6 +44,14 @@ function choices(list, items, choose) {
     row.append(button);
     return row;
   }));
+}
+
+function secretPlace(current, visit) {
+  const save = $('save-place'), remove = $('remove-place'), go = $('visit-place');
+  const status = $('secret-status');
+  const act = placeActions({ dialog: $('places'), save, remove, go, status }, current, visit);
+  $('open-places').addEventListener('click', () => act());
+  for (const button of [save, remove, go]) button.addEventListener('click', () => act(button));
 }
 
 function debugPanel(viewer, enabled, onHide) {
@@ -209,6 +218,19 @@ async function boot() {
   });
 
   // Places, seasons, names, help and detail.
+  let arrival = linked ? { view: [x, -north, height, bearing, tilt], mode: explorer.mode } : null;
+  const current = () => cameraPlace(viewer, explorer.mode, arrival);
+  const remember = (place) => {
+    if (preview.scene) return; // keep the return view in the address
+    const hash = address(place);
+    if (hash !== location.hash) history.replaceState(null, '', hash);
+  };
+  secretPlace(current, (place) => {
+    if (!preview.scene) arrival = place;
+    explorer.jump(place.view, place.mode);
+    remember(place);
+    canvas.focus();
+  });
   opens($('open-places'), $('places'));
   choices($('place-list'), PLACES, (p) => {
     explorer.leave();
@@ -319,14 +341,7 @@ async function boot() {
   requestAnimationFrame(loop);
   setTimeout(() => cover.classList.add('done'), 400); // let the eye settle first
 
-  let kept = '';
-  setInterval(() => {
-    if (preview.scene) return; // keep the return view in the address
-    const { position } = viewer.camera;
-    const here = [position.x, -position.z, viewer.clearance, (((viewer.yaw * DEG) % 360) + 360) % 360, viewer.pitch * DEG].map((v, i) => Number(v.toFixed(i === 2 ? 1 : 0))).join(',');
-    if (here !== kept) history.replaceState(null, '', `#${here}`);
-    kept = here;
-  }, 1500);
+  setInterval(() => remember(current()), 1500);
   addEventListener('hashchange', () => location.reload()); // a link to another view, opened here
 }
 

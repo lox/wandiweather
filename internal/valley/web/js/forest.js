@@ -52,6 +52,89 @@ function orchardTrees(orchards, tiles) {
   }
 }
 
+// The crowns seen from above often sit back from the water, leaving the bank
+// itself bare. Try a few tall gums close enough to reach across the channel.
+// Group them by survey block so the measured trees can claim their space first.
+function creekGums({ creeks, fences, power, landmarks }, cover, made, decks) {
+  const blocks = new Map();
+  const natural = new Set([1, 8, 9, CREEKSIDE, 12]); // grass, native forest and scrub
+  const { ground, footprints } = landmarks;
+  const obstacles = [
+    ...fences.map((f) => [worldLine(f.p), 0.8]),
+    ...power.map((l) => [worldLine(l.p), 5]),
+  ];
+  for (let i = 0; i < footprints.length; i += 6) {
+    const [x, z, a, b] = footprints.slice(i, i + 4);
+    obstacles.push([[x, z, x, z], Math.hypot(a, b) + 3]);
+  }
+  const blocked = nearLine(obstacles, 0);
+  for (const creek of creeks) {
+    const half = creek.w / 20;
+    if (half < 1.5) continue;
+    const p = worldLine(creek.p);
+    for (const side of [-1, 1]) {
+      let along = hash(p[0] * 10, p[1] * 10 + side) / 8192;
+      for (let i = 2; i < p.length; i += 2) {
+        const dx = p[i] - p[i - 2], dz = p[i + 1] - p[i - 1];
+        const length = Math.hypot(dx, dz);
+        while (along < length) {
+          const u = p[i - 2] + dx * along / length, v = p[i - 1] + dz * along / length;
+          const seed = hash(Math.round(u * 10), Math.round(v * 10) + side);
+          along += 4 + (seed & 255) / 35;
+          // Leave whole stretches open, independently on each bank.
+          if (hash(Math.floor(u / 34), 2 * Math.floor(v / 34) + (side > 0 ? 1 : 0)) < 17500) continue;
+          const back = side * (half + 0.85 + (seed >> 8) / 130);
+          // Test the same position that survives packing, even at a tile edge.
+          const x = Math.round((u + dz * back / length - PACK.x0) * PACK.xs) / PACK.xs + PACK.x0;
+          const z = Math.round((v - dx * back / length - PACK.z0) * PACK.zs) / PACK.zs + PACK.z0;
+          const col = Math.floor((x - PACK.x0) / 10), row = Math.floor((z - PACK.z0) / 10);
+          if (!natural.has(cover.kind[row * cover.width + col])) continue;
+          const { off, yard, road } = ground(x, z);
+          if (off < 0.7 || off > 3.1 || yard || road < 2.5 || made(x, z) || decks(x, z) || blocked(x, z)) continue;
+          const key = `${Math.floor((x - PACK.x0) / 1024)},${Math.floor((z - PACK.z0) / 1024)}`;
+          if (!blocks.has(key)) blocks.set(key, []);
+          const h = hash(seed, 19);
+          blocks.get(key).push([x, z, 16 + (h & 255) / 22, FORM.tallGum, 4 + ((h >> 8) % 3)]);
+        }
+        along -= length;
+      }
+    }
+  }
+  return blocks;
+}
+
+// Two-metre cells. Keep a wider gap to a tall tree than to a sapling.
+function fillGaps(gums, extra, x0, z0, raw, counts, n) {
+  const taken = new Uint8Array(512 * 512);
+  const cell = (x, z) => Math.floor((x - x0) / 2) + Math.floor((z - z0) / 2) * 512;
+  let i = 0;
+  for (let t = 0; t < 16; t++) {
+    const tx = x0 + (t & 3) * 256, tz = z0 + (t >> 2) * 256;
+    for (const end = i + counts[t]; i < end; i++) {
+      const k = cell(tx + raw[64 + i], tz + raw[64 + n + i]);
+      const height = raw[64 + 2 * n + i] / 4;
+      taken[k] = Math.max(taken[k], height < 7 ? 1 : height < 12 ? 2 : 3);
+    }
+    for (const [x, z] of extra[t]) taken[cell(x, z)] = 3;
+  }
+  for (const gum of gums) {
+    const [x, z] = gum;
+    const u = x - x0, v = z - z0;
+    // A neighbouring block may not have arrived yet.
+    if (Math.min(u, v, 1024 - u, 1024 - v) <= 6) continue;
+    const k = cell(x, z);
+    let free = true;
+    for (let r = -3; r <= 3 && free; r++) {
+      for (let c = -3; c <= 3; c++) {
+        if (taken[k + r * 512 + c] >= Math.max(1, Math.abs(r), Math.abs(c))) free = false;
+      }
+    }
+    if (!free) continue;
+    taken[k] = 3;
+    extra[Math.floor(u / 256) + 4 * Math.floor(v / 256)].push(gum);
+  }
+}
+
 export async function unpackForest({ base, manifest, features, cover, from }, part) {
   const { cols, rows } = manifest.trees;
   const raster = new Uint8Array(RASTER.width * RASTER.height);
@@ -73,6 +156,7 @@ export async function unpackForest({ base, manifest, features, cover, from }, pa
     }),
   ], 1.2);
   const decks = nearLine(features.bridges.map((b) => [worldLine(b.p), b.w / 20]), 4);
+  const gums = creekGums(features, cover, made, decks);
   const blocks = [];
   for (let by = 0; by < rows; by++) {
     for (let bx = 0; bx < cols; bx++) {
@@ -109,6 +193,8 @@ export async function unpackForest({ base, manifest, features, cover, from }, pa
     const counts = new Uint32Array(raw.buffer.slice(0, 64));
     const n = counts.reduce((a, b) => a + b, 0);
     const extra = Array.from({ length: 16 }, (_, t) => planted.get(`${bx * 4 + (t & 3)},${by * 4 + (t >> 2)}`) || []);
+    const bank = gums.get(`${bx},${by}`);
+    if (bank) fillGaps(bank, extra, x0, z0, raw, counts, n);
     const data = new Uint16Array((3 * n + extra.reduce((a, e) => a + e.length, 0)) * 4);
     const starts = new Uint32Array(17);
     const tall = new Uint32Array(16); // how many of each tile's trees show from afar

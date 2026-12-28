@@ -12,7 +12,7 @@ The model covers 10 km by 18 km at full detail, from Bright to the head of Morse
 | Trees | Meta and WRI canopy height at 1 m, worked out from satellite photos of February 2019, or December 2016 in the eastern quarter | 657,374 crowns stand where the photos show them. 1.8 million more fill the same closed forest. Pines are grown forward, and harvested and replanted blocks follow the satellite pass of 22 December 2026. |
 | Ground colour | Sentinel-2, six two-month composites and the latest clear pass | 10 m pixels. Roofs and tree shadows are painted over with the open ground around them, and evergreen trees keep their summer colour. Grass, stones and leaf shapes are drawn in. |
 | Buildings | Overture outlines, about half with heights | Position and shape are mapped. Walls, roofs, windows and verandas are typical, not real, except at the [public landmarks](#public-landmarks). |
-| Creeks | OpenStreetMap for Morses, its west branch, Growlers and Snowy; Vicmap for the rest | Position and direction are mapped, then moved a few metres where a road would run through the water. Width, speed, bars and stones are typical. |
+| Creeks | OpenStreetMap for Morses, its west branch, Growlers and Snowy, and Vicmap for the rest | The viewer follows the mapped course, with small shifts to avoid roads. It generates the bed, sandbars, rocks, vegetation and fallen timber. Flow speed is an estimate based on slope and the cross section under water. |
 | Roads, bridges, dams | OpenStreetMap | Position is mapped. A way that crosses a flowing creek with no bridge mapped gets a plain one. The two swing bridges follow photos. |
 | Fences, grass, undergrowth, fallen wood | None | Fences follow Vicmap property lines. The rest is a guess from photos, placed by land cover. |
 | Sun, Moon, stars | Computed | Sun and Moon within 0.1° of PyEphem while they are up. |
@@ -75,11 +75,17 @@ Run one build at a time: the steps share `manifest.json`. Downloads and slow ste
 
 The page needs WebGL2 with float render targets, and a real GPU. It picks its own detail level and keeps adjusting, and touch screens get smaller textures. The address keeps your place: `#east,north,height,bearing,tilt`. Add `?still` to stop the frame loop for screenshots; `window.valley` is the viewer.
 
+Under **Places → Secret place**, choose **Save this view** to remember one camera position, direction and walking or flying mode. **Visit** returns to it in the current weather. The bookmark stays in this browser for this site, including the port. If two tabs try to change it at once, the first save wins and the other tab shows the updated bookmark. Clearing site data removes it. The address still includes the current viewpoint, so take care when sharing a link.
+
 Press **F** to toggle the performance panel, or open `/valley?debug` to start with it visible. It averages FPS, time between frames and draw calls per frame over half a second, and resets when you switch tabs.
 
 Use **AO + shadows** to compare ambient occlusion and short contact shadows from the same spot. Try the benches and posts at `/valley?debug#253,187,1.7,272,-8`. Each switch restarts the counters. Closing the panel restores both effects.
 
 [`contact.js`](../internal/valley/web/js/contact.js) estimates how much skylight nearby surfaces block and traces the first half metre towards the Sun. It uses the depth of visible objects, so objects outside the frame cannot contribute. The effect fades out between 40 and 80 metres. The existing air pass samples these shadows, applies them to surfaces before adding haze and fog, and leaves the final smoothing to temporal antialiasing.
+
+[`current.js`](../internal/valley/web/js/current.js) maps the waterline of rocks and fallen timber in a 64-metre square around the camera. As the patch moves, it reuses rock wakes in the overlap and paints the timber from the new bank geometry. The current splits around each rock and the wet parts of each main stem. Water can pass under a dry arch. Faster runs break into flecks of whitewater on the upstream face, with smaller ripples trailing downstream. Within 18 metres, a finer water mesh raises the crests. These effects approximate the current for display.
+
+[`water.js`](../internal/valley/web/js/water.js) traces nearby reflections on the previous frame’s air sampling grid, then reads the colour from the full resolved image. Outside the frame, after a camera jump and at a distance, the water uses the sky, canopy heights and terrain instead. Falling rain adds rings at close range.
 
 Choose **Test weather** in the panel to jump to a viewpoint with simulated conditions. Click the effect at the bottom to switch it on and off at the same time of day. **Reset view** brings you back to the starting point. **Exit** or **F** restores your previous view and timeline. To open a scene directly, use `/valley?debug=rays` for sunbeams, or replace `rays` with `mist`, `fog`, `clouds`, `gold` or `rain`.
 
@@ -94,3 +100,20 @@ With a reversed depth buffer, the valley draws the ground after trees and buildi
 Browsers on Windows translate the shaders to Direct3D, whose compiler refuses some GLSL that other systems accept, such as writing to an array at a computed index or `textureLod` on a shadow map. Look at shader changes on Windows too.
 
 [`three-entry.js`](../tools/valley/three-entry.js) lists the parts of three.js in use and how to rebuild the vendored bundle.
+
+### Checking overlapping creek banks
+
+Only terrain near creek banks needs the quarter-metre grid. Where two reaches overlap, the edge of one bank must leave the neighbouring channel wet. To check the blend on the GPU, open `/valley?still` and run this in the console after `valley.loaded` becomes true. All four depth samples should be about 33 cm.
+
+```js
+const { THREE } = await import(new URL('../js/gpu.js', valley.model + '/'))
+const { paint } = valley.ground
+const x = 1889.26, z = 973.97
+paint.update({ x, z })
+const w = paint.windows[0], scale = paint.size / (2 * w.extent)
+const pixel = d => Math.floor((d + w.extent / 2) * scale - 0.5)
+const samples = new Uint16Array(16)
+await valley.renderer.readRenderTargetPixelsAsync(paint.rt, pixel(x - w.x), pixel(z - w.z), 2, 2, samples, undefined, 1)
+const depths = [2, 6, 10, 14].map(i => THREE.DataUtils.fromHalfFloat(samples[i]))
+console.assert(depths.every(d => d > 0.25 && d < 0.42), depths)
+```

@@ -9,6 +9,7 @@ import { Sky } from '../../internal/valley/web/js/sky.js';
 import { Stones } from '../../internal/valley/web/js/stones.js';
 import { Terrain } from '../../internal/valley/web/js/terrain.js';
 import { Trees } from '../../internal/valley/web/js/trees.js';
+import { waterMesh } from '../../internal/valley/web/js/water.js';
 
 function ground(gpu) {
   return new Ground(gpu, { mesh: Terrain.prototype.mesh }, { cover: { width: 1, height: 1 }, textures: { ground: { means: [] } } });
@@ -198,4 +199,46 @@ test('a narrow viewport submits less grass and widening it restores the original
   const narrow = count(375);
   assert.ok(narrow > 0 && narrow < wide);
   assert.equal(count(1536), wide);
+});
+
+test('only a nearby creek needs quarter-metre terrain, with stitched edges on dry ground', () => {
+  const terrain = Object.create(Terrain.prototype);
+  terrain.heightRange = () => [0, 1];
+  terrain.mesh({}, 32);
+  const grid = (x, y) => {
+    const count = terrain.select({ x, y, z: 1 }, y, { intersectsBox: () => true });
+    assert.ok(count < terrain.nodes.count, 'no patches lost to the instance limit');
+    return Math.min(...terrain.nodes.array.slice(0, count * 4).filter((_, i) => i % 4 === 2)) / 32;
+  };
+  assert.equal(grid(1, 2), 1, 'dry ground keeps its metre grid');
+  const data = [];
+  for (const z of [-12, 12]) for (const s of [1, -1]) data.push(8 + s * 3, 0, z, s * 3, 0, 2.2, 1);
+  for (const [x, z] of [[510, 0], [514, 0], [512, 4]]) data.push(x, 0, z, 0, 0, 1, -1);
+  terrain.setCreeks({ data, index: [0, 1, 2, 1, 3, 2, 4, 5, 6] });
+  assert.equal(grid(512, 2), 1, 'a pond has no ragged creek shore');
+  assert.ok(grid(1, 100) >= 1, 'a high flyover skips the extra detail');
+  assert.equal(grid(1, 2), 0.25);
+  const at = (x, z) => {
+    for (let i = 0; i < terrain.object.geometry.instanceCount; i++) {
+      if (terrain.nodes.getX(i) === x && terrain.nodes.getY(i) === z) return [terrain.nodes.getZ(i), terrain.stitch.getX(i)];
+    }
+    assert.fail(`no patch at ${x}, ${z}`);
+  };
+  assert.equal(at(-16, 0)[0], 16, 'leave one intermediate level between the bank and dry ground');
+  assert.deepEqual(at(0, 0), [8, 0], 'snap the west edge where the metre spacing doubles');
+  assert.equal(at(-64, 0)[0], 32, 'dry patches stay coarse in the same view');
+});
+
+test('water can reveal the real bed and submerged rocks in both depth conventions', () => {
+  for (const reversedDepthBuffer of [true, false]) {
+    const gpu = renderer();
+    gpu.capabilities.reversedDepthBuffer = reversedDepthBuffer;
+    const land = ground(gpu).mesh({}, 32);
+    const sky = new Sky(gpu, new Ephemeris(-36.7, 147));
+    const river = waterMesh({ data: new Float32Array(), bar: new Float32Array(), index: new Uint32Array() }, {}, {}, {});
+    assert.ok(land.renderOrder < river.renderOrder && river.renderOrder < sky.dome.renderOrder);
+    assert.ok(river.material.depthWrite);
+    assert.equal(river.material.blending, THREE.CustomBlending);
+    assert.equal(river.material.blendDst, THREE.OneMinusSrcAlphaFactor);
+  }
 });
