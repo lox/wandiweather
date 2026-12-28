@@ -81,6 +81,9 @@ test('each weather test isolates its effect at a fixed time and viewpoint', () =
     clouds: (w) => w.cover > 0 || w.high > 0,
     gold: (w) => w.warmSun !== false,
     rain: (w) => w.rain > 0,
+    wind: (w) => w.speed > 4 && w.gust > 9 && w.temp > 23,
+    storm: (w) => w.rain > 0 && w.storm,
+    night: (w) => w.rain > 0,
   };
   assert.deepEqual(WEATHER_SCENES.map((s) => s.id).sort(), Object.keys(checks).sort());
   for (const scene of WEATHER_SCENES) {
@@ -88,7 +91,9 @@ test('each weather test isolates its effect at a fixed time and viewpoint', () =
     const { time, weather } = p.viewer;
     assert.ok(checks[scene.id](weather), scene.id);
     assert.equal(time, p.viewer.season);
-    assert.ok(p.viewer.sky.ephemeris.sun(time).altitude > 0);
+    const sun = p.viewer.sky.ephemeris.sun(time).altitude;
+    assert.ok(scene.id === 'night' ? sun < -5 : sun > 0, scene.id);
+    if (scene.id === 'night') assert.ok(weather.temp > 15 && weather.wet > 0);
     const view = p.explorer.view;
     p.toggle();
     assert.equal(checks[scene.id](p.viewer.weather), false, scene.id);

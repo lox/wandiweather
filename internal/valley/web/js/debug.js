@@ -78,6 +78,9 @@ export const WEATHER_SCENES = [
   { id: 'clouds', name: 'Clouds', place: 'Above Mystic', at: '13:00', view: [-1100, -2250, 120, 152, -1], cloud: 40, off: { cover: 0, high: 0, gloom: 0 } },
   { id: 'gold', name: 'Golden light', place: 'Western ridges', at: '19:26', view: [-420, -760, 165, 181, -5], cloud: 26, off: { warmSun: false } },
   { id: 'rain', name: 'Rain', place: 'Wandi Pub', at: '13:30', view: [268, -189, 1.7, 281, 3], cloud: 98, dewpoint: 11.58, rain: 8, off: { rain: 0 } },
+  { id: 'wind', name: 'Summer gusts', place: 'Among the gums', at: '14:00', view: [-1820, -2210, 1.6, 90, -10], cloud: 18, temp: 29, dewpoint: 11, wind: 19, gust: 41, off: { wind: [0, 0], speed: 0, gust: 0 } },
+  { id: 'storm', name: 'Thunderstorm', place: 'Wandi Pub verandah', at: '16:00', view: [249, -187, 1.7, 175, -6], cloud: 100, dewpoint: 11.5, rain: 13, storm: true, off: { rain: 0, storm: false } },
+  { id: 'night', name: 'Evening shower', place: 'Morses Creek', at: '21:55', view: [-136, -611, 1.7, 276, -17], cloud: 48, temp: 21, dewpoint: 17, rain: 0.55, off: { rain: 0 } },
 ].map(({ at, ...scene }) => ({ ...scene, time: `2026-12-27T${at}:00+11:00` }));
 
 export class WeatherPreview {
@@ -99,9 +102,9 @@ export class WeatherPreview {
       };
     }
     // Keep test readings out of the station history and forecast.
-    const { time, rain = 0 } = scene;
+    const { time, rain = 0, temp = 12, wind = 2 } = scene;
     const weather = new Weather({
-      readings: [{ time, temp: 12, dewpoint: scene.dewpoint, wind_speed: 2, wind_dir: 'NW', rain_rate: rain }],
+      readings: [{ time, temp, dewpoint: scene.dewpoint, wind_speed: wind, wind_gust: scene.gust, wind_dir: 'NW', rain_rate: rain }],
       hours: [{ time, cloud_cover: scene.cloud }], past: [], rain_rate: rain, inversion: { active: true, strength: 3 },
     });
     this.scene = scene;
@@ -110,6 +113,7 @@ export class WeatherPreview {
     viewer.pace = 1;
     viewer.setSeason(viewer.time);
     this.on = weather.at(viewer.time, viewer.sky.ephemeris.sun(viewer.time).altitude);
+    this.on.storm = !!scene.storm;
     this.off = { ...this.on, ...scene.off };
     viewer.setWeather(this.state);
     this.resetView();

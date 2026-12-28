@@ -129,17 +129,27 @@ class GroundPaint {
     for (const w of this.windows) w.x = NaN;
   }
 
-  // How far roads and creeks raise or lower the ground at a point, read back from
-  // the finest level around the eye. It lags by a frame or two, so it covers a
-  // patch wider than a step.
+  // How far roads and creeks raise or lower the ground at a point.
   lift(x, z) {
+    return this.shape(x, z, 0) ?? 0;
+  }
+
+  // The blue channel holds signed water depth. A zero means dry ground,
+  // whereas a missing sample means the patch hasn't caught up yet.
+  waterDepth(x, z) {
+    return this.shape(x, z, 2);
+  }
+
+  // Match the linear filtering of uPaintShape on the finest level around
+  // the eye. Readback lags by a frame or two, so the patch spans several steps.
+  shape(x, z, channel) {
     const { window: w, values } = this.patch || {};
-    if (!w) return 0;
+    if (!w) return;
     const cell = 128 / (this.size / 2);
     const u = (x - w[0]) / cell - 0.5;
     const v = (z - w[1]) / cell - 0.5;
-    if (Math.min(u, v) < 0 || Math.max(u, v) >= PATCH_SIZE - 1) return 0;
-    const at = (i, j) => THREE.DataUtils.fromHalfFloat(values[(j * PATCH_SIZE + i) * 4]);
+    if (Math.min(u, v) < 0 || Math.max(u, v) >= PATCH_SIZE - 1) return;
+    const at = (i, j) => THREE.DataUtils.fromHalfFloat(values[(j * PATCH_SIZE + i) * 4 + channel]);
     const i = Math.floor(u);
     const j = Math.floor(v);
     return lerp(lerp(at(i, j), at(i + 1, j), u - i), lerp(at(i, j + 1), at(i + 1, j + 1), u - i), v - j);

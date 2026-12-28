@@ -91,7 +91,8 @@ function veranda(m, { P, side, a, b, floor, eaves, ground, roof, deep }) {
   const n0 = P(0, side, 0);
   const o0 = P(0, 0, 0);
   const n = [(n0[0] - o0[0]) * 0.196, 0.98, (n0[2] - o0[2]) * 0.196];
-  m.face([P(-a, outer, y0), P(a, outer, y0), P(a, inner, y1), P(-a, inner, y1)], n, [[-a, deep], [a, deep], [a, 0], [-a, 0]], roof);
+  const face = [P(-a, outer, y0), P(a, outer, y0), P(a, inner, y1), P(-a, inner, y1)];
+  m.face(face, n, [[-a, deep], [a, deep], [a, 0], [-a, 0]], roof);
   m.face([P(-a, outer, y0 - 0.18), P(a, outer, y0 - 0.18), P(a, outer, y0), P(-a, outer, y0)], [n[0] / 0.196, 0, n[2] / 0.196], [[0, 0], [2 * a, 0], [2 * a, 0.18], [0, 0.18]], TRIM);
   // Deck with a skirt down to the ground.
   m.face([P(-a, inner, floor - 0.03), P(a, inner, floor - 0.03), P(a, outer, floor - 0.03), P(-a, outer, floor - 0.03)], [0, 1, 0], [[0, 0], [2 * a, 0], [2 * a, deep], [0, deep]], TIMBER, [0.4, 0.4, 0.75, 0.75]);
@@ -101,6 +102,7 @@ function veranda(m, { P, side, a, b, floor, eaves, ground, roof, deep }) {
     const s = -a + 0.08 + ((2 * a - 0.16) * i) / (count - 1);
     m.beam(P(s, outer - side * 0.08, floor - 0.03), P(s, outer - side * 0.08, y0 - 0.05), 0.1, 0.1, POST);
   }
+  return face;
 }
 
 function tank(m, x, z, y, r, h) {
@@ -118,7 +120,7 @@ function tank(m, x, z, y, r, h) {
   for (let i = 0; i < n; i++) m.face([lid[i], lid[(i + 1) % n], [x, y + h + 0.25, z]], [0, 1, 0], [[0, 0], [0, 0.4], [r, 0.2]], s);
 }
 
-function building(m, b, dem, name, footprints) {
+function building(m, b, dem, name, footprints, verandas) {
   const rects = b.r.map((r) => {
     let [x, y, w, h, angle] = [r[0] / 10, r[1] / 10, r[2] / 10, r[3] / 10, r[4]];
     if (h > w) [w, h, angle] = [h, w, angle + Math.PI / 2];
@@ -168,7 +170,8 @@ function building(m, b, dem, name, footprints) {
     if (i) return;
     const side = front === 0 ? 1 : -1;
     if (!shed && !church && storeys === 1 && area > 65 && (pub || rnd() < (trade ? 0.4 : 0.62))) {
-      veranda(m, { P: p.P, side, a: r.a * (pub || rnd() < 0.6 ? 1 : 0.62), b: r.b, floor, eaves: eaves - drop, ground: low, roof, deep: pub ? 2.8 : 1.9 + 0.6 * rnd() });
+      const face = veranda(m, { P: p.P, side, a: r.a * (pub || rnd() < 0.6 ? 1 : 0.62), b: r.b, floor, eaves: eaves - drop, ground: low, roof, deep: pub ? 2.8 : 1.9 + 0.6 * rnd() });
+      for (const point of face) verandas.push(...point);
     }
     if (!shed && !trade && !church && rnd() < 0.42) { // chimney
       const s = (rnd() - 0.5) * r.a * 1.1;
@@ -272,8 +275,10 @@ export function buildStructures(features, dem) {
   };
 
   const { made, solids, footprints, roofs, decks, stones, lamps, ground: bank } = features.landmarks;
+  // Keep rain shelter beyond the walls separate from the landmark label occluders.
+  const verandas = [];
   for (const s of stones) tile(s[0], s[2]).stones.push(...s);
-  for (const b of features.buildings) if (!made.has(b)) building(block(b.r[0][0] / 10, -b.r[0][1] / 10), b, dem, b.n >= 0 ? features.names[b.n] : '', footprints);
+  for (const b of features.buildings) if (!made.has(b)) building(block(b.r[0][0] / 10, -b.r[0][1] / 10), b, dem, b.n >= 0 ? features.names[b.n] : '', footprints, verandas);
 
   // Property boundaries. Out of town they are post and wire; in it, a mix.
   const post = (p, kind, h) => tile(p[0], p[2]).posts.push(p[0], p[1], p[2], kind + Math.min(0.99, h / 10));
@@ -447,6 +452,7 @@ export function buildStructures(features, dem) {
     water: buildWater(features),
     footprints: new Float32Array(footprints),
     roofs: new Float32Array(roofs),
+    verandas: new Float32Array(verandas),
     decks: new Float32Array([...decks, ...spans.decks]),
     lamps,
   };

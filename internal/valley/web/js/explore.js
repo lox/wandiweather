@@ -188,11 +188,14 @@ export class Explorer extends EventTarget {
     const { camera, yaw, trees } = this.viewer;
     const { x, y, z } = camera.position;
     this.pilot = new Paraglider(this, { x, y, z, heading: yaw });
+    // Reduced motion can finish the rise before the first audio sample.
+    const { height } = this.pilot;
+    this.pilot.groundStart = height < 3 ? { x, y, z, height } : null;
     this.glideView ??= new GlideView(this.viewer);
     // At ground level use the same assisted rise as Fly. In open air
     // deploy at the current altitude, even on a low pass.
     const top = trees.top(x, z, 9);
-    const rise = this.mode === 'walk' || this.pilot.height < 4 || y <= top;
+    const rise = this.mode === 'walk' || height < 4 || y <= top;
     this.launch = rise ? { from: y, to: Math.max(y, this.floor(x, z, Infinity) + 45, top + 8), elapsed: 0 } : null;
     this.glideView.open();
     this.setMode('glide');

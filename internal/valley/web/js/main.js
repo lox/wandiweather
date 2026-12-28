@@ -12,6 +12,8 @@ import { Quality } from './quality.js';
 import { FrameStats, WEATHER_SCENES, WeatherPreview } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
 import { address, cameraPlace, parseAddress, placeActions } from './saved-place.js';
+import { ValleySound } from './sound.js';
+import { soundPanel } from './sound-panel.js';
 
 const MINUTE = 60e3;
 const REFRESH = 5 * MINUTE; // the station reports every five minutes
@@ -167,6 +169,9 @@ async function boot() {
   };
   const first = refresh();
   await viewer.load((share) => { $('progress').value = share; });
+  const sound = new ValleySound(viewer);
+  document.addEventListener('visibilitychange', () => sound.visibility(document.hidden));
+  addEventListener('pagehide', () => sound.disable());
 
   timeline = new Timeline({ input: $('when'), strip: $('strip'), clock: $('clock'), play: $('play'), live: $('live') }, viewer.sky.ephemeris);
   labels = new Labels($('labels'), viewer);
@@ -246,6 +251,8 @@ async function boot() {
     const ms = timeline.time;
     const date = timeline.date(ms);
     const state = practice ? sunny : weather.at(ms, viewer.sky.ephemeris.sun(date).altitude);
+    // The hourly forecast supplies rain but doesn't report thunder.
+    state.storm = !practice && timeline.at == null && ms - weather.last < STALE && data?.condition?.base === 'storm';
     viewer.time = practice ? summer : date;
     viewer.pace = !practice && timeline.playing ? 40 : 1;
     viewer.setWeather(state);
@@ -305,7 +312,7 @@ async function boot() {
     const gliding = explorer.mode === 'glide';
     for (const m of ['walk', 'fly', 'glide']) press($(m), explorer.mode === m);
     $('instruments').hidden = $('practice').hidden = !gliding;
-    canvas.setAttribute('aria-label', gliding ? 'Gliding. Drag or use A and D to bank, W to speed up and S to brake. V switches views. Esc returns to Fly.' : controls);
+    canvas.setAttribute('aria-label', gliding ? 'Gliding. Drag or use A and D to bank, W to speed up and S to brake. V switches views. M toggles valley sounds. Esc returns to Fly.' : controls);
     if (!gliding) {
       setPractice(false);
       vario.silence();
@@ -319,26 +326,31 @@ async function boot() {
     explorer.startGlide();
     canvas.focus();
   });
-  $('camera').addEventListener('click', () => {
+  const viewButton = $('camera');
+  viewButton.addEventListener('click', () => {
     explorer.switchView();
-    press($('camera'), explorer.glideView.firstPerson);
+    const { firstPerson } = explorer.glideView;
+    press(viewButton, firstPerson);
+    viewButton.title = firstPerson ? 'Switch to chase view (V)' : 'Switch to pilot view (V)';
     canvas.focus();
   });
   addEventListener('keydown', (e) => {
     if (!explorer.pilot || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('dialog[open]')) return;
-    if (e.code === 'KeyV') $('camera').click();
+    if (e.code === 'KeyV') viewButton.click();
     if (e.code === 'Escape') explorer.takeOff();
   });
-  $('sound').addEventListener('click', async () => {
+  const beeps = $('vario');
+  beeps.addEventListener('click', async () => {
     try {
       if (!varioEnabled) await vario.enable();
       else vario.silence();
       varioEnabled = !varioEnabled;
-      press($('sound'), varioEnabled);
+      press(beeps, varioEnabled);
+      beeps.title = varioEnabled ? 'Mute lift and sink beeps' : 'Enable lift and sink beeps';
     } catch (error) {
       console.warn('Audio variometer unavailable', error);
-      $('sound').title = 'Audio unavailable in this browser';
-      $('sound').disabled = true;
+      beeps.title = 'Audio unavailable in this browser';
+      beeps.disabled = true;
     }
   });
   addEventListener('blur', () => vario.silence());
@@ -488,6 +500,7 @@ async function boot() {
     if (varioEnabled && explorer.pilot && !paused && document.hasFocus()) vario.update(explorer.pilot.climb);
     soaring.update(dt, air, viewer.time);
     draw(now, dt);
+    sound.update(now, state, explorer, soaring.pilots);
     labels.update(!preview.scene && !practice);
     quality.watch(dt);
     if (now - told < 100) return;
@@ -495,7 +508,10 @@ async function boot() {
     tell(state);
   };
   requestAnimationFrame(loop);
-  setTimeout(() => cover.classList.add('done'), 400); // let the eye settle first
+  setTimeout(() => {
+    cover.classList.add('done');
+    soundPanel(sound);
+  }, 400); // let the eye settle first
 
   setInterval(() => remember(current()), 1500);
   addEventListener('hashchange', () => location.reload()); // a link to another view, opened here

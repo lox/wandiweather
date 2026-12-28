@@ -3,6 +3,7 @@ import test from 'node:test';
 import { LiftGuide } from '../../internal/valley/web/js/guidance.js';
 import { Thermals } from '../../internal/valley/web/js/thermals.js';
 import { Explorer } from '../../internal/valley/web/js/explore.js';
+import { FlightSound } from '../../internal/valley/web/js/flight-sound.js';
 import { Paraglider } from '../../internal/valley/web/js/paraglider.js';
 import { THREE } from '../../internal/valley/web/js/gpu.js';
 
@@ -91,6 +92,26 @@ test('Glide from a flat path rises smoothly over the canopy, then Walk descends 
   assert.equal(e.mode, 'walk');
   assert.deepEqual(e.viewer.camera.position.toArray(), [x, 401.7, z]);
   assert.equal(e.viewer.tracked.visible, false);
+});
+
+test('launch steps follow the starting surface even when the first frame completes the ascent', () => {
+  for (const reduced of [false, true]) {
+    const e = visitor(1.7);
+    e.calm.matches = reduced;
+    e.viewer.current = { water: { data: [], index: [] } };
+    const clips = new Map([['billow', {}], ['paddock', {}]]);
+    const mix = new FlightSound({ currentTime: 0 }, null, clips);
+    const cues = [];
+    mix.shot = name => cues.push(name);
+    mix.loop = () => {};
+    e.startGlide();
+    // The scene advances before the mixer gets its first sample.
+    advance(e, 0.1);
+    if (reduced) assert.ok(e.pilot.height > 40);
+    mix.update(e.viewer, e, []);
+    mix.update(e.viewer, e, []);
+    assert.deepEqual(cues, ['billow', 'paddock', 'paddock']);
+  }
 });
 
 test('Walk outside the surveyed ground leaves the pilot hovering in place', () => {

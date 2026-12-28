@@ -65,6 +65,19 @@ test('trim is 36 km/h through the air and a west wind drifts the pilot east with
   assert.ok(Math.abs(p.x - x) < 0.001, 'the wind can change during a glide');
 });
 
+test('rising air stays distinct from the extra sink in a bank or under brakes', () => {
+  const p = pilot({ height: 95 });
+  const air = { ...still, thermals: { lift: () => 2.5 } };
+  fly(p, 1, { air });
+  const straight = p.climb;
+  assert.equal(p.lift, 2.5);
+  fly(p, 2, { air, turn: 1, bar: -1 });
+  assert.equal(p.lift, 2.5);
+  assert.ok(p.climb < straight - 1);
+  fly(p, 1);
+  assert.equal(p.lift, 0);
+});
+
 test('the descent from Mystic reaches the same valley floor at low frame rates', () => {
   const descent = hz => {
     const p = mystic();

@@ -29,6 +29,7 @@ export class Paraglider {
     this.bank = 0;
     this.speed = TRIM;
     this.climb = 0;
+    this.lift = 0;
     this.result = null;
   }
 
@@ -61,7 +62,8 @@ export class Paraglider {
     const sink = TRIM_SINK + 0.085 * (this.speed - TRIM) ** 2 + 4 * this.bank ** 2;
     // Autonomous pilots can control their descent on a landing circuit.
     // Apply that rate before testing the new height against trees and ground.
-    this.climb = approachSink == null ? lift(this, slope, air) - sink : -approachSink;
+    this.lift = approachSink == null ? lift(this, slope, air) : 0;
+    this.climb = approachSink == null ? this.lift - sink : -approachSink;
     this.y += this.climb * dt;
     this.height = this.y - ground;
 

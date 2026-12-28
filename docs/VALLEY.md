@@ -56,6 +56,25 @@ The weather sets cloud amount, height and drift. [`air.js`](../internal/valley/w
 
 Fog pools over the valley floor. Where the creek bed holds water, a thinner layer of mist rises and drifts with the wind. Its strength follows the same calm, damp conditions as valley fog. The exact banks of mist and gaps in the clouds are simulated. Shafts of light follow the shadows of clouds, ridges and nearby trees.
 
+## Listening to the valley
+
+Your first visit starts silent. Tap **Sound on** when the valley opens or use the speaker button to turn sound on and adjust the mix. You can also click or tab into the 3D view and press **M** to toggle sound while the view has focus. Your browser remembers your choice immediately, along with the overall volume and separate levels for creeks, wind and rain, wildlife and flight. If you left sound on, playback starts when you interact with the valley on your next visit.
+
+The 24 [sound files](VALLEY-SOUNDS.md) total about 2.9 MB. They load on demand and each has its own cache address. Hiding the tab suspends playback. Switching sound off cancels outstanding downloads and closes the audio context.
+
+Try these scenes with headphones. Open **Test weather** in the debug panel to switch scenes. **Exit** restores your previous view and weather.
+
+| Scene | What to listen for |
+|---|---|
+| [Morses Creek at dawn](http://localhost:8081/valley?debug=mist) | Face across the creek, turn around, then follow the faster water. Listen for a bird calling from a nearby gum. |
+| [Summer gusts](http://localhost:8081/valley?debug=wind) | Switch the wind off and listen for cicadas in the gaps. Fly above the trees to leave the insects behind. |
+| [Wandi Pub in a storm](http://localhost:8081/valley?debug=storm) | Walk out from under the verandah. The roof drumming recedes and the open rain brightens. |
+| [Evening shower](http://localhost:8081/valley?debug=night) | Listen for banjo frogs along the wet bank and crickets after dark. |
+
+[`habitat.js`](../internal/valley/web/js/habitat.js) samples mapped water, tree crowns and roofs around the eye. It sums short stretches of creek by length, width, speed and distance. The quiet water and whitewater can come from different directions on a bend. [`soundscape.js`](../internal/valley/web/js/soundscape.js) follows the moving gust pattern used to bend the trees. It estimates shelter and muffles sounds behind intervening terrain. Wildlife follows the selected Sun and season, the weather and the habitat. The live feed currently reports rain without identifying thunderstorms, so you’ll hear thunder only in the storm preview.
+
+[`sound.js`](../internal/valley/web/js/sound.js) pans the broad layers in stereo and uses Web Audio's binaural filter for individual calls. A call stays in one place while the listener moves. The audio clock keeps its normal pace when the time strip plays faster. A failed recording leaves the others playing, with a warning in the sound panel.
+
 ## Gliding
 
 Choose **Glide** beside **Walk** and **Fly**. The wing opens where you are, facing the same way. On foot or among trees, you rise to 45 m above the ground or higher to clear the canopy. In open air, you keep your altitude. For a view towards Bright, choose **Places → Mystic launch** first.
@@ -65,12 +84,16 @@ Choose **Glide** beside **Walk** and **Fly**. The wing opens where you are, faci
 | A and D, left and right arrows, or drag sideways | Bank into a turn. Release to level out. |
 | W, up arrow or drag up | Use the speed bar. |
 | S, down arrow or drag down | Brake. Holding the brakes steepens the descent. |
-| Camera button or V | Switch between chase and pilot views. |
-| Speaker button | Toggle the audio variometer. |
+| Eye button or V | Switch between chase and pilot views. |
+| Waveform beside the wind gauge | Toggle the variometer’s lift and sink tones independently of the speaker in the top toolbar. |
 | Fly or Esc | Hover at the pilot’s position. |
 | Walk | Descend to the ground below the pilot. |
 
 Touch down to keep walking where you landed. Beyond the detailed walking map you return to **Fly**. Saved views open hovering. The old `/valley?paraglide` shortcut opens a wing at the starting view.
+
+For a listening flight, turn on the top speaker, choose **Glide** and press **V** for the pilot's view. Hold **W** to hear the lines sing a little higher, then brake with **S**. Roll into a turn to hear the harness shift and air rush past the outside ear. Switch back to the chase camera to hear the valley more clearly. The **Flight** slider also controls nearby wings passing you in Walk and Fly.
+
+[`flight-sound.js`](../internal/valley/web/js/flight-sound.js) follows airspeed, bank and changes in rising air. The canopy flutters as you enter and leave a thermal and quietens in steady lift. On touchdown, [`landing-surface.js`](../internal/valley/web/js/landing-surface.js) checks the ground and channel under the pilot's feet to choose between footsteps and splashes. Raised decks sound like timber, and hard ground uses shorter, higher-pitched steps.
 
 Wind and sunlight follow the valley’s time strip. **Sunny practice** temporarily sets a sunny summer afternoon with a light northerly. Choose **Valley weather** or leave Glide to return to the previous time and season.
 

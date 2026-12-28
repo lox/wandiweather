@@ -27,15 +27,16 @@ var contentTypes = map[string]string{
 	".css":  "text/css; charset=utf-8",
 	".json": "application/json",
 	".webp": "image/webp",
+	".mp3":  "audio/mpeg",
 	// The viewer unpacks these itself, so they carry no Content-Encoding.
 	".gz": "application/octet-stream",
 }
 
 // site is the page and the embedded file at each address it names. Browsers and
 // Cloudflare keep a file for good, so its address holds a hash of what is in
-// it. Each file of the model has its own: few releases change the model, and
-// nobody should fetch again what a release left alone. Scripts import each
-// other by relative path, so they share one.
+// it. Each recording and model file has its own hash so that a release
+// leaves unchanged files in the cache. Scripts import each other by
+// relative path, so they share one.
 type site struct {
 	page  []byte
 	files map[string]string
@@ -46,6 +47,7 @@ var build = sync.OnceValue(func() site { return assemble(embedded) })
 func assemble(source fs.FS) site {
 	files := map[string]string{}
 	model := map[string]string{} // address of each file, by its name in the model
+	audio := map[string]string{} // fetched only when the listener turns sound on
 	var scripts []string
 	code := sha256.New()
 	err := fs.WalkDir(source, "web", func(name string, entry fs.DirEntry, err error) error {
@@ -53,10 +55,16 @@ func assemble(source fs.FS) site {
 			return err
 		}
 		data, err := fs.ReadFile(source, name)
-		if file, ok := strings.CutPrefix(name, "web/model/"); ok {
+		dir, file, _ := strings.Cut(strings.TrimPrefix(name, "web/"), "/")
+		if dir == "model" || dir == "audio" {
 			sum := sha256.Sum256(data)
-			model[file] = "/valley/" + hex.EncodeToString(sum[:6]) + "/model/" + file
-			files[model[file]] = name
+			address := "/valley/" + hex.EncodeToString(sum[:6]) + "/" + dir + "/" + file
+			files[address] = name
+			if dir == "audio" {
+				audio[file] = address
+			} else {
+				model[file] = address
+			}
 		} else if path.Ext(name) == ".js" {
 			scripts = append(scripts, strings.TrimPrefix(name, "web/"))
 			code.Write([]byte(name))
@@ -82,6 +90,7 @@ func assemble(source fs.FS) site {
 		panic("read valley manifest: " + err.Error())
 	}
 	manifest["files"] = model
+	manifest["audio"] = audio
 	var page bytes.Buffer
 	if err := template.Must(template.ParseFS(source, "web/index.html")).Execute(&page, map[string]any{"Assets": assets, "Scripts": scripts, "Manifest": manifest}); err != nil {
 		panic("render valley page: " + err.Error())
