@@ -33,15 +33,17 @@ func setupTestStore(t *testing.T) *Store {
 func TestActiveAlertsUseElapsedTimeAcrossZones(t *testing.T) {
 	s := setupTestStore(t)
 	now := time.Now()
-	// Older pollers stored the host's local time, including its UTC offset.
+	eucla, err := time.LoadLocation("Australia/Eucla") // Numeric zone name: +0845 +0845.
+	if err != nil {
+		t.Fatal(err)
+	}
 	for id, seen := range map[string]time.Time{
-		"fresh":   now.Add(-29 * time.Minute).In(time.FixedZone("PST", -8*3600)),
-		"expired": now.Add(-31 * time.Minute).In(s.loc),
+		"fresh":         now.Add(-29 * time.Minute).In(time.FixedZone("PST", -8*3600)),
+		"expired":       now.Add(-31 * time.Minute).In(s.loc),
+		"eucla-fresh":   now.Add(-29 * time.Minute).In(eucla),
+		"eucla-expired": now.Add(-31 * time.Minute).In(eucla),
 	} {
-		if err := s.UpsertAlert(emergency.Alert{ID: id, Severity: emergency.SeverityWarning}, now); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.db.Exec(`UPDATE emergency_alerts SET last_seen_at = ? WHERE id = ?`, seen, id); err != nil {
+		if err := s.UpsertAlert(emergency.Alert{ID: id, Severity: emergency.SeverityWarning}, seen); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -49,8 +51,25 @@ func TestActiveAlertsUseElapsedTimeAcrossZones(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(alerts) != 1 || alerts[0].ID != "fresh" {
-		t.Fatalf("want only fresh warning, got %v", alerts)
+	got := map[string]bool{}
+	for _, a := range alerts {
+		got[a.ID] = true
+	}
+	if len(alerts) != 2 || !got["fresh"] || !got["eucla-fresh"] {
+		t.Fatalf("want only fresh warnings, got %v", got)
+	}
+}
+
+func TestAlertSightingSurvivesMelbourneRollback(t *testing.T) {
+	s := setupTestStore(t)
+	now := time.Date(2026, time.January, 10, 19, 0, 0, 0, s.loc)
+	if err := s.UpsertAlert(emergency.Alert{ID: "wind"}, now.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// The previous release compares wall-clock text in the poller's zone.
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM emergency_alerts WHERE last_seen_at > ?`, now.Add(-30*time.Minute)).Scan(&id); err != nil {
+		t.Fatalf("previous reader lost fresh warning: %v", err)
 	}
 }
 

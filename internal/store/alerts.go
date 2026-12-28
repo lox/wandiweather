@@ -2,13 +2,15 @@ package store
 
 import (
 	"database/sql"
+	"log"
+	"strings"
 	"time"
 
 	"github.com/lox/wandiweather/internal/emergency"
 )
 
 // UpsertAlert inserts or updates an emergency alert.
-// Updates last_seen_at on conflict to track when alerts are still active.
+// Keep the poller's zone so older releases can still read sightings on rollback.
 func (s *Store) UpsertAlert(alert emergency.Alert, now time.Time) error {
 	_, err := s.db.Exec(`
 		INSERT INTO emergency_alerts (
@@ -29,7 +31,7 @@ func (s *Store) UpsertAlert(alert emergency.Alert, now time.Time) error {
 		alert.ID, alert.Category, alert.SubCategory, alert.Name, alert.Status,
 		alert.Location, alert.Distance, alert.Severity, alert.Lat, alert.Lon,
 		alert.Headline, alert.Body, alert.URL,
-		now.UTC(), now.UTC(), sql.NullTime{Time: alert.Created, Valid: !alert.Created.IsZero()}, alert.Updated,
+		now, now, sql.NullTime{Time: alert.Created, Valid: !alert.Created.IsZero()}, alert.Updated,
 	)
 	return err
 }
@@ -38,7 +40,7 @@ func (s *Store) UpsertAlert(alert emergency.Alert, now time.Time) error {
 func (s *Store) GetActiveAlerts(maxAge time.Duration) ([]emergency.Alert, error) {
 	cutoff := time.Now().UTC().Add(-maxAge)
 
-	// SQLite compares wall-clock text. Allow for legacy local offsets in the
+	// SQLite compares wall-clock text. Allow for local offsets in the
 	// index scan, then compare the actual instants before selecting bulletins.
 	rows, err := s.db.Query(`
 		SELECT id, category, subcategory, name, status, location, distance_km,
@@ -55,13 +57,25 @@ func (s *Store) GetActiveAlerts(maxAge time.Duration) ([]emergency.Alert, error)
 	for rows.Next() {
 		var a emergency.Alert
 		var createdAt, updatedAt *time.Time
-		var lastSeen time.Time
+		var seen any
 		if err := rows.Scan(
 			&a.ID, &a.Category, &a.SubCategory, &a.Name, &a.Status,
 			&a.Location, &a.Distance, &a.Severity, &a.Lat, &a.Lon,
-			&a.Headline, &a.Body, &a.URL, &createdAt, &updatedAt, &lastSeen,
+			&a.Headline, &a.Body, &a.URL, &createdAt, &updatedAt, &seen,
 		); err != nil {
 			return nil, err
+		}
+		lastSeen, ok := seen.(time.Time)
+		if !ok {
+			// SQLite returns text for numeric zone names such as "+0845 +0845".
+			// Only the date, clock and offset matter, not the name or monotonic suffix.
+			raw, _ := seen.(string)
+			parts := strings.SplitN(raw, " ", 4)
+			lastSeen, err = time.Parse(time.DateTime+" -0700", strings.Join(parts[:min(3, len(parts))], " "))
+			if err != nil {
+				log.Printf("skipping alert %s with invalid last_seen_at: %v", a.ID, err)
+				continue
+			}
 		}
 		if !lastSeen.After(cutoff) {
 			continue
