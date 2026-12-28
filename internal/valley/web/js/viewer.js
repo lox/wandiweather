@@ -183,6 +183,8 @@ export class Viewer {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.output = [w, h];
+    // A window resize can change the projection. Detail changes alone keep it.
+    this.post.reset = true;
     this.setScale(this.scale, this.resolveScale);
   }
 
@@ -204,9 +206,8 @@ export class Viewer {
     depth.format = THREE.DepthFormat;
     depth.minFilter = depth.magFilter = THREE.NearestFilter;
     this.buffer.depthTexture = depth;
-    this.air.resize(this.size);
+    this.air.resize(this.size, !this.post.reset);
     this.selection = null;
-    this.post.reset = true;
   }
 
   // Latitude and longitude to scene metres, to within a few metres in the valley.
