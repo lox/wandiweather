@@ -107,7 +107,7 @@ export class Habitat {
     this.viewer = viewer;
     this.streams = new Map();
     this.roofs = new Map();
-    const { current: { water }, roofs, footprints } = viewer;
+    const { current: { water }, roofs, verandas, footprints } = viewer;
     const { data } = water;
     for (let i = 0; i < water.index.length; i += 6) {
       const a = water.index[i] * 7, b = water.index[i + 2] * 7;
@@ -119,12 +119,14 @@ export class Habitat {
       index(this.streams, ax + dx / 2, az + dz / 2, WATER + length / 2,
         { ax, ay, az, dx, dy, dz, length, half: data[a + 5], speed: data[a + 6], end: data[b + 6] });
     }
-    // Landmarks provide roof faces, including verandas. Ordinary buildings
-    // have a rotated footprint with the height of the ridge.
-    for (let i = 0; i < roofs.length; i += 12) {
-      const f = roofs.slice(i, i + 12);
-      const radius = Math.max(...[3, 6, 9].map(j => Math.hypot(f[j] - f[0], f[j + 2] - f[2])));
-      index(this.roofs, f[0], f[2], radius + ROOF, f);
+    // Landmarks and lean-to verandas supply pitched faces. Main roofs of
+    // ordinary buildings use the rotated footprint at ridge height.
+    for (const faces of [roofs, verandas]) {
+      for (let i = 0; i < faces.length; i += 12) {
+        const f = faces.slice(i, i + 12);
+        const radius = Math.max(...[3, 6, 9].map(j => Math.hypot(f[j] - f[0], f[j + 2] - f[2])));
+        index(this.roofs, f[0], f[2], radius + ROOF, f);
+      }
     }
     for (let i = 0; i < footprints.length; i += 6) {
       const [x, z, a, b, angle, top] = footprints.slice(i, i + 6);

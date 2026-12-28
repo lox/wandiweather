@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Habitat } from '../../internal/valley/web/js/habitat.js';
+import { buildStructures } from '../../internal/valley/web/js/structures.js';
 
 function site() {
   return {
     current: { water: { data: [], index: [] } },
     ground: { canopy: { image: { data: null, width: 2560, height: 4480 } } }, // released after GPU upload
     trees: { around() {}, shapes: [{ radius: 3 }] },
-    dem: { at: () => 20 }, footprints: [], roofs: [],
+    dem: { at: () => 20 }, footprints: [], roofs: [], verandas: [],
   };
 }
 
@@ -95,4 +96,23 @@ test('rain follows rotated building footprints and the actual pitch of open shel
   assert.equal(habitat.sample(104, 90, 0).roof.gain, 0);
   assert.equal(habitat.sample(-127, 22, 3).sheltered, true);
   assert.equal(habitat.sample(-127, 22, 8).sheltered, false);
+});
+
+test('an ordinary house shelters its veranda right up to the rendered eave', () => {
+  const viewer = site();
+  const structures = buildStructures({
+    buildings: [{ r: [[10, 0, 120, 80, 0]], d: 0, h: 40, l: 80, f: Math.PI / 2, n: -1, c: 'house' }],
+    creeks: [], roads: [], bridges: [], ponds: [], fences: [], orchards: [], power: [],
+    landmarks: { made: new Set(), solids: [], footprints: [], roofs: [], decks: [], stones: [], lamps: [] },
+  }, viewer.dem);
+  const { position } = structures.solids[0];
+  const edge = Math.min(...position.filter((_, i) => i % 3 === 2));
+  assert.ok(edge < -5.8, 'the veranda extends past the front wall at z = -4');
+  assert.equal(structures.roofs.length, 0, 'landmark label occlusion is unchanged');
+  const habitat = new Habitat({ ...viewer, ...structures });
+  assert.equal(habitat.sample(1, 22, 0).sheltered, true);
+  assert.equal(habitat.sample(1, 22, edge + 0.02).sheltered, true);
+  assert.equal(habitat.sample(1, 22, edge - 0.02).sheltered, false);
+  assert.equal(habitat.sample(1, 22.65, edge + 0.02).sheltered, false);
+  assert.equal(habitat.sample(1, 22.65, -4.6).sheltered, true);
 });
