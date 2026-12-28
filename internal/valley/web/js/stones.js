@@ -6,6 +6,17 @@ import { SURFACE_GLSL, TREETOP_GLSL } from './ground.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 
 const REACH = 120;
+const TURN = 6.2832;
+const BUMPS = [ // direction, amplitude and phase multiplier
+  [1.9, 1.1, -0.7, 0.17, 40],
+  [-1.3, 2.3, 2.1, 0.11, 71],
+  [3.7, -1.9, 3.1, 0.055, 113],
+  [-4.6, 5.2, 4.3, 0.025, 157],
+];
+const MAX_RADIUS = BUMPS.reduce((r, bump) => r + bump[3], 1);
+const HEIGHT = [0.6, 0.2, 7], WIDTH = [0.72, 0.28, 13];
+const scale = ([base, span, cycles], seed) => base + span * (Math.fround(seed * cycles) % 1);
+const scaleGLSL = ([base, span, cycles]) => `${base} + ${span} * fract(seed * ${cycles}.0)`;
 
 // A cube's faces blown out to a unit ball.
 function ball(n) {
@@ -31,6 +42,70 @@ function ball(n) {
   return { position: new THREE.BufferAttribute(new Float32Array(position), 3), index: new THREE.BufferAttribute(new Uint16Array(index), 1) };
 }
 
+const unitBall = ball(7);
+const SAMPLES = 32, STEP = 2 * Math.PI / SAMPLES;
+const rays = Array.from({ length: SAMPLES }, (_, i) => [Math.cos(i * STEP), Math.sin(i * STEP)]);
+
+// Split sin(dot(p, k) + phase) so each refresh needs just one sine and
+// cosine per bump per stone. Each vertex then only needs a dot product.
+const basis = BUMPS.map(([x, y, z, amplitude]) => {
+  const { position } = unitBall;
+  const wave = new Float32Array(position.count * 2);
+  for (let i = 0; i < position.count; i++) {
+    const a = x * position.getX(i) + y * position.getY(i) + z * position.getZ(i);
+    wave[2 * i] = amplitude * Math.sin(a);
+    wave[2 * i + 1] = amplitude * Math.cos(a);
+  }
+  return wave;
+});
+
+// Slice the actual triangles at water level, in metres from the stone's
+// centre. Record the outermost crossing on each ray from east towards south.
+// Zero means that ray misses an off-centre peak. Return null if all miss.
+export function stoneWaterline(radius, submerged, seed) {
+  const height = radius * scale(HEIGHT, seed);
+  if (Math.abs(submerged) >= height * MAX_RADIUS) return null;
+  const width = radius * scale(WIDTH, seed);
+  const cos = Math.cos(seed * TURN), sin = Math.sin(seed * TURN);
+  const { position, index } = unitBall;
+  const r = new Float32Array(position.count).fill(1);
+  for (let k = 0; k < basis.length; k++) {
+    const phi = seed * BUMPS[k][4], c = Math.cos(phi), s = Math.sin(phi), wave = basis[k];
+    for (let i = 0; i < r.length; i++) r[i] += c * wave[2 * i] + s * wave[2 * i + 1];
+  }
+  const y = new Float32Array(r.length);
+  for (let i = 0; i < r.length; i++) y[i] = height * position.getY(i) * r[i] - submerged;
+  let line = null;
+  const edge = (a, b) => {
+    const t = y[a] / (y[a] - y[b]), ra = (1 - t) * r[a], rb = t * r[b];
+    const x = radius * (ra * position.getX(a) + rb * position.getX(b));
+    const z = width * (ra * position.getZ(a) + rb * position.getZ(b));
+    return [x * cos - z * sin, x * sin + z * cos];
+  };
+  for (let i = 0; i < index.count; i += 3) {
+    let a = index.array[i], b = index.array[i + 1], c = index.array[i + 2];
+    // Find the one vertex on the other side of the water from its neighbours.
+    if ((y[a] > 0) === (y[b] > 0)) {
+      if ((y[a] > 0) === (y[c] > 0)) continue;
+      [a, c] = [c, a];
+    } else if ((y[a] > 0) === (y[c] > 0)) [a, b] = [b, a];
+    const [x, z] = edge(a, b), [u, v] = edge(a, c);
+    // Test only rays spanning this segment, including across the atan2 seam.
+    let from = Math.atan2(z, x) / STEP, to = Math.atan2(v, u) / STEP;
+    if (from - to > SAMPLES / 2) to += SAMPLES;
+    if (to - from > SAMPLES / 2) from += SAMPLES;
+    for (let k = Math.ceil(Math.min(from, to)); k <= Math.max(from, to); k++) {
+      const j = (k + SAMPLES) % SAMPLES, [dx, dz] = rays[j];
+      const d = (x * v - z * u) / (dx * (v - z) - dz * (u - x));
+      if (d > 0 && Number.isFinite(d)) {
+        line ??= new Float32Array(SAMPLES);
+        line[j] = Math.max(line[j], d);
+      }
+    }
+  }
+  return line;
+}
+
 const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${TREETOP_GLSL}${CAST_GLSL}
 in vec3 position; // on the unit ball
 in vec4 stone; // x, y, z, size
@@ -39,13 +114,10 @@ out vec3 vWorld, vNormal, vBall; out float vWater, vOpen; flat out float vSeed;
 void bump(vec3 p, vec3 k, float a, float phase, inout float r, inout vec3 g) { float x = dot(p, k) + phase; r += a * sin(x); g += a * cos(x) * k; }
 void main() {
   float seed = more.y, r = 1.0; vec3 p = position, g = vec3(0.0);
-  bump(p, vec3(1.9, 1.1, -0.7), 0.17, seed * 40.0, r, g);
-  bump(p, vec3(-1.3, 2.3, 2.1), 0.11, seed * 71.0, r, g);
-  bump(p, vec3(3.7, -1.9, 3.1), 0.055, seed * 113.0, r, g);
-  bump(p, vec3(-4.6, 5.2, 4.3), 0.025, seed * 157.0, r, g);
-  vec3 n = r * p - (g - dot(g, p) * p), size = vec3(1.0, 0.6 + 0.2 * fract(seed * 7.0), 0.72 + 0.28 * fract(seed * 13.0));
+  ${BUMPS.map(([x, y, z, a, phase]) => `bump(p, vec3(${x}, ${y}, ${z}), ${a}, seed * ${phase}.0, r, g);`).join('\n  ')}
+  vec3 n = r * p - (g - dot(g, p) * p), size = vec3(1.0, ${scaleGLSL(HEIGHT)}, ${scaleGLSL(WIDTH)});
   p *= r * size; n = normalize(n / size);
-  float a = seed * 6.2832, c = cos(a), s = sin(a); mat2 turn = mat2(c, s, -s, c);
+  float a = seed * ${TURN}, c = cos(a), s = sin(a); mat2 turn = mat2(c, s, -s, c);
   p.xz = turn * p.xz; n.xz = turn * n.xz;
   vWorld = stone.xyz + p * stone.w * (1.0 - smoothstep(${(REACH * 0.8).toFixed(1)}, ${REACH.toFixed(1)}, distance(stone.xyz, uCamera)));
   #ifdef CAST
@@ -117,7 +189,7 @@ function upload(mesh, used) {
 export class Stones {
   constructor(tiles, shared) {
     this.group = new THREE.Group();
-    const { position, index } = ball(7);
+    const { position, index } = unitBall;
     const material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: FRAGMENT,
       uniforms: { ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uFrame', 'uWet') },
@@ -162,8 +234,7 @@ export class Stones {
       for (let i = 0; i < stones.length; i += 6) {
         ball.center.fromArray(stones, i).sub(eye);
         if (ball.center.lengthSq() > (REACH + 0.01) ** 2) continue;
-        // The four bumps in the vertex shader add at most 0.36 to the unit radius.
-        ball.radius = stones[i + 3] * 1.36 + margin;
+        ball.radius = stones[i + 3] * MAX_RADIUS + margin;
         if (!frustum.intersectsSphere(ball)) continue;
         for (let j = 0; j < 6; j++) buffer.array[used++] = stones[i + j];
       }
@@ -184,7 +255,7 @@ export class Stones {
       if (Math.abs(x - eye.x) > REACH + 128 || Math.abs(z - eye.z) > REACH + 128) continue;
       for (let i = 0; i < stones.length; i += 6) {
         p.fromArray(stones, i);
-        const edge = radius + 1.36 * stones[i + 3];
+        const edge = radius + MAX_RADIUS * stones[i + 3];
         if (p.distanceToSquared(eye) >= REACH * REACH || Math.abs(p.dot(right) - a) > edge || Math.abs(p.dot(up) - b) > edge) continue;
         for (let j = 0; j < 6; j++) array[used++] = stones[i + j];
       }

@@ -2,8 +2,27 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { THREE, vec3 } from '../../internal/valley/web/js/gpu.js';
 import { banks, creekLevel } from '../../internal/valley/web/js/ribbons.js';
-import { Stones } from '../../internal/valley/web/js/stones.js';
+import { stoneWaterline, Stones } from '../../internal/valley/web/js/stones.js';
 import { buildStructures } from '../../internal/valley/web/js/structures.js';
+
+test('water follows the seeded rock around both the high and low sides', () => {
+  // East, south, west, north on a quarter-turned unit boulder. Allow for
+  // the triangular faces between samples of the smooth deformed sphere.
+  for (const [height, edge] of [
+    [-0.27, [0.748, 0.841, 0.813, 1.036]],
+    [0, [0.659, 0.846, 0.868, 1.153]],
+    [0.27, [0.482, 0.707, 0.769, 1.137]],
+  ]) {
+    const line = stoneWaterline(1, height, 0.25);
+    assert.ok(line instanceof Float32Array && line.length === 32);
+    assert.ok(line.every((r) => r > 0 && r <= 1.36));
+    edge.forEach((r, i) => assert.ok(Math.abs(line[8 * i] - r) < 0.038));
+    assert.deepEqual(stoneWaterline(0.5, height / 2, 0.25), line.map((r) => r / 2));
+  }
+  assert.notDeepEqual(stoneWaterline(1, 0, 0.25), stoneWaterline(1, 0, 0.6));
+  assert.equal(stoneWaterline(0.2, 0.24, 0.25), null);
+  assert.equal(stoneWaterline(0.2, -0.24, 0.25), null);
+});
 
 // Straight surveyed creek running south. Hold the valley floor just above
 // the water so the changing banks come entirely from the channel profile.

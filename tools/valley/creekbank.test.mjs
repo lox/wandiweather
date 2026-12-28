@@ -19,12 +19,13 @@ function water() {
   return { data: new Float32Array(data), index: new Uint32Array(index) };
 }
 
-function longCreek(bend) {
+function longCreek(bend, half = 3) {
   const data = [], index = [], bar = [];
   for (let z = 0; z <= 640; z += 8) {
     const first = data.length / 7;
     for (const sign of [1, -1]) {
-      data.push(sign * 3.8, 42, z, sign * 3.8, z, 3, 0.5);
+      const extent = sign * (half + 0.8);
+      data.push(extent, 42, z, extent, z, half, 0.5);
       bar.push(bend);
     }
     if (z) index.push(first - 2, first - 1, first, first - 1, first + 1, first);
@@ -77,42 +78,71 @@ test('roots follow both dry edges, facing the water, leaving gaps between creeks
     sides.add(Math.sign(x));
   }
   assert.equal(sides.size, 2);
-  assert.deepEqual(creekBanks(water(), 0, 90, 45), { plants: [], limbs: [], obstacles: [] });
+  assert.deepEqual(creekBanks(water(), 0, 90, 45), { plants: [], limbs: [], segments: [] });
 });
 
 test('wet tips of fallen trunks and both ends of immersed sticks anchor water disturbances', () => {
-  const { limbs, obstacles } = creekBanks(longCreek(0), 0, 320, 400);
-  let wet = 0, sticks = 0, trunks = 0;
+  const { limbs, segments } = creekBanks(longCreek(0), 0, 320, 400);
+  const contact = (x, z, radius, lift) => {
+    const at = segments.findIndex((v, i) => i % 4 === 0 && v === x && segments[i + 1] === z);
+    assert.ok(at >= 0);
+    // Width across the hexagonal stem at the waterline.
+    assert.ok(Math.abs(segments[at + 2] - (radius - lift / Math.sqrt(3))) < 1e-6);
+    assert.equal(segments[at + 3], 42);
+  };
+  let sticks = 0, trunks = 0;
   for (let i = 0; i < limbs.length; i += 8) {
     const [x, level, z, , tipX, tipZ, radius, immersed] = limbs.slice(i, i + 8);
     if (immersed < 0) continue;
     assert.ok(Math.abs(tipX) < 3 && radius > 0);
     assert.equal(level, 42);
-    assert.deepEqual(obstacles.slice(wet, wet + 4), [tipX, tipZ, radius * 0.42, level]);
-    wet += 4;
+    contact(tipX, tipZ, radius * 0.42, radius * 0.16);
     if (immersed) {
       assert.ok(Math.abs(x) < 3);
-      assert.deepEqual(obstacles.slice(wet, wet + 4), [x, z, radius, level]);
-      wet += 4;
+      contact(x, z, radius, radius * 0.33);
       sticks++;
     } else if (radius > 0.12 && Math.abs(x - tipX) > 4) trunks++;
   }
   assert.ok(sticks > 0 && trunks > 0);
-  assert.equal(wet, obstacles.length);
+});
+
+test('wet spans follow the bends in sticks, with breaks for wood arching above the current', () => {
+  const { limbs, segments } = creekBanks(longCreek(0), 0, 320, 400);
+  assert.ok(segments?.length > 0 && segments.length % 8 === 0);
+  let bowed = false, gap = false;
+  for (let i = 0; i < limbs.length; i += 8) {
+    const [x, , z, , tipX, tipZ, , kind] = limbs.slice(i, i + 8);
+    if (kind !== 1) continue;
+    const dx = tipX - x, dz = tipZ - z;
+    // Trace exactly joined spans downstream from the butt of the stick.
+    let u = x, v = z;
+    for (let j = 0; j < segments.length; j += 8) {
+      if (segments[j] !== u || segments[j + 1] !== v) continue;
+      u = segments[j + 4]; v = segments[j + 5];
+      if (Math.abs((u - x) * dz - (v - z) * dx) > 0.008 * Math.hypot(dx, dz)) bowed = true;
+    }
+    if (Math.hypot(tipX - u, tipZ - v) > 0.2) gap = true;
+  }
+  assert.ok(bowed, 'some wetted spans curve away from the straight line between the two ends');
+  assert.ok(gap, 'a stick can leave the water and dip back in at its tip');
+});
+
+test('a ring grazing the waterline cannot produce a zero-length obstruction', () => {
+  const { segments } = creekBanks(longCreek(0, 5), 0, 320, 400);
+  for (let i = 0; i < segments.length; i += 8) {
+    const [x, z, r, , u, v, q] = segments.slice(i, i + 8);
+    assert.ok(Math.hypot(u - x, v - z) > 1e-6 && r > 0 && q > 0);
+  }
 });
 
 test('driftwood collects on exposed bars without disturbing the water', () => {
   for (const bend of [-1.65, 1.65]) {
-    const { limbs, obstacles } = creekBanks(longCreek(bend), 0, 320, 400);
+    const { limbs, segments } = creekBanks(longCreek(bend), 0, 320, 400);
     const aboveWater = (x, z) => creekBed({ half: 3, across: x, bend }, x, z) - creekLevel(3);
     const debris = [];
-    let contacts = 0;
     for (let i = 0; i < limbs.length; i += 8) {
       const [x, , z, , tipX, tipZ, , kind] = limbs.slice(i, i + 8);
-      if (kind >= 0) {
-        contacts += kind ? 2 : 1;
-        continue;
-      }
+      if (kind >= 0) continue;
       const len = Math.hypot(tipX - x, tipZ - z);
       assert.ok(len >= 0.2 && len <= 1);
       assert.ok(x * bend > 0 && aboveWater(x, z) > 0 && aboveWater(tipX, tipZ) > 0);
@@ -120,18 +150,18 @@ test('driftwood collects on exposed bars without disturbing the water', () => {
     }
     assert.ok(debris.length > 0);
     assert.ok(debris.some(([x, z]) => debris.filter(([u, v]) => Math.hypot(u - x, v - z) < 1).length >= 3));
-    assert.equal(obstacles.length, contacts * 4);
-    for (let i = 0; i < obstacles.length; i += 4) assert.ok(aboveWater(obstacles[i], obstacles[i + 1]) < 0);
+    assert.ok(segments.length > 0);
+    for (let i = 0; i < segments.length; i += 4) assert.ok(aboveWater(segments[i], segments[i + 1]) < 0);
   }
 });
 
 test('a snag follows the water level at both ends of a sloping reach', () => {
   const water = longCreek(0);
   for (let i = 0; i < water.data.length; i += 7) water.data[i + 1] -= 0.025 * water.data[i + 2];
-  const { obstacles } = creekBanks(water, 0, 320, 200);
-  assert.ok(obstacles.length > 0);
-  for (let i = 0; i < obstacles.length; i += 4) {
-    assert.ok(Math.abs(obstacles[i + 3] - (42 - 0.025 * obstacles[i + 1])) < 0.0001);
+  const { segments } = creekBanks(water, 0, 320, 200);
+  assert.ok(segments.length > 0);
+  for (let i = 0; i < segments.length; i += 4) {
+    assert.ok(Math.abs(segments[i + 3] - (42 - 0.025 * segments[i + 1])) < 0.0001);
   }
 });
 
@@ -141,15 +171,15 @@ test('the creek carries no stale wakes after leaving the visible wood behind', (
   const eye = meadow.plants.uniforms.uCamera.value;
   eye.set(0, 42, 320);
   select(2);
-  const wet = meadow.bankEye.obstacles;
+  const wet = meadow.bankEye.segments;
   assert.ok(wet.length > 0);
   select(31);
   assert.equal(meadow.bankEye, null);
   select(2);
-  assert.deepEqual(meadow.bankEye.obstacles, wet);
+  assert.deepEqual(meadow.bankEye.segments, wet);
   eye.set(600, 42, 320);
   select(2);
-  assert.equal(meadow.bankEye.obstacles.length, 0);
+  assert.equal(meadow.bankEye.segments.length, 0);
   eye.set(0, 0, 0);
 });
 

@@ -1,7 +1,7 @@
 // Grass, ferns and fallen wood around the eye. Ground cells and creek reaches
 // seed the growth, so it stays put as the eye moves over it.
 import { THREE, HEADER, unbounded, uniform } from './gpu.js';
-import { creekBanks, TWIG_REACH } from './creekbank.js';
+import { creekBanks, LIMB_RINGS, TWIG_REACH } from './creekbank.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { CAMERA_GLSL, LAMP_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { BRACKEN_GLSL, PAINT_GLSL } from './ground.js';
@@ -227,13 +227,15 @@ void main() {
   bool split = k == 2.0 && bank.z > 0.12;
   float twig = k == 0.0 ? 0.0 : t * (split ? 0.58 : 0.06 + 0.27 * r.x);
   float s = k == 0.0 ? t : start + twig * (0.18 + 0.66 * r.y);
-  float bow = sin(s * PI);
-  float turn = bow * (sin(s * 5.0 + seed * 7.0) * 0.034 + sin(s * 17.0 + seed * 12.0) * 0.009);
+  // Match wetStem in creekbank.js, including the bend between contacts.
+  float bow = sin(s * PI), phase = 43.0 * bank.z;
+  float turn = bow * (sin(s * 5.0 + phase * 7.0) * 0.034 + sin(s * 17.0 + phase * 12.0) * 0.009);
   turn += twig * (mod(k, 2.0) - 0.5) * (0.76 + 0.9 * r.z - 0.44 * t);
   vec3 p = at;
   p.xz += span * s + side * len * turn;
-  float lift = stick ? bank.z : min(0.08 * len, max(0.0, at.y - root.y));
-  p.y = mix(at.y - (stick ? 0.33 : 1.0) * bank.z, root.w - 0.16 * bank.z, s) + bow * (lift + bank.z * sin(13.0 * s + seed * 8.0));
+  float lift = mix(stick ? -0.33 : 2.5, -0.16, s) + bow * (1.0 + sin(13.0 * s + phase * 8.0));
+  p.y = mix(root.y, root.w, s) + bank.z * lift;
+  if (!stick) p.y += (1.0 - smoothstep(0.0, 0.53, s)) * (at.y - root.y - 3.5 * bank.z);
   p.y += len * twig * ((split ? -0.29 : 0.66 - r.z) + 0.22 * sin(t * 3.0));
   float a = position.x * 2.0 * PI;
   vNormal = vec3(side.x * cos(a), sin(a), side.y * cos(a));
@@ -409,7 +411,7 @@ export class Meadow {
     this.wood = make(WOOD_VERTEX, WOOD_FRAGMENT, ...sheets(1, [0, 0.2, 0.4, 0.6, 0.8, 1], [-1, -0.99, -0.5, 0, 0.5, 0.99, 1]));
     this.water = water;
     this.plants = make(BANK_VERTEX, CARD_FRAGMENT, ...sheets(7, [-1, 1], [0, 0.37, 0.72, 1]));
-    this.limbs = make(LIMB_VERTEX, WOOD_FRAGMENT, ...sheets(5, [0, 0.167, 0.333, 0.5, 0.667, 0.833, 1], [0, 0.01, 0.18, 0.36, 0.53, 0.68, 0.85, 0.99, 1]));
+    this.limbs = make(LIMB_VERTEX, WOOD_FRAGMENT, ...sheets(5, [0, 0.167, 0.333, 0.5, 0.667, 0.833, 1], LIMB_RINGS));
     // Reuse the same roots and leaves when the nearest sun map refreshes.
     this.casters = new THREE.Group();
     for (const { mesh, uniforms } of [this.plants, this.limbs]) {
@@ -480,10 +482,10 @@ void main() {
     const near = !!this.water && clearance < 30;
     if (near && (!this.bankEye || Math.hypot(this.bankEye.x - x, this.bankEye.z - z) > 8)) {
       // Leave a margin for the next eight metres of travel.
-      const { plants, limbs, obstacles } = creekBanks(this.water, x, z, this.plants.uniforms.uReach.value + 8);
+      const { plants, limbs, segments } = creekBanks(this.water, x, z, this.plants.uniforms.uReach.value + 8);
       setRoots(this.plants.mesh.geometry, plants);
       setRoots(this.limbs.mesh.geometry, limbs);
-      this.bankEye = { x, z, obstacles };
+      this.bankEye = { x, z, segments };
     }
     if (!near) this.bankEye = null;
     for (const { mesh } of [this.plants, this.limbs]) mesh.visible = near && mesh.geometry.instanceCount > 0;

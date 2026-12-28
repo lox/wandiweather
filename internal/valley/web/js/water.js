@@ -61,7 +61,7 @@ in vec3 vWorld; in vec4 vFlow; in float vBar;
 in vec3 vWave;
 #endif
 uniform sampler2DArray uGroundA;
-uniform sampler2D uSkyView, uCurrent, uPaintShape;
+uniform sampler2D uSkyView, uCurrent, uImpact, uPaintShape;
 uniform vec3 uCurrentGrid;
 uniform vec4 uPaintWindow[4];
 uniform vec3 uCamera, uGroundMean[8];
@@ -163,7 +163,7 @@ void main() {
   // grazing pixel covers a long strip of the creek.
   float fade = 1.0 - smoothstep(0.16, 1.65, px);
   vec2 along = vec2(-across.y, across.x);
-  float wake = 0.0, rock = 0.0;
+  float wake = 0.0, rock = 0.0, impact = 0.0;
   vec2 p = xz + uWind.xy * (uTime * 0.22);
   if (!still) {
     // Move the thread of fastest flow off a sandbar. Bend the ripples
@@ -171,10 +171,12 @@ void main() {
     float bias = clamp(vBar + creekDrift(xz), -0.95, 0.95);
     p = vec2(vFlow.x + 0.29 * half_ * bias, arrived);
     if (uCurrentGrid.z > 0.0 && eye < 22.0) {
-      vec4 flow = textureLod(uCurrent, 0.5 + (xz - uCurrentGrid.xy) * uCurrentGrid.z, 0.0);
+      vec2 uv = 0.5 + (xz - uCurrentGrid.xy) * uCurrentGrid.z;
+      vec4 flow = textureLod(uCurrent, uv, 0.0);
       float local = 1.0 - smoothstep(15.0, 22.0, eye);
       vec2 push = (flow.rg * 255.0 - 128.0) * (local / 112.0);
-      p -= vec2(dot(push, across), 0.38 * dot(push, along) / speed);
+      p -= vec2(dot(push, across), 0.72 * dot(push, along) / speed);
+      impact = textureLod(uImpact, uv, 0.0).r * local;
       wake = flow.b * local;
       rock = flow.a * local;
     }
@@ -258,15 +260,26 @@ void main() {
   float through = 0.84 * rock * exp(-0.94 * depth);
   vec3 L = mix(under * (1.0 - through), mirror, fresnel) + glint;
   float transmission = through * (1.0 - fresnel);
-  if (!still) { // broken water where it runs fast and thin, torn into threads of bubbles
-    vec2 f = mix(p, vec2(vFlow.x, arrived), 0.33);
-    f += 0.047 * slope(f * 3.7);
+  // The lip stays on the upstream face while flecks tear away along the
+  // deflected current. Keep slow pools clear even where the surface bends.
+  float trail = wake * smoothstep(0.76, 1.5, speed);
+  float run = fast * (1.0 - smoothstep(0.18, 0.48, depth));
+  if (impact + trail + run > 0.0 && px < 0.22) {
+    vec2 f = p + 0.034 * slope(p * 3.7);
     float bubbles = valueNoise(f * vec2(29.0, 16.0)) * 0.6 + valueNoise(f * vec2(67.0, 45.0)) * 0.4;
     float churn = valueNoise(f * vec2(9.2, 3.1)) * 0.29 + valueNoise(f * vec2(17.0, 6.0)) * 0.19 + bubbles * 0.52;
-    float run = fast * (1.0 - smoothstep(0.18, 0.48, depth));
-    float foam = smoothstep(0.61, 0.88, churn + 0.115 * wake) * min(1.0, wake + 0.3 * run);
-    foam *= smoothstep(0.012, 0.09, depth) * (0.22 + 0.41 * bubbles) * (1.0 - smoothstep(0.03, 0.22, px));
-    L = mix(L, vec3(0.54, 0.58, 0.61) * light, foam);
+    // The standing wave boils more slowly than the water running past.
+    // Sample in world space here to keep bubbles round at the split.
+    float cap = 0.0;
+    if (impact > 0.0) {
+      vec2 lip = xz * 12.0 + 0.36 * slope(xz * 5.3 + uTime * 0.68);
+      float froth = 0.46 * valueNoise(lip) + 0.34 * valueNoise(lip * 3.2 + 0.83 * uTime) + 0.20 * churn;
+      cap = impact * smoothstep(0.43, 0.64, froth + 0.18 * impact - 0.11) * (0.33 + 0.55 * bubbles);
+    }
+    float flecks = smoothstep(0.60, 0.86, churn + 0.10 * trail) * (0.58 * trail + 0.16 * run);
+    float foam = max(cap, flecks) * smoothstep(0.008, 0.064, depth) * (1.0 - smoothstep(0.03, 0.22, px));
+    vec3 scattered = light + 0.6 * skyLight(vec3(0.0, 1.0, 0.0));
+    L = mix(L, vec3(0.65, 0.68, 0.69) * scattered, foam);
     transmission *= 1.0 - foam;
   }
   o = vec4(L, 1.0 - transmission);

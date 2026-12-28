@@ -8,6 +8,49 @@ import { creekBed, creekDrift, creekLevel } from './ribbons.js';
 
 const BROADLEAF = 3, SHRUB = 6;
 export const TWIG_REACH = 24;
+export const LIMB_RINGS = [0, 0.01, 0.18, 0.36, 0.53, 0.68, 0.85, 0.99, 1];
+
+// Follow the main stem through the same rings as LIMB_VERTEX. Clip each
+// span to where the water intersects the wood, leaving dry arches clear.
+function wetStem(segments, x, z, tipX, tipZ, radius, stick, level, tipLevel, waterAt, depth) {
+  const dx = tipX - x, dz = tipZ - z, phase = 43 * radius;
+  let prev;
+  for (const t of LIMB_RINGS) {
+    // A trunk starts up on the bank. Its last few rings follow the water
+    // independently of the height at which the butt is buried.
+    if (!stick && t < 0.53) continue;
+    const bow = Math.sin(Math.PI * t);
+    const turn = bow * (0.034 * Math.sin(5 * t + 7 * phase) + 0.009 * Math.sin(17 * t + 12 * phase));
+    const u = t === 1 ? tipX : x + dx * t - dz * turn;
+    const v = t === 1 ? tipZ : z + dz * t + dx * turn;
+    const y = waterAt(u, v);
+    const lift = lerp(stick ? -0.33 : 2.5, -0.16, t) + bow * (1 + Math.sin(13 * t + 8 * phase));
+    const h = Math.abs(lerp(level, tipLevel, t) + radius * lift - y);
+    const r = radius * (1 - 0.58 * t);
+    // A ring has six sides. Its width narrows as the waterline moves
+    // away from the centre towards the upper or lower pair of vertices.
+    const clearance = 0.866 * r - h;
+    const wet = clearance > 0 && depth(u, v) > 0.01;
+    const point = [u, v, r - h / Math.sqrt(3), y];
+    if (prev && prev.wet && wet) segments.push(...prev.point, ...point);
+    if (prev && prev.wet !== wet) {
+      // A gravel shelf can end the contact before the stem lifts clear.
+      // Bisect from the wet side, keeping the last point still in water.
+      let inside = wet ? 1 : 0, outside = 1 - inside;
+      for (let i = 0; i < 6; i++) {
+        const s = (inside + outside) / 2;
+        if (lerp(prev.clearance, clearance, s) > 0 && depth(lerp(prev.point[0], u, s), lerp(prev.point[1], v, s)) > 0.01) inside = s;
+        else outside = s;
+      }
+      if (inside > 0 && inside < 1) {
+        const end = prev.point.map((value, i) => lerp(value, point[i], inside));
+        if (wet) segments.push(...end, ...point);
+        else segments.push(...prev.point, ...end);
+      }
+    }
+    prev = { point, wet, clearance };
+  }
+}
 
 // Wash a few short twigs up together, mostly pointing along the stream.
 // Only keep pieces with both ends on exposed gravel. The vertex shader
@@ -36,7 +79,7 @@ function strand(limbs, a, b, length, nx, nz, half, dry, near) {
 // buildWater emits two triangles per reach, then the dams and pools. Each
 // cross-section is a pair of vertices, offset past the actual water's edge.
 export function creekBanks({ data, index, bar }, eyeX, eyeZ, reach) {
-  const plants = [], limbs = [], obstacles = [];
+  const plants = [], limbs = [], segments = [];
   const near = (x, z) => (x - eyeX) ** 2 + (z - eyeZ) ** 2 <= reach * reach;
   const nearTwig = (x, z) => near(x, z) && (x - eyeX) ** 2 + (z - eyeZ) ** 2 <= (TWIG_REACH + 8) ** 2;
   const edge = (i) => {
@@ -126,12 +169,10 @@ export function creekBanks({ data, index, bar }, eyeX, eyeZ, reach) {
       const radius = stick ? 0.023 + 0.042 * wood() : large ? 0.14 + 0.07 * wood() : 0.052 + 0.054 * wood();
       const level = lerp(a.y, b.y, t);
       const tipLevel = lerp(a.y, b.y, t + downstream);
-      // LIMB_VERTEX bends the wood between these exact contacts. Its tip
-      // tapers to 42% of the radius at the butt.
+      const waterAt = (u, v) => level + (b.y - a.y) * ((u - x) * (b.x - a.x) + (v - z) * (b.z - a.z)) / (length * length);
       limbs.push(x, level, z, tipLevel, tipX, tipZ, radius, Number(stick));
-      obstacles.push(tipX, tipZ, radius * 0.42, tipLevel);
-      if (stick) obstacles.push(x, z, radius, level);
+      wetStem(segments, x, z, tipX, tipZ, radius, stick, level, tipLevel, waterAt, depth);
     }
   }
-  return { plants, limbs, obstacles };
+  return { plants, limbs, segments };
 }
