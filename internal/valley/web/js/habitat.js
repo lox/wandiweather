@@ -111,8 +111,10 @@ function roofAt(face, x, y, z, roof) {
 }
 
 export class Habitat {
-  constructor(viewer, map, tiles = []) {
+  constructor(viewer, map, tiles = [], extra = []) {
     this.viewer = viewer;
+    // Keep the established families and their preview poses first.
+    this.paddocks = PADDOCKS.concat(extra);
     // The full ground texture and fence buffers are released on upload.
     // Keep one byte per 10 m square and only the timber post tops.
     if (map) {

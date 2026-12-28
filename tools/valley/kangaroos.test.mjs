@@ -4,6 +4,8 @@ import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { decodeHeights, decodePlanes } from '../../internal/valley/web/js/decode.js';
 import { HeightGrid } from '../../internal/valley/web/js/dem.js';
+import { Habitat, PADDOCKS } from '../../internal/valley/web/js/habitat.js';
+import { findPaddocks } from '../../internal/valley/web/js/paddocks.js';
 import { Kangaroos } from '../../internal/valley/web/js/kangaroos.js';
 import { nearLine, worldLine } from '../../internal/valley/web/js/ribbons.js';
 
@@ -34,12 +36,22 @@ function paddock(trees = []) {
 }
 
 test('mob ranges stay on mapped pasture with trees nearby, clear of roads, fences, buildings and water', () => {
-  const { roads, bridges, creeks, ponds, fences, buildings } = JSON.parse(gunzipSync(model(features)));
+  const map = JSON.parse(gunzipSync(model(features)));
+  const { roads, bridges, creeks, ponds, fences, buildings } = map;
   const obstacle = nearLine([...roads, ...bridges, ...creeks, ...ponds, ...fences].map(({ p, w = 0 }) => [worldLine(p), w / 20]), 38);
   const { cell, width, height, x0, y1 } = cover;
   const [surface, , canopy] = decodePlanes(gunzipSync(model(cover.file)), width, height, 3);
-  const homes = new Set(paddock().roos.animals.map(a => a.home));
-  assert.ok(homes.size >= 10);
+  const sites = () => findPaddocks({ kind: surface, share: canopy }, cover, map, dem);
+  const extra = sites();
+  assert.deepEqual(sites(), extra, 'revisiting the valley finds the same mobs');
+  const viewer = { dem, current: { water: { index: [] } }, roofs: [], verandas: [], footprints: [] };
+  viewer.habitat = new Habitat(viewer, null, [], extra);
+  const homes = new Set(new Kangaroos(viewer).animals.map(a => a.home));
+  assert.ok(homes.size > PADDOCKS.length, 'find mobs beyond the handpicked clearings');
+  assert.deepEqual([...homes].slice(0, PADDOCKS.length).map(h => [h.x, h.z]), PADDOCKS);
+  for (const a of homes) for (const b of homes) {
+    if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 380, 'only one mob within the 190 m simulation radius');
+  }
   for (const { x, z } of homes) {
     assert.equal(obstacle(x, z), null);
     assert.ok(!buildings.some(b => b.r.some(([u, v, w, h]) => Math.hypot(u / 10 - x, v / 10 + z) < 60 + Math.hypot(w, h) / 20)));
@@ -55,6 +67,25 @@ test('mob ranges stay on mapped pasture with trees nearby, clear of roads, fence
     }
     assert.ok(shelter);
   }
+});
+
+test('a grazing patch needs nearby shelter and a clear run for every flanker', () => {
+  // One 70 m clearing centred at (6000, 6000), surrounded by forest.
+  const meta = { x0: 5935, y1: -5935, cell: 10, width: 13, height: 13 };
+  const kind = new Uint8Array(169).fill(8), share = new Uint8Array(169);
+  for (let row = 3; row <= 9; row++) kind.fill(1, row * 13 + 3, row * 13 + 10);
+  const empty = { roads: [], bridges: [], creeks: [], fences: [], buildings: [], ponds: [] };
+  const sites = (features, slope = 0) => findPaddocks({ kind, share }, meta, { ...empty, ...features },
+    { at(x, z, gradient) { gradient[0] = slope; gradient[1] = 0; return 0; } });
+  assert.deepEqual(sites(), [], 'no cover to run towards');
+  share[6 * 13 + 11] = 10;
+  assert.deepEqual(sites(), [[6000, 6000]]);
+  assert.deepEqual(sites({}, 0.6), [], 'keep to gentle ground');
+  // A diagonal fence clips the corner, outside the line taken by the leader.
+  assert.deepEqual(sites({ fences: [{ p: [60100, -60350, 250, 250] }] }), []);
+  assert.deepEqual(sites({ creeks: [{ p: [60400, -59400, 0, -1200], w: 160 }] }), [], 'include the width of the water');
+  assert.deepEqual(sites({ buildings: [{ r: [[60500, -60000, 100, 100, 0]] }] }), []);
+  assert.deepEqual(sites({ ponds: [{ p: [59000, -59000, 2000, 0, 0, -2000, -2000, 0] }] }), [], 'exclude the pond interior');
 });
 
 test('the same mob grazes around twilight, moves independently and stays still with reduced motion', () => {

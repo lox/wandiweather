@@ -144,7 +144,7 @@ export class Viewer {
     this.lamps = structures.lamps;
     this.built = new Built(structures, signs, { ...shared, uCanopy, uGroundA, uGroundMean });
     this.current = new Current(structures.water, structures.tiles);
-    this.habitat = new Habitat(this, map, structures.tiles);
+    this.habitat = new Habitat(this, map, structures.tiles, structures.paddocks);
     this.wildlife = new Wildlife(this, { ...shared, ...this.near.mob.shared, uCanopy });
     this.terrain.setCreeks(structures.water);
     this.water = waterMesh(structures.water, {

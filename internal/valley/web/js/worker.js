@@ -6,6 +6,7 @@ import { unpackForest } from './forest.js';
 import { growTrees } from './grow.js';
 import { buildLandmarks } from './landmarks.js';
 import { paintLeaves } from './leaves.js';
+import { findPaddocks } from './paddocks.js';
 import { buildRibbons } from './ribbons.js';
 import { buildStructures } from './structures.js';
 
@@ -53,7 +54,7 @@ const tasks = {
     const n = cover.width * cover.height;
     const [a, b] = await Promise.all([gunzip(files[cover.file]), gunzip(files[skyview.file])]);
     const [kind, top, share] = decodePlanes(a, cover.width, cover.height, 3);
-    landCover = { kind, width: cover.width };
+    landCover = { kind, share, width: cover.width };
     const [open] = decodePlanes(b, skyview.width, skyview.height, 1);
     const map = new Uint8Array(n * 4);
     for (let i = 0; i < n; i++) {
@@ -71,7 +72,10 @@ const tasks = {
 
   ribbons: () => buildRibbons(features),
 
-  structures: () => buildStructures(features, dem),
+  structures: () => ({
+    ...buildStructures(features, dem),
+    paddocks: findPaddocks(landCover, manifest.cover, features, dem),
+  }),
 
   trees: ({ leafSize }) => ({ shapes: growTrees(), leaves: paintLeaves(leafSize) }),
 

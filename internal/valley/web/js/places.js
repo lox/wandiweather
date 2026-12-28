@@ -19,6 +19,8 @@ export const PLACES = [
   { name: 'Mystic launch', about: 'For paragliders, at 785 m', x: -1254, north: 2380.5, height: 1.7, bearing: 352, tilt: -7 },
   { name: 'Clear Spot', about: 'The western range, at 1002 m', x: -3926.4, north: 2487.8, height: 1.7, bearing: 336, tilt: -9 },
   { name: 'Huggins Lookout', about: 'Above Bright', x: -1508, north: 4478.2, height: 1.7, bearing: 345, tilt: -8 },
+  { name: 'Kangaroo paddock', about: 'Watch for eastern greys at dawn or dusk', x: 75, north: 308, height: 1.7, bearing: 180, tilt: -4 },
+  { name: 'Kookaburra gum', about: 'Look up into the branches by day', x: -172.82, north: 667.51, height: 1.7, bearing: 123, tilt: 34 },
   { name: 'Over the village', about: 'From the air', ...VILLAGE },
 ];
 

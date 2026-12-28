@@ -235,8 +235,8 @@ function advance(a, dt, { dem, trees }, eye, distance, mob) {
 // Local coordinates are metres forward, up and across. One skin runs from
 // the tip of the tail through the pelvis, ribcage and throat. Sections roll
 // with the spine as the animal leans over its hands to crop the grass.
-function draw(a, dem, batch, distance, grazing) {
-  const close = distance < 42;
+function draw(a, dem, batch, distance, grazing, viewScale) {
+  const close = distance < 42 * a.scale * viewScale;
   const { x, y, z, scale, fur, phase, hop, reach, running, compress, alert } = a;
   const s = Math.sin(a.heading), c = Math.cos(a.heading);
   // Feet are the fixed origin. When a grazer sits back to look around,
@@ -478,7 +478,7 @@ export class Kangaroos {
   constructor(viewer, { watchMothers = false } = {}) {
     this.viewer = viewer;
     const rand = random(741), individual = random(1673);
-    this.mobs = PADDOCKS.map(([x, z], field) => {
+    this.mobs = (viewer.habitat?.paddocks ?? PADDOCKS).map(([x, z], field) => {
       const home = { x, z, y: viewer.dem.at(x, z), dusk: 13 + rand() * 11, retry: 0 };
       const angle = field * 2.4, c = Math.cos(angle), s = Math.sin(angle);
       return SPACING.slice(0, 3 + Math.floor(rand() * 3)).map(([u, v, direction], i) => {
@@ -503,7 +503,7 @@ export class Kangaroos {
     this.animals = this.mobs.flat();
   }
 
-  update(dt, { sun, weather, reduced }, batch, grazing) {
+  update(dt, { sun, weather, reduced, viewScale = 1 }, batch, grazing) {
     if (sun.altitude < -8 || sun.altitude > 24 || weather.rain >= 2 || weather.gust > 17) return;
     const { camera: { position: eye }, dem } = this.viewer;
     for (const mob of this.mobs) {
@@ -523,7 +523,7 @@ export class Kangaroos {
       for (const a of mob) {
         const d = range(a);
         if (!reduced) advance(a, dt, this.viewer, eye, d, mob);
-        if (d < 156) draw(a, dem, batch, d, grazing);
+        if (d < 156) draw(a, dem, batch, d, grazing, viewScale);
       }
     }
   }
