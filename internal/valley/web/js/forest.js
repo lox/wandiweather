@@ -184,7 +184,7 @@ export async function unpackForest({ manifest, features, cover, from }, part) {
     }
   };
 
-  const queue = blocks.map((b, i) => (i < 12 ? gunzip(files[`trees/${b.by}-${b.bx}.bin.gz`]) : null));
+  const queue = []; // twelve tiles on their way at a time
   for (let k = 0; k < blocks.length; k++) {
     for (let j = k; j < Math.min(blocks.length, k + 12); j++) queue[j] ||= gunzip(files[`trees/${blocks[j].by}-${blocks[j].bx}.bin.gz`]);
     const { bx, by, x0, z0 } = blocks[k];
