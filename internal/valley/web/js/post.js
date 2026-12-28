@@ -20,9 +20,11 @@ vec3 toRgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.
 vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 unsquash(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3); }
 vec3 history(vec2 uv, out float recentCloud) { // Catmull-Rom in five taps keeps the history sharp
-  vec2 p = uv * uOutput, c = floor(p - 0.5) + 0.5, f = p - c;
+  // On a detail change, the previous frame can have a different pixel grid.
+  vec2 size = vec2(textureSize(uHistory, 0));
+  vec2 p = uv * size, c = floor(p - 0.5) + 0.5, f = p - c;
   vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
-  vec2 w12 = w1 + w2, t0 = (c - 1.0) / uOutput, t3 = (c + 2.0) / uOutput, t12 = (c + w2 / w12) / uOutput;
+  vec2 w12 = w1 + w2, t0 = (c - 1.0) / size, t3 = (c + 2.0) / size, t12 = (c + w2 / w12) / size;
   vec4 centre = texture(uHistory, t12);
   recentCloud = centre.a;
   vec4 r = vec4(texture(uHistory, vec2(t12.x, t0.y)).rgb, 1.0) * w12.x * w0.y + vec4(texture(uHistory, vec2(t0.x, t12.y)).rgb, 1.0) * w0.x * w12.y
@@ -214,27 +216,27 @@ export class Post {
   }
 
   resize(width, height) {
-    this.history?.forEach((t) => t.dispose());
     this.levels?.forEach((t) => t.dispose());
     this.over?.dispose();
     this.over = target(width, height);
-    this.history = [target(width, height), target(width, height)];
+    this.history ??= [target(width, height), target(width, height)];
     this.levels = [];
     for (let w = width >> 1, h = height >> 1; Math.min(w, h) > 6 && this.levels.length < 7; w >>= 1, h >>= 1) this.levels.push(target(w, h));
     this.width = width;
     this.height = height;
-    this.reset = true;
   }
 
   run({ colour, depth, size, jitter, viewProj, camera, tracked, cloudDrift, time, night, dusk, low, murk, dt, overlay }) {
     const { renderer } = this;
     const [into, from] = this.history;
+    // Resize only the destination. The source still holds the bank
+    // reflections and history until these targets swap roles.
+    if (into.width !== this.width || into.height !== this.height) into.setSize(this.width, this.height);
     const t = this.temporal.uniforms;
     t.uColour.value = colour;
     t.uDepth.value = depth;
     t.uHistory.value = from.texture;
-    // History is already on the output grid. Only the current samples
-    // need the camera jitter, which the temporal filter applies separately.
+    // History is already resolved. Only the current samples need jitter.
     t.uInvViewProj.value.copy(viewProj).invert();
     t.uToPrevious.value.copy(this.previous);
     if (tracked) {

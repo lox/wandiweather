@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Air } from '../../internal/valley/web/js/air.js';
 import { THREE, vec3 } from '../../internal/valley/web/js/gpu.js';
+import { Post } from '../../internal/valley/web/js/post.js';
+import { Quality } from '../../internal/valley/web/js/quality.js';
+import { Viewer } from '../../internal/valley/web/js/viewer.js';
 import { noClouds } from '../../internal/valley/web/js/shadows.js';
 import { buildStructures } from '../../internal/valley/web/js/structures.js';
 import { banks, buildRibbons, creekLevel } from '../../internal/valley/web/js/ribbons.js';
@@ -50,11 +53,71 @@ test('reflections follow the last completed frame and skip stale history after j
   assert.equal(u.uReflect.value, false);
 });
 
-test('reflected rays find the air texel that sampled them through jitter, rotating picks and partial blocks', () => {
-  const air = new Air({ setRenderTarget() {}, render() {} }, {
+function atmosphere(renderer) {
+  return new Air(renderer, {
     sky: { uniforms: {} }, ridges: {}, floor: { data: new Uint16Array(1), size: 1 }, shared: noClouds(),
     near: { shared: {} }, ground: { paint: { shared: {} }, terrain: { demUniforms: {} } },
   });
+}
+
+test('Auto keeps the last bank reflection, temporal samples and exposure through detail changes', () => {
+  const renderer = { setRenderTarget() {}, render() {}, setPixelRatio() {}, setSize() {} };
+  const air = atmosphere(renderer), post = new Post(renderer);
+  const camera = new THREE.PerspectiveCamera();
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    renderer, camera, air, post, scale: 1, trees: { setDetail() {} }, meadow: { setDetail() {} },
+  });
+  viewer.resize(1554, 1023, 2);
+  const quality = new Quality(viewer);
+  quality.choice = 'auto';
+  quality.start();
+  const water = waterMesh({ data: new Float32Array(), bar: new Float32Array(), index: new Uint32Array() }, {}, post, air);
+  const u = water.material.uniforms;
+  const reflect = () => water.onBeforeRender(renderer, null, camera);
+  let frame = 0;
+  function finish() {
+    const size = viewer.size, jitter = new THREE.Vector2(0.25, -0.4);
+    const colour = air.run(null, null, frame++, jitter);
+    post.run({
+      camera: camera.position, viewProj: new THREE.Matrix4(), cloudDrift: new THREE.Vector2(),
+      size, colour, jitter, time: frame * 16, dt: 1 / 60, night: 0, dusk: 0, low: 0, murk: 0,
+    });
+  }
+  reflect();
+  assert.equal(u.uReflect.value, false);
+  finish();
+  for (const tier of [0, 1, 2, 3, 2, 1]) {
+    const colour = post.history[1].texture, distance = air.half.textures[1];
+    const grid = air.distanceGrid.clone();
+    let released = false;
+    for (const target of [post.history[1], air.half]) {
+      target.addEventListener('dispose', () => { released = true; });
+    }
+    quality.set(tier);
+    reflect();
+    assert.equal(u.uReflect.value, true, 'the water still sees the previous bank');
+    assert.equal(released, false, 'both previous images survive until the creek draws');
+    assert.equal(u.uLastColour.value, colour);
+    assert.equal(u.uLastDistance.value, distance);
+    assert.deepEqual(u.uLastDistanceGrid.value, grid);
+    finish();
+    assert.equal(post.temporal.uniforms.uHistory.value, colour);
+    assert.equal(post.temporal.uniforms.uBlend.value, 1 / frame);
+    assert.ok(post.adapt.uniforms.uRate.value < 0.04, 'exposure continues adapting');
+    assert.equal(post.history[1].width, post.width);
+    assert.equal(air.half.width, Math.ceil(viewer.size.x / air.divide));
+  }
+  viewer.resize(800, 600, 1);
+  quality.set(0);
+  reflect();
+  assert.equal(u.uReflect.value, false, 'a real resize still cuts history');
+  finish();
+  assert.equal(post.temporal.uniforms.uBlend.value, 1);
+  assert.equal(post.adapt.uniforms.uRate.value, 1);
+});
+
+test('reflected rays find the air texel that sampled them through jitter, rotating picks and partial blocks', () => {
+  const air = atmosphere({ setRenderTarget() {}, render() {} });
   const post = { lastCamera: vec3(), history: [{}, { texture: {} }] };
   const mesh = waterMesh({ data: new Float32Array(), bar: new Float32Array(), index: new Uint32Array() }, {}, post, air);
   const camera = new THREE.PerspectiveCamera();
