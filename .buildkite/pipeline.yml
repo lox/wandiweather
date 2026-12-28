@@ -42,11 +42,16 @@ steps:
   - label: ":package: Sign and publish to OVH"
     key: ovh-publish
     depends_on: check
-    if: build.branch == "main" && build.pull_request.id == null && build.merge_queue.base_branch == null && build.tag == null
+    if: build.source == "webhook" && build.source_event == "push" && build.branch == "main" && build.pull_request.id == null && build.merge_queue.base_branch == null && build.tag == null
     env:
       OVH_KEY_ARN: arn:aws:kms:ap-southeast-2:005820773040:key/9aac0276-ae6f-4ddc-9014-2e2ecfa0ddd2
       OVH_TS_CLIENT_ID: ToeWfswVDk61CNTRL-kG2wuggi5221CNTRL
     command: bash .buildkite/ovh/publish
+    retry:
+      automatic: false
+      manual:
+        allowed: false
+        reason: "The candidate may already be live. Publish a new main build instead."
     concurrency: 1
     concurrency_group: wandiweather-ovh
     timeout_in_minutes: 25
