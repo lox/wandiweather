@@ -7,7 +7,7 @@ import { Labels } from './labels.js';
 import { Quality } from './quality.js';
 import { FrameStats, WEATHER_SCENES, WeatherPreview } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
-import { address, cameraPlace, loadPlace, storePlace } from './saved-place.js';
+import { address, cameraPlace, loadPlace, samePlace, storePlace } from './saved-place.js';
 
 const MINUTE = 60e3;
 const REFRESH = 5 * MINUTE; // the station reports every five minutes
@@ -67,9 +67,24 @@ function secretPlace(current, visit) {
       failed(error);
     }
   });
+  const changed = (place) => {
+    show(place);
+    say($('secret-status'), 'Place changed in another tab');
+    (saved ? go : save).focus();
+  };
+  const stillCurrent = () => {
+    try {
+      const place = loadPlace(localStorage);
+      if (samePlace(place, saved)) return true;
+      changed(place);
+    } catch (error) {
+      failed(error);
+    }
+    return false;
+  };
   const update = (place) => {
     try {
-      storePlace(localStorage, place);
+      if (!storePlace(localStorage, place, saved)) return changed(loadPlace(localStorage));
     } catch (error) {
       return failed(error);
     }
@@ -77,12 +92,13 @@ function secretPlace(current, visit) {
     (place ? go : save).focus();
   };
   save.addEventListener('click', () => {
-    if (!saved || confirm('Replace your secret place with this view?')) update(current());
+    if (!saved || (stillCurrent() && confirm('Replace your secret place with this view?'))) update(current());
   });
   remove.addEventListener('click', () => {
-    if (confirm('Remove your secret place from this browser?')) update(null);
+    if (stillCurrent() && confirm('Remove your secret place from this browser?')) update(null);
   });
   go.addEventListener('click', () => {
+    if (!stillCurrent()) return;
     $('places').close();
     visit(saved);
     canvas.focus();

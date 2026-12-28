@@ -34,7 +34,15 @@ export function loadPlace(storage) {
   return mode === 'fly' || mode === 'walk' ? { view, mode } : null;
 }
 
-export function storePlace(storage, place) {
+export function samePlace(a, b) {
+  if (!a || !b) return a === b;
+  return a.mode === b.mode && a.view.every((value, i) => value === b.view[i]);
+}
+
+export function storePlace(storage, place, shown = null) {
+  // Another tab can change the bookmark even while a confirmation is open.
+  if (!samePlace(loadPlace(storage), shown)) return false;
   if (place) storage.setItem(KEY, JSON.stringify(place));
   else storage.removeItem(KEY);
+  return true;
 }

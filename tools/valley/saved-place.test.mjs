@@ -16,9 +16,34 @@ test('a secret place keeps the camera and mode in one browser, independently of 
   assert.deepEqual(loadPlace(here), { view: [13.25, -830.125, 3.75, 270, -45], mode: 'fly' });
   assert.equal(address(place), '#13,830,3.8,270,-45');
   viewer.camera.position.z = 42;
-  storePlace(here, cameraPlace(viewer, 'walk'));
+  const walk = cameraPlace(viewer, 'walk');
+  storePlace(here, walk, place);
   assert.equal(address(loadPlace(here)), '#13,-42,3.8,270,-45');
-  storePlace(here, null);
+  storePlace(here, null, walk);
+  assert.equal(loadPlace(here), null);
+});
+
+test('a stale Places dialog cannot save over, replace or remove another tab’s bookmark', () => {
+  const here = storage();
+  const empty = loadPlace(here);
+  const first = { view: [10.1, 20, 3, 45, 0], mode: 'walk' };
+  const second = { view: [10.2, 20, 3, 45, 0], mode: 'walk' };
+  storePlace(here, first, empty);
+  storePlace(here, second, empty);
+  assert.deepEqual(loadPlace(here), first);
+
+  const shown = loadPlace(here);
+  assert.equal(address(first), address(second)); // the displayed link rounds away this move
+  assert.equal(storePlace(here, second, shown), true);
+  assert.equal(storePlace(here, null, shown), false);
+  assert.deepEqual(loadPlace(here), second);
+
+  const flying = { ...second, mode: 'fly' };
+  assert.equal(storePlace(here, flying, second), true);
+  assert.equal(storePlace(here, first, second), false);
+  assert.deepEqual(loadPlace(here), flying);
+  assert.equal(storePlace(here, null, flying), true);
+  assert.equal(storePlace(here, first, flying), false);
   assert.equal(loadPlace(here), null);
 });
 
