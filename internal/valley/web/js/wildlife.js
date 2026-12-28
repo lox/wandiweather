@@ -293,7 +293,8 @@ class Kangaroo extends Animal {
     const [x, z] = [this.x + step * Math.sin(this.heading), this.z + step * Math.cos(this.heading)];
     // Turning towards the goal can swing it wide, over a fence it set out clear
     // of. Then it turns on the spot, or gives up if it already faces the way.
-    const open = this.wildlife.isOpen(x, z);
+    // The other two corners of a step catch closed ground that it only clips.
+    const open = [[x, z], [x, this.z], [this.x, z]].every((p) => this.wildlife.isOpen(...p));
     if (open) Object.assign(this, { x, z });
     const stuck = !open && Math.abs(angleTo(this.heading, Math.atan2(dx, dz))) < 0.01;
     hopStance(this.phase, this.goal);
@@ -732,9 +733,12 @@ export class Wildlife {
 
   // Close animals cast into the sharpest shadow map and kangaroos into the next as well.
   shadow(a, gone = !a.mesh.visible) {
+    const { geometry } = a.shade;
+    const changed = a.moving.value || geometry !== a.cast; // such as from flying to perched
+    a.cast = geometry;
     [a.far < 34, a.kind === 'kangaroo' && a.far < 130].forEach((within, k) => {
       const casts = within && !gone;
-      if (casts !== a.casts[k] || (casts && a.moving.value)) this.stir[k] = true;
+      if (casts !== a.casts[k] || (casts && changed)) this.stir[k] = true;
       a.casts[k] = casts;
     });
   }

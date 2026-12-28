@@ -164,6 +164,38 @@ test('a kangaroo turning to flee does not swing over a fence', () => {
   assert.ok(z - roo.z > 20, `it went ${(z - roo.z).toFixed(1)} m`);
 });
 
+test('one long step does not cut the corner of closed ground', () => {
+  const { viewer, wildlife, all } = scene();
+  viewer.camera.position.x += 100;
+  const roo = all('kangaroo')[0];
+  const { data, width, cell, x0, z0 } = wildlife.open;
+  const [i, j] = [Math.floor((roo.x - x0) / cell), Math.floor((roo.z - z0) / cell)];
+  data[j * width + i] = 0;
+  // From just west of the closed square's north-west corner to just north of it.
+  const from = { x: x0 + i * cell - 0.1, z: z0 + j * cell + 0.2 };
+  Object.assign(roo, from, { heading: 0.75 * Math.PI, speed: 6 });
+  roo.goTo({ x: from.x + 20, z: from.z - 20 }, 8);
+  wildlife.update(0.1, fair); // a slow frame
+  for (let t = 0; t <= 1; t += 0.02) assert.ok(wildlife.isOpen(from.x + (roo.x - from.x) * t, from.z + (roo.z - from.z) * t));
+});
+
+test('a landed bird casts its folded shape, not its last wingbeat', () => {
+  const { viewer, wildlife, all } = scene();
+  const bird = all('bird').find((b) => !b.at.ground);
+  for (const home of wildlife.homes.values()) home.animals = home.animals.filter((a) => a === bird);
+  Object.assign(bird, { look: 0, aim: 0, flick: 10 }); // sits still once down
+  bird.fly(bird.at);
+  const map = viewer.near.cascades[0].centre;
+  let flying = true;
+  for (let n = 0; n < 200 && flying; n++) {
+    viewer.camera.position.set(bird.x + 20, bird.y, bird.z);
+    map.x = 0;
+    wildlife.update(1 / 30 + 1e-6, fair);
+    flying = Boolean(bird.flight);
+  }
+  assert.ok(!flying && Number.isNaN(map.x));
+});
+
 test('a shadow map is redrawn when an animal in it leaves, and holds no others', () => {
   const { viewer, wildlife, all, run } = scene();
   const { cascades } = viewer.near;
