@@ -72,7 +72,9 @@ button { background: none; border: 0; cursor: pointer; }
 .button svg { width: 18px; height: 18px; flex: none; }
 .button.round { padding: 0; width: 40px; }
 @media (hover: hover) { .button:hover { background-color: rgb(255 255 255 / 0.18); } }
-.button[aria-pressed="true"] { background: rgb(255 255 255 / 0.92); color: #0c1218; }
+.button[aria-pressed="true"], #open-sound[data-on] { background: rgb(255 255 255 / 0.92); color: #0c1218; }
+#open-sound[data-on] .muted, #open-sound:not([data-on]) .waves { display: none; }
+#sound-invite { position: absolute; bottom: calc(100% + 12px); left: 50%; transform: translateX(-50%); }
 
 .chrome { position: fixed; z-index: 3; pointer-events: none; }
 .chrome > * { pointer-events: auto; }
@@ -169,6 +171,31 @@ dialog a { color: #a8d5ff; }
 #visit-place.button, #visit-place[hidden] + #save-place { background: rgb(255 255 255 / 0.92); color: #0c1218; }
 .credits li { margin: 0 0 4px 16px; font-size: 0.82rem; }
 
+#sound-dialog { background: rgb(14 21 28 / 0.78); }
+#sound-dialog header { gap: 6px; margin-bottom: 4px; }
+#sound-toggle { display: flex; align-items: center; gap: 8px; min-height: 40px; margin-left: auto; font-size: 0.84rem; font-weight: 600; }
+#sound-toggle i { width: 42px; padding: 3px; border-radius: 20px; background: var(--line); }
+#sound-toggle i::after { content: ''; display: block; width: 19px; height: 19px; border-radius: 50%; background: white; transition: transform 0.16s ease; }
+#sound-toggle[aria-checked="true"] i { background: var(--live); }
+#sound-toggle[aria-checked="true"] i::after { transform: translateX(17px); background: #0c1218; }
+#sound-toggle:disabled { opacity: 0.55; cursor: default; }
+#sound-levels { margin-top: 12px; }
+#sound-levels label { display: grid; grid-template-columns: 5.2rem 1fr 4.5ch; align-items: center; gap: 10px; font-size: 0.88rem; font-weight: 500; }
+#sound-levels label:first-child { border-bottom: 1px solid var(--line); margin-bottom: 6px; padding-bottom: 6px; font-weight: 650; }
+#sound-levels span { color: var(--soft); text-align: right; font-size: 0.8rem; }
+#sound-levels input {
+  -webkit-appearance: none; appearance: none; background: none; height: 44px; width: 100%; min-width: 0; cursor: pointer;
+  border-radius: 12px; outline-offset: -3px;
+  --track: linear-gradient(to right, white var(--level), var(--line) var(--level));
+}
+#sound-levels input::-webkit-slider-runnable-track { height: 5px; border-radius: 5px; background: var(--track); }
+#sound-levels input::-moz-range-track { height: 5px; border-radius: 5px; background: var(--track); }
+#sound-levels input::-webkit-slider-thumb { -webkit-appearance: none; width: 19px; height: 19px; margin-top: -7px; border-radius: 50%; background: white; }
+#sound-levels input::-moz-range-thumb { width: 19px; height: 19px; border-radius: 50%; background: white; border: 0; }
+#sound-credits { font-size: 0.8rem; color: var(--soft); }
+#sound-credits summary { cursor: pointer; padding: 5px 0; }
+#sound-status:empty { display: none; }
+
 #cover { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; background: radial-gradient(120% 90% at 50% 100%, #35505a, #14202a 62%, #0c1218); transition: opacity 1.4s ease-out, visibility 1.4s; }
 #cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.6s; }
 #cover img.loaded { opacity: 0.85; }
@@ -186,10 +213,14 @@ dialog a { color: #a8d5ff; }
   .deck { grid-template-columns: 1fr auto; gap: 10px; }
   .deck .time { grid-column: 1 / -1; order: 3; }
   .top .button span { display: none; }
-  .top nav .button { padding: 0; width: 40px; }
+  .top, .top nav { gap: clamp(2px, (100vw - 2 * var(--edge) - 280px) / 6, 8px); }
+  .top > .button, .top nav .button { padding: 0; width: 40px; }
 }
 @media (max-width: 480px) { .temp { font-size: 3.7rem; } .detail { font-size: 0.84rem; } }
-@media (max-width: 380px) { #weather-controls .button { padding: 0 8px; font-size: 0.78rem; } }
+@media (max-width: 380px) {
+  #weather-controls .button { padding: 0 8px; font-size: 0.78rem; }
+  #sound-dialog { padding: 14px; }
+}
 @media (max-height: 520px) {
   #fps { top: calc(100% + 6px); gap: 0 6px; }
   #fps button { height: 28px; }
@@ -213,6 +244,11 @@ dialog a { color: #a8d5ff; }
     <button class="button glass" id="open-places" aria-label="Places"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21s7-6.200 7-11.500A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.400"/></svg><span>Places</span></button>
     <button class="button glass" id="open-seasons" aria-pressed="false" aria-label="Season"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C4 10 9 4 20 4c0 11-6 16-15 15z"/><path d="M5 19l8-8"/></svg><span>Season</span></button>
     <button class="button glass" id="names" aria-pressed="true" aria-label="Names"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11V4h7l10 10-7 7z"/><circle cx="7.500" cy="8.500" r="1.200" fill="currentColor"/></svg><span>Names</span></button>
+    <button class="button round glass" id="open-sound" aria-label="Valley sounds, off" title="Valley sounds (M)" aria-haspopup="dialog" aria-controls="sound-dialog">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 9h4l6-5v16l-6-5H2z"/><path class="muted" d="m16 9 6 6m0-6-6 6"/><path class="waves" d="M16 8q4 4 0 8m3-11q7 7 0 14"/>
+      </svg>
+    </button>
     <button class="button round glass" id="open-help" aria-label="How to get about, and where the data comes from"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9a3 3 0 1 1 4.200 2.800c-.8.4-1.200 1-1.200 1.900v.6"/><path d="M12 18v.01"/></svg></button>
   </nav>
   <div class="glass" id="fps" hidden>
@@ -234,6 +270,12 @@ dialog a { color: #a8d5ff; }
 </div>
 
 <div class="chrome deck">
+  <button class="button glass" id="sound-invite" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2 9h4l6-5v16l-6-5H2zM16 8q4 4 0 8m3-11q7 7 0 14"/>
+    </svg>
+    Sound on
+  </button>
   <div class="modes glass" role="group" aria-label="How to move">
     <button id="walk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4.200" r="1.700" fill="currentColor" stroke="none"/><path d="M12.500 8.500L11 14l3 3 1 4.500M11 14l-1.500 3.500L7 21M12.500 8.500L9 10l-1.500 3M12.500 8.500l2.500 3 3 .8"/></svg>Walk</button>
     <button id="fly" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8c4-3 7 0 9 4 2-4 5-7 9-4"/><path d="M9.500 17l2.500-5 2.500 5"/></svg>Fly</button>
@@ -256,7 +298,7 @@ dialog a { color: #a8d5ff; }
 
 <dialog id="weather-tests" class="glass" aria-labelledby="weather-title">
   <header><h2 id="weather-title">Test weather</h2><form method="dialog"><button class="button" aria-label="Close">Close</button></form></header>
-  <p>Jump to a simulated scene, then switch the effect on and off. Exit returns you to your previous view and weather.</p>
+  <p>Jump to a simulated scene, then switch the effect on and off. Try the speaker button for sound. Exit returns you to your previous view and weather.</p>
   <ul class="places" id="weather-list"></ul>
 </dialog>
 
@@ -279,6 +321,27 @@ dialog a { color: #a8d5ff; }
   <ul class="places" id="season-list"></ul>
 </dialog>
 
+<dialog id="sound-dialog" class="glass" aria-labelledby="sound-title">
+  <header>
+    <h2 id="sound-title">Valley sounds</h2>
+    <button id="sound-toggle" role="switch" aria-checked="false" aria-labelledby="sound-title" aria-keyshortcuts="M" autofocus><span id="sound-state">Off</span><i aria-hidden="true"></i></button>
+    <form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+  </header>
+  <p>With headphones on, turn to follow the creek by ear.</p>
+  <p id="sound-status" role="status"></p>
+  <div id="sound-levels">
+    <label>Volume<input type="range" id="sound-volume"><span aria-hidden="true"></span></label>
+    <label>Creeks<input type="range" id="sound-water"><span aria-hidden="true"></span></label>
+    <label>Wind &amp; rain<input type="range" id="sound-weather"><span aria-hidden="true"></span></label>
+    <label>Wildlife<input type="range" id="sound-wildlife"><span aria-hidden="true"></span></label>
+  </div>
+  <details id="sound-credits">
+    <summary>About the sounds</summary>
+    <p>The sounds are simulated. Water, weather and night insects use generated audio. Wildlife calls come from Victorian field recordings shared under CC0 on iNaturalist.</p>
+    <p>John Cull recorded the <a href="https://www.inaturalist.org/observations/108227927" target="_blank" rel="noreferrer">magpie</a>, <a href="https://www.inaturalist.org/observations/212455235" target="_blank" rel="noreferrer">currawong</a> and <a href="https://www.inaturalist.org/observations/306940218" target="_blank" rel="noreferrer">kookaburra</a>, Melissa Doherty the <a href="https://www.inaturalist.org/observations/406030123" target="_blank" rel="noreferrer">banjo frog</a> and Rosalie Lawrence the <a href="https://www.inaturalist.org/observations/332372688" target="_blank" rel="noreferrer">cicada</a>.</p>
+  </details>
+</dialog>
+
 <dialog id="help" class="glass" aria-labelledby="help-title">
   <header><h2 id="help-title">Getting about</h2><form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
   <dl class="keys" id="keys-mouse">
@@ -287,6 +350,7 @@ dialog a { color: #a8d5ff; }
     <dt>E and C</dt><dd>Up and down. Go up from the ground to take off</dd>
     <dt>Scroll</dt><dd>Move ahead or back</dd>
     <dt>Double-click</dt><dd>Go to that spot</dd>
+    <dt>M</dt><dd>Turn valley sounds on or off. Use the speaker button to adjust levels.</dd>
     <dt>F</dt><dd>Show performance stats, compare contact shadows and test weather. Press again to restore normal lighting and exit.</dd>
   </dl>
   <dl class="keys" id="keys-touch" hidden>
@@ -294,6 +358,7 @@ dialog a { color: #a8d5ff; }
     <dt>Drag elsewhere</dt><dd>Look around</dd>
     <dt>Pinch</dt><dd>Move ahead or back</dd>
     <dt>Double-tap</dt><dd>Go to that spot</dd>
+    <dt>Speaker</dt><dd>Turn valley sounds on or off and adjust levels</dd>
   </dl>
   <h3>Detail</h3>
   <div class="choice" id="detail-choice" role="group" aria-label="Detail">

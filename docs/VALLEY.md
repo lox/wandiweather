@@ -56,6 +56,25 @@ The weather sets cloud amount, height and drift. [`air.js`](../internal/valley/w
 
 Fog pools over the valley floor. Where the creek bed holds water, a thinner layer of mist rises and drifts with the wind. Its strength follows the same calm, damp conditions as valley fog. The exact banks of mist and gaps in the clouds are simulated. Shafts of light follow the shadows of clouds, ridges and nearby trees.
 
+## Listening to the valley
+
+Your first visit starts silent. Tap **Sound on** when the valley opens, press **M** to toggle sound at any time, or use the speaker button to adjust the mix. Your browser remembers whether you left sound on, the overall volume and the balance of creeks, wind and rain, and wildlife. If you left sound on, it starts with your first click, tap or keypress on your next visit.
+
+The 15 [sound files](VALLEY-SOUNDS.md) total about 2.3 MB. They load on demand and each has its own cache address. Hiding the tab suspends playback. Switching sound off cancels outstanding downloads and closes the audio context.
+
+Try these scenes with headphones. Open **Test weather** in the debug panel to switch scenes. **Exit** restores your previous view and weather.
+
+| Scene | What to listen for |
+|---|---|
+| [Morses Creek at dawn](http://localhost:8081/valley?debug=mist) | Face across the creek, turn around, then follow the faster water. Listen for a bird calling from a nearby gum. |
+| [Summer gusts](http://localhost:8081/valley?debug=wind) | Switch the wind off and listen for cicadas in the gaps. Fly above the trees to leave the insects behind. |
+| [Wandi Pub in a storm](http://localhost:8081/valley?debug=storm) | Walk out from under the verandah. The roof drumming recedes and the open rain brightens. |
+| [Evening shower](http://localhost:8081/valley?debug=night) | Listen for banjo frogs along the wet bank and crickets after dark. |
+
+[`habitat.js`](../internal/valley/web/js/habitat.js) samples mapped water, tree crowns and roofs around the eye. It sums short stretches of creek by length, width, speed and distance. The quiet water and whitewater can come from different directions on a bend. [`soundscape.js`](../internal/valley/web/js/soundscape.js) follows the moving gust pattern used to bend the trees. It estimates shelter and muffles sounds behind intervening terrain. Wildlife follows the selected Sun and season, the weather and the habitat. The live feed currently reports rain without identifying thunderstorms, so you’ll hear thunder only in the storm preview.
+
+[`sound.js`](../internal/valley/web/js/sound.js) pans the broad layers in stereo and uses Web Audio's binaural filter for individual calls. A call stays in one place while the listener moves. The audio clock keeps its normal pace when the time strip plays faster. A failed recording leaves the others playing, with a warning in the sound panel.
+
 ## Rebuilding the model
 
 `tools/valley` downloads the sources, puts them in one metre grid around 36.78°S 146.98°E (GDA2020 / MGA zone 55) and writes `internal/valley/web/model`. Never edit those files by hand. A rebuild from cached downloads takes four minutes and gives identical files.

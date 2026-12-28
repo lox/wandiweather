@@ -105,7 +105,7 @@ func TestPageLoads(t *testing.T) {
 		t.Fatal("the page has no manifest")
 	}
 	var manifest map[string]any
-	var model struct{ Files map[string]string }
+	var model struct{ Files, Audio map[string]string }
 	if err := json.Unmarshal([]byte(data[1]), &manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +117,14 @@ func TestPageLoads(t *testing.T) {
 		if got := kept(t, address).Body.Bytes(); err != nil || !bytes.Equal(got, want) {
 			t.Errorf("%s does not hold %s", address, name)
 		}
+	}
+	for name, address := range model.Audio {
+		want, err := embedded.ReadFile("web/audio/" + name)
+		got := kept(t, address)
+		if err != nil || !bytes.Equal(got.Body.Bytes(), want) || got.Header().Get("Content-Type") != "audio/mpeg" {
+			t.Errorf("%s does not serve the audio clip %s", address, name)
+		}
+		seen["audio/"+name] = true
 	}
 	delete(manifest, "files")
 	rest, err := json.Marshal(manifest)
@@ -151,7 +159,7 @@ func TestPageLoads(t *testing.T) {
 func TestRelease(t *testing.T) {
 	release := func(changed string) map[string]string {
 		files := fstest.MapFS{"web/model/manifest.json": {Data: []byte("{}")}}
-		for _, name := range []string{"index.html", "js/main.js", "js/worker.js", "model/moon.webp", "model/trees/0-0.bin.gz"} {
+		for _, name := range []string{"index.html", "js/main.js", "js/worker.js", "model/moon.webp", "model/trees/0-0.bin.gz", "audio/creek.mp3"} {
 			files["web/"+name] = &fstest.MapFile{Data: []byte(name)}
 			if name == changed {
 				files["web/"+name].Data = []byte("changed")
@@ -168,6 +176,7 @@ func TestRelease(t *testing.T) {
 		{"index.html", nil},
 		{"js/worker.js", []string{"web/js/main.js", "web/js/worker.js"}},
 		{"model/moon.webp", []string{"web/model/moon.webp"}},
+		{"audio/creek.mp3", []string{"web/audio/creek.mp3"}},
 	} {
 		var fetched []string
 		for address, name := range release(tt.changed) {

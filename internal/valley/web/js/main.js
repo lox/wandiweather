@@ -8,6 +8,8 @@ import { Quality } from './quality.js';
 import { FrameStats, WEATHER_SCENES, WeatherPreview } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
 import { address, cameraPlace, placeActions } from './saved-place.js';
+import { ValleySound } from './sound.js';
+import { soundPanel } from './sound-panel.js';
 
 const MINUTE = 60e3;
 const REFRESH = 5 * MINUTE; // the station reports every five minutes
@@ -141,6 +143,9 @@ async function boot() {
   };
   const first = refresh();
   await viewer.load((share) => { $('progress').value = share; });
+  const sound = new ValleySound(viewer);
+  document.addEventListener('visibilitychange', () => sound.visibility(document.hidden));
+  addEventListener('pagehide', () => sound.disable());
 
   timeline = new Timeline({ input: $('when'), strip: $('strip'), clock: $('clock'), play: $('play'), live: $('live') }, viewer.sky.ephemeris);
   labels = new Labels($('labels'), viewer);
@@ -160,6 +165,8 @@ async function boot() {
     const ms = timeline.time;
     const date = timeline.date(ms);
     const state = weather.at(ms, viewer.sky.ephemeris.sun(date).altitude);
+    // The hourly forecast supplies rain but doesn't report thunder.
+    state.storm = timeline.at == null && ms - weather.last < STALE && data?.condition?.base === 'storm';
     viewer.time = date;
     viewer.pace = timeline.playing ? 40 : 1;
     viewer.setWeather(state);
@@ -333,6 +340,7 @@ async function boot() {
     explorer.update(dt);
     const state = show();
     draw(now, dt);
+    sound.update(now, state);
     labels.update(!preview.scene);
     quality.watch(dt);
     if (now - told < 100) return;
@@ -340,7 +348,10 @@ async function boot() {
     tell(state);
   };
   requestAnimationFrame(loop);
-  setTimeout(() => cover.classList.add('done'), 400); // let the eye settle first
+  setTimeout(() => {
+    cover.classList.add('done');
+    soundPanel(sound);
+  }, 400); // let the eye settle first
 
   setInterval(() => remember(current()), 1500);
   addEventListener('hashchange', () => location.reload()); // a link to another view, opened here
