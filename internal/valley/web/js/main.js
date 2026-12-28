@@ -11,7 +11,7 @@ import { Labels } from './labels.js';
 import { Quality } from './quality.js';
 import { FrameStats, WEATHER_SCENES, WeatherPreview } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
-import { address, cameraPlace, placeActions } from './saved-place.js';
+import { address, cameraPlace, parseAddress, placeActions } from './saved-place.js';
 
 const MINUTE = 60e3;
 const REFRESH = 5 * MINUTE; // the station reports every five minutes
@@ -139,10 +139,9 @@ async function boot() {
   addEventListener('pageshow', (e) => e.persisted && location.reload());
 
   // The address holds the view, so a reload or a shared link comes back to it.
-  const [x, north, height, bearing, tilt] = location.hash.slice(1).split(',').map(Number);
-  const linked = [x, north, height, bearing, tilt].every(Number.isFinite);
-  const start = linked ? { x, north, height, bearing, tilt } : START;
-  viewer.camera.position.set(start.x, 0, -start.north); // trees nearest here arrive first
+  const linked = parseAddress(location.hash);
+  const start = linked?.view ?? [START.x, -START.north, START.height, START.bearing, START.tilt];
+  viewer.camera.position.set(start[0], 0, start[1]); // trees nearest here arrive first
 
   let data = null; // the last good answer from /api/valley
   let asked = 0;
@@ -177,8 +176,8 @@ async function boot() {
   const vario = new Vario();
   let varioEnabled = false;
   const quality = new Quality(viewer);
-  viewer.stand(start.x, -start.north, start.height, start.bearing, start.tilt);
-  explorer.mode = start.height > 4 ? 'fly' : 'walk';
+  viewer.stand(...start);
+  explorer.mode = linked?.mode ?? 'fly';
 
   const reach = { peak: 14000, village: 12000, place: 2500 };
   for (const p of viewer.places) labels.put(p.n, { name: p.n, detail: p.k === 'peak' ? `${p.z} m` : '', x: p.x, z: -p.y, lift: p.k === 'village' ? 40 : 14, reach: reach[p.k] });
@@ -361,7 +360,7 @@ async function boot() {
   });
 
   // Places, seasons, names, help and detail.
-  let arrival = linked ? { view: [x, -north, height, bearing, tilt], mode: explorer.mode } : null;
+  let arrival = linked;
   // Reopen a saved airborne view hovering, with no controls held.
   const current = () => cameraPlace(viewer, explorer.pilot ? 'fly' : explorer.mode, arrival);
   const remember = (place) => {

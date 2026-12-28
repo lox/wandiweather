@@ -13,9 +13,20 @@ export function cameraPlace(viewer, mode, arrival) {
   return { view: [x, z, height, bearing, viewer.pitch * DEG], mode };
 }
 
-export function address({ view }) {
+export function address({ view, mode }) {
   const [x, z, height, bearing, tilt] = view;
-  return '#' + [x, -z, height, bearing, tilt].map((v, i) => Number(v.toFixed(i === 2 ? 1 : 0))).join(',');
+  const fields = [x, -z, height, bearing, tilt].map((v, i) => Number(v.toFixed(i === 2 ? 1 : 0)));
+  // Only a low hovering view needs to override the old walking default.
+  if (mode === 'fly' && fields[2] <= 4) fields.push('fly');
+  return '#' + fields.join(',');
+}
+
+export function parseAddress(hash) {
+  const fields = hash.slice(1).split(',');
+  const [x, north, height, bearing, tilt] = fields.slice(0, 5).map(Number);
+  if (![x, north, height, bearing, tilt].every(Number.isFinite)) return null;
+  const mode = height > 4 || fields[5] === 'fly' ? 'fly' : 'walk';
+  return { view: [x, -north, height, bearing, tilt], mode };
 }
 
 export function legacyPlace(storage) {

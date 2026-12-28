@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { address, cameraPlace, legacyPlace, placeActions, readPlace, storePlace } from '../../internal/valley/web/js/saved-place.js';
+import { address, cameraPlace, legacyPlace, parseAddress, placeActions, readPlace, storePlace } from '../../internal/valley/web/js/saved-place.js';
 
 // A readwrite transaction owns its snapshot until completion. Queue two
 // contenders so the test fails if either reads before starting its write.
@@ -33,13 +33,30 @@ test('a secret place keeps the camera and mode in one browser, independently of 
   await storePlace(here, place);
   assert.equal(await readPlace(elsewhere), null);
   assert.deepEqual(await readPlace(here), { view: [13.25, -830.125, 3.75, 270, -45], mode: 'fly' });
-  assert.equal(address(place), '#13,830,3.8,270,-45');
+  assert.equal(address(place), '#13,830,3.8,270,-45,fly');
   viewer.camera.position.z = 42;
   const walk = cameraPlace(viewer, 'walk');
   await storePlace(here, walk, place);
   assert.equal(address(await readPlace(here)), '#13,-42,3.8,270,-45');
   await storePlace(here, null, walk);
   assert.equal(await readPlace(here), null);
+});
+
+test('a low gliding view reopens hovering, even when rounding takes it down to 4 m', () => {
+  for (const height of [3.3, 4, 4.04]) {
+    const view = [200, 100, height, 0, 0];
+    const hash = address({ view, mode: 'fly' });
+    const rounded = Math.min(height, 4);
+    assert.equal(hash, `#200,-100,${rounded},0,0,fly`);
+    assert.deepEqual(parseAddress(hash), { view: [200, 100, rounded, 0, 0], mode: 'fly' });
+    assert.equal(address(parseAddress(hash)), hash);
+  }
+  assert.equal(parseAddress('#200,-100,4,0,0').mode, 'walk');
+  assert.equal(parseAddress('#200,-100,4,0,0,other').mode, 'walk');
+  assert.equal(parseAddress('#200,-100,4.1,0,0').mode, 'fly');
+  assert.equal(address({ view: [200, 100, 4.1, 0, 0], mode: 'fly' }), '#200,-100,4.1,0,0');
+  assert.equal(parseAddress('#200,-100,3.3,0'), null);
+  assert.equal(parseAddress('#200,-100,3.3,bad,0,fly'), null);
 });
 
 test('simultaneous saves cannot both claim an empty bookmark', async () => {
