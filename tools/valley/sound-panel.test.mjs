@@ -31,7 +31,7 @@ function panel(saved = {}, audio = true, preference = null, hidden = false) {
     disable() { this.enabled = false; },
   };
   soundPanel(sound, page);
-  const key = (opts = {}) => page.keydown?.({ code: 'KeyM', target: {}, isTrusted: true, ...opts });
+  const key = (opts = {}) => page.keydown?.({ code: 'KeyM', target: get('view'), isTrusted: true, ...opts });
   const pointer = (type, pointerType, opts = {}) => page[type]?.({
     type, pointerType, isTrusted: true, isPrimary: true, button: 0, target: get('view'), ...opts,
   });
@@ -128,11 +128,39 @@ test('saved sound starts on touch release or a key and M only toggles once', () 
   }
 });
 
+test('only M with the valley focused can toggle sound, even before a saved choice resumes', () => {
+  for (const saved of ['on', 'off']) {
+    const p = panel({}, true, saved);
+    for (const target of [p.page, p.get('tour'), p.get('open-sound')]) p.key({ target });
+    assert.equal(p.sound.starts, 0);
+    assert.equal(p.preference(), saved);
+    p.key();
+    assert.equal(p.sound.enabled, true);
+    p.key({ target: p.get('names') });
+    assert.equal(p.sound.enabled, true);
+  }
+});
+
+test('leaving while recordings are still loading preserves the explicit opt-in', async () => {
+  const p = panel();
+  const { promise, resolve } = Promise.withResolvers();
+  p.sound.ready = promise;
+  const start = p.invite.click();
+  assert.equal(p.preference(), 'on');
+  p.sound.disable(); // pagehide cancels downloads
+  resolve();
+  await start;
+  const next = panel({}, true, p.preference());
+  next.pointer('pointerdown', 'mouse');
+  assert.equal(next.sound.enabled, true);
+});
+
 test('a slow start cannot overwrite a later mute', async () => {
   const p = panel();
   const { promise, resolve } = Promise.withResolvers();
   p.sound.ready = promise;
   const start = p.toggle.click();
+  assert.equal(p.preference(), 'on');
   p.key();
   resolve();
   await start;
@@ -182,14 +210,14 @@ test('M respects editing, dialogs and shortcuts, and can cancel a pending start'
   assert.equal(status.textContent, 'Some calls are unavailable');
 });
 
-test('failed starts and interruptions return the switch to off and allow another attempt', async t => {
+test('failed starts and interruptions turn the switch off without changing the saved choice', async t => {
   const warn = t.mock.method(console, 'warn', () => {});
   const { sound, status, toggle, preference } = panel();
   sound.ready = Promise.reject(new Error('Audio unavailable'));
   await toggle.click();
   assert.equal(warn.mock.callCount(), 1);
   assert.equal(toggle['aria-checked'], 'false');
-  assert.equal(preference(), 'off');
+  assert.equal(preference(), 'on');
   assert.ok(status.textContent);
   sound.ready = null;
   await toggle.click();

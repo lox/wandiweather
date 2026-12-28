@@ -69,7 +69,7 @@ export function soundPanel(sound, page = document) {
     else offer();
   }
   let resume = preference === 'on';
-  if (resume) open.title = 'Sound starts on your first interaction (M)';
+  if (resume) open.title = 'Sound starts on your first interaction';
   let session = 0;
   const show = (message, on = sound.enabled) => {
     open.toggleAttribute('data-on', on);
@@ -77,7 +77,7 @@ export function soundPanel(sound, page = document) {
     toggle.setAttribute('aria-checked', on);
     $('sound-state').textContent = on ? 'On' : 'Off';
     status.textContent = message;
-    open.title = message || 'Valley sounds (M)';
+    open.title = message || 'Valley sounds';
   };
   sound.onStatus = message => { if (sound.enabled) show(message); };
   sound.onError = message => {
@@ -95,13 +95,15 @@ export function soundPanel(sound, page = document) {
       show('');
       return;
     }
+    // Remember the gesture even if a download stalls or the visitor leaves.
+    // Restoring a previous choice must not overwrite a mute in another tab.
+    if (!restoring) save(PREFERENCE, 'on');
     try {
       // Start in the click or key gesture. A second press can cancel a slow
       // download, and any warning from this session must outlive its promise.
       show(LOADING, true);
       await sound.enable();
       if (session !== request || !sound.enabled) return;
-      if (!restoring) save(PREFERENCE, 'on');
       if (status.textContent === LOADING) show('');
     } catch (error) {
       if (session !== request) return;
@@ -113,9 +115,11 @@ export function soundPanel(sound, page = document) {
   invite.addEventListener('click', change);
   toggle.addEventListener('click', change);
   page.addEventListener('keydown', e => {
-    if (page.hidden || e.repeat || e.isComposing || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!e.isTrusted || page.hidden || e.repeat || e.isComposing || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.target.isContentEditable || e.target.closest?.('dialog[open], input, select, textarea')) return;
-    if (e.code === 'KeyM' || (resume && e.isTrusted && e.key !== 'Escape')) change();
+    if (e.code === 'KeyM') {
+      if (e.target === $('view')) change();
+    } else if (resume && e.key !== 'Escape') change();
   });
   if (resume) {
     // A drag needn't generate a click. Mouse presses and touch/pen releases

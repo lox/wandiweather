@@ -58,7 +58,7 @@ Fog pools over the valley floor. Where the creek bed holds water, a thinner laye
 
 ## Listening to the valley
 
-Your first visit starts silent. Tap **Sound on** when the valley opens, press **M** to toggle sound at any time, or use the speaker button to adjust the mix. Your browser remembers whether you left sound on, the overall volume and the balance of creeks, wind and rain, and wildlife. If you left sound on, it starts with your first click, tap or keypress on your next visit.
+Your first visit starts silent. Tap **Sound on** when the valley opens or use the speaker button to turn sound on and adjust the mix. You can also click or tab into the 3D view and press **M** to toggle sound while the view has focus. Your browser remembers your choice immediately, along with the overall volume and the balance of creeks, wind and rain, and wildlife. If you left sound on, playback starts when you interact with the valley on your next visit.
 
 The 15 [sound files](VALLEY-SOUNDS.md) total about 2.3 MB. They load on demand and each has its own cache address. Hiding the tab suspends playback. Switching sound off cancels outstanding downloads and closes the audio context.
 

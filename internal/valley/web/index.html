@@ -233,7 +233,7 @@ dialog a { color: #a8d5ff; }
 </style>
 </head>
 <body>
-<canvas id="view" tabindex="0" aria-label="The Wandiligong valley in 3D. Use W, A, S and D to move, the left and right arrow keys to turn, and E and C to go up and down."></canvas>
+<canvas id="view" tabindex="0" aria-keyshortcuts="M" aria-label="The Wandiligong valley in 3D. Use W, A, S and D to move, the left and right arrow keys to turn, E and C to go up and down, and M to toggle sound."></canvas>
 <div id="labels" aria-hidden="true"></div>
 <div class="stick" id="stick" hidden><i></i></div>
 
@@ -244,7 +244,7 @@ dialog a { color: #a8d5ff; }
     <button class="button glass" id="open-places" aria-label="Places"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21s7-6.200 7-11.500A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.400"/></svg><span>Places</span></button>
     <button class="button glass" id="open-seasons" aria-pressed="false" aria-label="Season"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C4 10 9 4 20 4c0 11-6 16-15 15z"/><path d="M5 19l8-8"/></svg><span>Season</span></button>
     <button class="button glass" id="names" aria-pressed="true" aria-label="Names"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11V4h7l10 10-7 7z"/><circle cx="7.500" cy="8.500" r="1.200" fill="currentColor"/></svg><span>Names</span></button>
-    <button class="button round glass" id="open-sound" aria-label="Valley sounds, off" title="Valley sounds (M)" aria-haspopup="dialog" aria-controls="sound-dialog">
+    <button class="button round glass" id="open-sound" aria-label="Valley sounds, off" title="Valley sounds" aria-haspopup="dialog" aria-controls="sound-dialog">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M2 9h4l6-5v16l-6-5H2z"/><path class="muted" d="m16 9 6 6m0-6-6 6"/><path class="waves" d="M16 8q4 4 0 8m3-11q7 7 0 14"/>
       </svg>
@@ -324,7 +324,7 @@ dialog a { color: #a8d5ff; }
 <dialog id="sound-dialog" class="glass" aria-labelledby="sound-title">
   <header>
     <h2 id="sound-title">Valley sounds</h2>
-    <button id="sound-toggle" role="switch" aria-checked="false" aria-labelledby="sound-title" aria-keyshortcuts="M" autofocus><span id="sound-state">Off</span><i aria-hidden="true"></i></button>
+    <button id="sound-toggle" role="switch" aria-checked="false" aria-labelledby="sound-title" autofocus><span id="sound-state">Off</span><i aria-hidden="true"></i></button>
     <form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
   </header>
   <p>With headphones on, turn to follow the creek by ear.</p>
@@ -350,7 +350,7 @@ dialog a { color: #a8d5ff; }
     <dt>E and C</dt><dd>Up and down. Go up from the ground to take off</dd>
     <dt>Scroll</dt><dd>Move ahead or back</dd>
     <dt>Double-click</dt><dd>Go to that spot</dd>
-    <dt>M</dt><dd>Turn valley sounds on or off. Use the speaker button to adjust levels.</dd>
+    <dt>M</dt><dd>Toggle sound while the 3D view has focus. Use the speaker button to adjust levels.</dd>
     <dt>F</dt><dd>Show performance stats, compare contact shadows and test weather. Press again to restore normal lighting and exit.</dd>
   </dl>
   <dl class="keys" id="keys-touch" hidden>
