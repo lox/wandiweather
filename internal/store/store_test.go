@@ -37,13 +37,20 @@ func TestActiveAlertsUseElapsedTimeAcrossZones(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A UTC poller parsing VicEmergency's +11:00 timestamps gets an unnamed zone.
+	issued := now.Add(-time.Hour).In(time.FixedZone("", 11*3600))
+	updated := issued.Add(15 * time.Minute)
 	for id, seen := range map[string]time.Time{
 		"fresh":         now.Add(-29 * time.Minute).In(time.FixedZone("PST", -8*3600)),
 		"expired":       now.Add(-31 * time.Minute).In(s.loc),
 		"eucla-fresh":   now.Add(-29 * time.Minute).In(eucla),
 		"eucla-expired": now.Add(-31 * time.Minute).In(eucla),
 	} {
-		if err := s.UpsertAlert(emergency.Alert{ID: id, Severity: emergency.SeverityWarning}, seen); err != nil {
+		a := emergency.Alert{ID: id, Severity: emergency.SeverityWarning}
+		if id == "fresh" || id == "expired" {
+			a.Created, a.Updated = issued, updated
+		}
+		if err := s.UpsertAlert(a, seen); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -54,6 +61,9 @@ func TestActiveAlertsUseElapsedTimeAcrossZones(t *testing.T) {
 	got := map[string]bool{}
 	for _, a := range alerts {
 		got[a.ID] = true
+		if a.ID == "fresh" && (!a.Created.Equal(issued) || !a.Updated.Equal(updated)) {
+			t.Fatalf("bulletin timestamps changed: %v, %v", a.Created, a.Updated)
+		}
 	}
 	if len(alerts) != 2 || !got["fresh"] || !got["eucla-fresh"] {
 		t.Fatalf("want only fresh warnings, got %v", got)

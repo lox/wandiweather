@@ -56,8 +56,7 @@ func (s *Store) GetActiveAlerts(maxAge time.Duration) ([]emergency.Alert, error)
 	var alerts []emergency.Alert
 	for rows.Next() {
 		var a emergency.Alert
-		var createdAt, updatedAt *time.Time
-		var seen any
+		var createdAt, updatedAt, seen any
 		if err := rows.Scan(
 			&a.ID, &a.Category, &a.SubCategory, &a.Name, &a.Status,
 			&a.Location, &a.Distance, &a.Severity, &a.Lat, &a.Lon,
@@ -65,29 +64,33 @@ func (s *Store) GetActiveAlerts(maxAge time.Duration) ([]emergency.Alert, error)
 		); err != nil {
 			return nil, err
 		}
-		lastSeen, ok := seen.(time.Time)
-		if !ok {
-			// SQLite returns text for numeric zone names such as "+0845 +0845".
-			// Only the date, clock and offset matter, not the name or monotonic suffix.
-			raw, _ := seen.(string)
-			parts := strings.SplitN(raw, " ", 4)
-			lastSeen, err = time.Parse(time.DateTime+" -0700", strings.Join(parts[:min(3, len(parts))], " "))
-			if err != nil {
-				log.Printf("skipping alert %s with invalid last_seen_at: %v", a.ID, err)
-				continue
-			}
-		}
-		if !lastSeen.After(cutoff) {
+		if !alertTime(seen).After(cutoff) {
 			continue
 		}
-		if createdAt != nil {
-			a.Created = *createdAt
-		}
-		if updatedAt != nil {
-			a.Updated = *updatedAt
-		}
+		a.Created = alertTime(createdAt)
+		a.Updated = alertTime(updatedAt)
 		alerts = append(alerts, a)
 	}
 
 	return emergency.CurrentAlerts(alerts), rows.Err()
+}
+
+func alertTime(value any) time.Time {
+	switch v := value.(type) {
+	case time.Time:
+		return v
+	case nil:
+		return time.Time{}
+	case string:
+		// SQLite returns text for numeric zone names such as "+0845 +0845".
+		// Keep the offset and ignore the zone name and monotonic suffix.
+		parts := strings.SplitN(v, " ", 4)
+		if len(parts) >= 3 {
+			if t, err := time.Parse(time.DateTime+" -0700", strings.Join(parts[:3], " ")); err == nil {
+				return t
+			}
+		}
+	}
+	log.Printf("invalid alert timestamp: %v", value)
+	return time.Time{}
 }
