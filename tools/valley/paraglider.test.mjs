@@ -336,7 +336,7 @@ test('the Mystic run lifts off the mapped slope without a jump at 15 and 60 FPS'
     for (let i = 0; i < 6 * hz && p.running && !p.result; i++) p.run(1 / hz, 0, still);
     assert.equal(p.result, null);
     assert.ok(!p.running && p.stride > 20 && p.stride < 30);
-    assert.ok(p.y < y && p.height === 0);
+    assert.ok(p.y < y && p.height > 0 && p.height < 0.1, 'one frame clear of the slope, without a jump');
     // Account for the transition from running speed before checking
     // five seconds of clear flight. There is no free boost to trim.
     const takeoff = { y: p.y, speed: p.speed };
@@ -363,6 +363,42 @@ test('a tailwind at Mystic keeps the pilot running when the first glide would hi
     assert.ok(p.speed >= 6);
     assert.equal(p.result, 'aborted', 'no separation into the downdraft before the run ends');
     assert.equal(p.height, 0);
+  }
+});
+
+test('the first airborne update clears the full frame in a Mystic crosswind', () => {
+  const site = PLACES.find(p => p.name === 'Mystic launch');
+  const bearing = site.bearing * Math.PI / 180;
+  const air = { ...still, wind: [7, 3.1] };
+  for (const distance of [0, 1, 4.4]) {
+    const x = site.x + distance * Math.sin(bearing), z = -site.north - distance * Math.cos(bearing);
+    const p = pilot({ x, z, heading: 0, height: 1.7 }, dem);
+    p.startRun(0);
+    for (let i = 0; i < 91 && p.running && !p.result; i++) {
+      p.run(1 / 15, 0, air);
+      if (!p.running) {
+        assert.ok(p.height > 0, 'the accepted flight step has already moved clear');
+        p.fly(1 / 15, 0, 0, air);
+        assert.equal(p.result, null);
+      }
+    }
+    assert.ok(!p.running || p.result === 'aborted');
+  }
+});
+
+test('takeoff commits the same frame of steering and speed input as free flight', () => {
+  const hill = { at: x => 300 - x * 0.6 };
+  const p = pilot({ heading: Math.PI / 2 }, hill);
+  p.startRun(7.5);
+  p.inflation = 1;
+  p.speed = 7.5;
+  const trial = pilot({ heading: Math.PI / 2, height: 0 }, hill);
+  trial.departing = true;
+  trial.speed = p.speed;
+  trial.fly(1 / 15, 0.6, -0.2, still);
+  p.run(1 / 15, 0.6, still, -0.2);
+  for (const key of ['x', 'z', 'y', 'speed', 'heading', 'bank', 'leftBrake', 'rightBrake']) {
+    assert.equal(p[key], trial[key], key);
   }
 });
 

@@ -464,7 +464,7 @@ test('liftoff preserves the last stride and eases it away before sitting down', 
   const e = runUp(0.34);
   const p = e.pilot;
   for (let i = 0; i < 180 && p.running; i++) advance(e, 1 / 30);
-  assert.ok(!p.running && p.gait > 0.95);
+  assert.ok(!p.running && Math.abs(p.gait - 0.9) < 1e-6, 'one frame of the last stride has elapsed');
   advance(e, 0.1);
   assert.ok(p.gait > 0 && p.gait < 1);
   advance(e, 0.4);

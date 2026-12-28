@@ -171,28 +171,30 @@ export class Paraglider {
     }
   }
 
+  // Commit the actual flight update only if it clears the slope. Use
+  // the same wind, control inputs and frame time the pilot will fly.
+  takeOff(dt, turn, bar, air) {
+    const trial = Object.assign(Object.create(Paraglider.prototype), this, {
+      running: false, departing: true, gait: 1,
+    });
+    trial.fly(dt, turn, bar, air);
+    // Ignore grazing contact. Require at least 5 cm/s of separation
+    // so tiny terrain changes don't switch us straight back to Walk.
+    if (trial.result === 'landed' || (!trial.result && trial.height < 0.05 * dt)) return false;
+    if (trial.result) this.result = 'aborted';
+    else Object.assign(this, trial);
+    return true;
+  }
+
   // Advance on foot, stopping short of walls, sharp drops and trees.
-  step(distance, air) {
+  step(distance, launch) {
     const x = this.x + Math.sin(this.heading) * distance;
     const z = this.z - Math.cos(this.heading) * distance;
     const y = this.explorer.floor(x, z, this.y);
-    if (air && y < this.y) {
-      // Try exactly one airborne step without moving the runner. This
-      // includes crosswind drift, downdrafts, obstacles and the cost of
-      // accelerating. Keep running if the ground would catch us.
-      const trial = new Paraglider(this.explorer, this);
-      trial.departing = true;
-      trial.speed = this.speed;
-      trial.wind = this.wind;
-      trial.fly(distance / this.groundSpeed, 0, 0, air);
-      if (!trial.result) {
-        this.departing = true;
-        this.gait = 1;
-        this.running = false;
-        return true;
-      }
-      if (trial.result !== 'landed') return false;
-    }
+    // Normally launch on a frame boundary. At a ledge between strides
+    // use the remaining frame time instead of stepping into thin air.
+    if (launch && y < this.y && (launch.first || this.y - y > 0.6) &&
+        this.takeOff(launch.dt, launch.turn, launch.bar, launch.air)) return true;
     if (Math.abs(y - this.y) > 0.6 || this.explorer.viewer.trees.top(x, z, 2) > y + 1) return false;
     const point = { x, y: y + 1.7, z };
     this.explorer.bump(point, true);
@@ -204,17 +206,19 @@ export class Paraglider {
     return true;
   }
 
-  run(dt, turn, air) {
+  run(dt, turn, air, bar = 0) {
     if (dt <= 0) return;
     const steps = Math.ceil(dt * 60);
     const step = dt / steps;
     for (let i = 0; i < steps && this.running && !this.result; i++) {
       this.runTime += step;
-      this.heading += turn * step * 0.85;
-      this.course = this.heading;
       this.groundSpeed = lerp(this.groundSpeed, 7.5, 1 - Math.exp(-1.6 * step));
-      const ready = this.inflate(step, air);
-      if (this.runTime >= 6 || !this.step(step * this.groundSpeed, ready ? air : null)) this.result = 'aborted';
+      const launch = this.inflate(step, air) ? { first: i === 0, dt: dt - i * step, turn, bar, air } : null;
+      if (this.runTime >= 6 || !this.step(step * this.groundSpeed, launch)) this.result = 'aborted';
+      if (this.running) {
+        this.heading += turn * step * 0.85;
+        this.course = this.heading;
+      }
     }
   }
 

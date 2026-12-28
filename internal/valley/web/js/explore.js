@@ -240,7 +240,7 @@ export class Explorer extends EventTarget {
     } else if (p.running && !p.result) {
       const { aside, ahead } = this.controls();
       if (ahead < 0) p.result = 'aborted';
-      else p.run(dt, aside, air);
+      else p.run(dt, aside, air, ahead);
     } else if (launch) {
       launch.elapsed += dt;
       const t = this.calm.matches ? 1 : smoothstep(0, 1.6, launch.elapsed);
