@@ -62,6 +62,7 @@ export function passingWing(viewer, p) {
 // Each foot or buckle occupies a separate slot in its recording. Schedule
 // them on the audio clock so a dropped frame doesn't change the gait.
 const steps = { grass: 'paddock', gravel: 'shingle', water: 'splashdown', wood: 'boardwalk', hard: 'boardwalk' };
+const LAUNCH_WINDOW = 0.35; // seconds to allow for clips still decoding
 
 export class FlightSound {
   constructor(ctx, output, recordings) {
@@ -109,6 +110,7 @@ export class FlightSound {
   transition(viewer, explorer) {
     const previous = this.pilot;
     const p = this.pilot = explorer?.pilot ?? null;
+    this.mode = explorer?.mode;
     // An immediate mode switch or another launch cancels queued footfalls.
     const now = this.ctx.currentTime;
     for (const { source, level } of this.shots) {
@@ -125,8 +127,8 @@ export class FlightSound {
       this.nextShift = this.nextFlutter = 0;
       this.flutterReady = true;
       this.opening = true;
-      this.run = explorer.launch && p.height < 3 ? landingSurface(viewer, p) : null;
-    } else if (previous?.result === 'landed') {
+      this.run = p.groundStart && explorer.glideView.elapsed <= LAUNCH_WINDOW ? landingSurface(viewer, p.groundStart) : null;
+    } else if (previous?.result === 'landed' && this.mode === 'walk') {
       this.footfalls(landingSurface(viewer, previous), previous.speed > 9 ? 4 : 3, 0.27);
       this.shot('settle', 0.74, 0.3, 0.94 + Math.random() * 0.1, 0.42);
     }
@@ -171,7 +173,7 @@ export class FlightSound {
     const p = this.pilot, time = this.ctx.currentTime;
     // Restoring sound on the first Glide click can race the downloads.
     // Allow each cue a short window, then skip it if already in flight.
-    if (explorer.glideView.elapsed <= 0.35) {
+    if (explorer.glideView.elapsed <= LAUNCH_WINDOW) {
       if (this.opening && this.recordings.has('billow')) {
         this.shot('billow', 0.7, 0, 0.93 + Math.random() * 0.12);
         this.opening = false;
@@ -215,7 +217,8 @@ export class FlightSound {
     const time = this.ctx.currentTime;
     const dt = clamp(time - (this.last ?? time), 0.001, 0.2);
     this.last = time;
-    if ((explorer?.pilot ?? null) !== this.pilot || (!explorer && this.shots.size)) this.transition(viewer, explorer);
+    // Walk and Fly both have no pilot, but only Walk keeps the landing cues.
+    if ((explorer?.pilot ?? null) !== this.pilot || explorer?.mode !== this.mode) this.transition(viewer, explorer);
     if (this.pilot) this.fly(viewer, explorer, dt);
     // Keep the distance history on the pilot. A launch can reuse a mesh.
     if (explorer) for (const wing of pilots) {

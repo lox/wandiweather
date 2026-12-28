@@ -103,7 +103,7 @@ function listen(loaded = ['paddock', 'billow']) {
   mix.loop = () => {};
   const scene = { ...viewer, dem: { at: () => 0 }, ground: { paint: { lift: () => 0 } },
     current: { water: { data: [], index: [] } } };
-  const explorer = { pilot: null, glideView: { elapsed: 0 } };
+  const explorer = { mode: 'glide', pilot: null, glideView: { elapsed: 0 } };
   function tick() {
     ctx.currentTime += 0.05;
     mix.update(scene, explorer, []);
@@ -132,9 +132,11 @@ test('an actual glide through a thermal flutters once on each edge, then a speed
   }
 });
 
+const groundStart = { x: 0, y: 1.7, z: 0, height: 1.7 };
+
 test('launch clips can finish decoding separately during deployment, never later in flight', () => {
   const { explorer, mix, tick, cues } = listen([]);
-  explorer.pilot = pilot({ y: 1.7, height: 1.7 });
+  explorer.pilot = pilot({ ...groundStart, groundStart });
   explorer.launch = { elapsed: 0.05 };
   tick();
   assert.deepEqual(cues, []);
@@ -156,7 +158,7 @@ test('launch clips can finish decoding separately during deployment, never later
 test('a running start and genuine touchdown get steps, opening in midair and leaving with Fly do not', () => {
   const { cues, explorer, tick } = listen();
   tick();
-  explorer.pilot = pilot({ y: 1.7, height: 1.7 });
+  explorer.pilot = pilot({ ...groundStart, groundStart });
   explorer.launch = { elapsed: 0.05 };
   tick();
   assert.equal(cues.filter(n => n === 'billow').length, 1);
@@ -173,6 +175,7 @@ test('a running start and genuine touchdown get steps, opening in midair and lea
   cues.length = 0;
   Object.assign(explorer.pilot, { result: 'landed', y: 0, height: 0 });
   explorer.pilot = null;
+  explorer.mode = 'walk';
   tick();
   tick();
   assert.equal(cues.filter(n => n === 'settle').length, 1);
@@ -196,4 +199,40 @@ test('enabling sound in flight skips launch and a held turn does not repeat gear
   explorer.pilot = null;
   tick();
   assert.ok(!cues.includes('paddock'));
+});
+
+test('leaving Walk for Fly fades and stops the queued landing sounds', () => {
+  const { explorer, mix, tick } = listen();
+  explorer.pilot = pilot();
+  explorer.glideView.elapsed = 5;
+  tick();
+  const stopped = [];
+  mix.shot = name => {
+    const gain = { value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {} };
+    mix.shots.add({ level: { gain }, source: { stop: at => stopped.push({ name, at }) } });
+  };
+  Object.assign(explorer.pilot, { y: 0, height: 0, result: 'landed' });
+  explorer.pilot = null;
+  explorer.mode = 'walk';
+  tick();
+  tick();
+  assert.equal(mix.shots.size, 5);
+  assert.deepEqual(stopped, []);
+  explorer.mode = 'fly';
+  tick();
+  assert.equal(mix.shots.size, 0);
+  assert.deepEqual(stopped.map(s => s.name), ['paddock', 'paddock', 'paddock', 'paddock', 'settle']);
+  assert.ok(stopped.every(s => s.at > mix.ctx.currentTime && s.at < mix.ctx.currentTime + 0.1));
+});
+
+test('switching to Fly before the next sound update skips the landing cues entirely', () => {
+  const { explorer, cues, tick } = listen();
+  explorer.pilot = pilot();
+  explorer.glideView.elapsed = 5;
+  tick();
+  Object.assign(explorer.pilot, { y: 0, height: 0, result: 'landed' });
+  explorer.pilot = null;
+  explorer.mode = 'fly';
+  tick();
+  assert.deepEqual(cues, []);
 });
