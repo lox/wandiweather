@@ -68,8 +68,9 @@ func assemble(source fs.FS) site {
 		panic("read embedded valley: " + err.Error())
 	}
 	assets := "/valley/" + hex.EncodeToString(code.Sum(nil)[:6])
-	for _, name := range scripts {
-		files[assets+"/"+name] = "web/" + name
+	for i, name := range scripts {
+		scripts[i] = assets + "/" + name
+		files[scripts[i]] = "web/" + name
 	}
 
 	data, err := fs.ReadFile(source, "web/model/manifest.json")

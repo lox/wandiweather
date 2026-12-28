@@ -14,9 +14,24 @@
 <meta property="og:description" content="Walk and fly through the valley in 3D, under the weather it is having right now.">
 <meta property="og:image" content="https://wandiweather.com/og-image">
 <meta name="twitter:card" content="summary_large_image">
-<!-- All at once: found through each other's imports, the scripts take eight round trips. -->
-{{range .Scripts}}<link rel="modulepreload" href="{{$.Assets}}/{{.}}">
-{{end}}<style>
+<script>
+  // In words old browsers know, like the script below the cover.
+  var able = (function () {
+    var gl = document.createElement('canvas').getContext('webgl2');
+    var floats = gl && gl.getExtension('EXT_color_buffer_float');
+    var release = gl && gl.getExtension('WEBGL_lose_context');
+    if (release) release.loseContext();
+    return floats && 'DecompressionStream' in window && 'timeout' in AbortSignal;
+  })();
+  // All at once: found through each other's imports, the scripts take eight round trips.
+  if (able) {{.Scripts}}.forEach(function (address) {
+    var link = document.createElement('link');
+    link.rel = 'modulepreload';
+    link.href = address;
+    document.head.appendChild(link);
+  });
+</script>
+<style>
 :root {
   color-scheme: dark;
   --glass: rgb(10 16 22 / 0.46);
@@ -313,13 +328,6 @@ dialog a { color: #a8d5ff; }
     document.getElementById('way-out').hidden = false;
     document.getElementById('cover').classList.remove('done');
   }
-  var able = (function () {
-    var gl = document.createElement('canvas').getContext('webgl2');
-    var floats = gl && gl.getExtension('EXT_color_buffer_float');
-    var release = gl && gl.getExtension('WEBGL_lose_context');
-    if (release) release.loseContext();
-    return floats && 'DecompressionStream' in window && 'timeout' in AbortSignal;
-  })();
   if (!able) fail('This browser cannot draw the valley. Try a current Chrome, Safari, Edge or Firefox.');
 </script>
 <script type="application/json" id="manifest">{{.Manifest}}</script>

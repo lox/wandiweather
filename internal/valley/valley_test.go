@@ -75,18 +75,29 @@ func TestPageLoads(t *testing.T) {
 		for _, m := range file.FindAllStringSubmatch(w.Body.String(), -1) {
 			named = append(named, m[1])
 		}
-		// One the page does not list arrives a round trip after the script that imports it.
-		if !strings.Contains(html, `<link rel="modulepreload" href="`+base+"/"+name+`">`) {
-			t.Errorf("the page does not list %s", name)
-		}
 	}
 	for _, want := range []string{"js/worker.js", "vendor/three.js"} {
 		if !seen[want] {
 			t.Errorf("never reached %s: the walk missed part of the page", want)
 		}
 	}
-	if listed := strings.Count(html, `rel="modulepreload"`); listed != len(seen) {
-		t.Errorf("the page lists %d scripts and runs %d", listed, len(seen))
+	// The page fetches the scripts it lists all at once, in browsers that can run
+	// them. One left out arrives a round trip after the script that imports it.
+	list := regexp.MustCompile(`if \(able\) (\[.*?\])\.forEach`).FindStringSubmatch(html)
+	if list == nil {
+		t.Fatal("the page lists no scripts")
+	}
+	var listed []string
+	if err := json.Unmarshal([]byte(list[1]), &listed); err != nil {
+		t.Fatal(err)
+	}
+	var run []string
+	for name := range seen {
+		run = append(run, base+"/"+name)
+	}
+	slices.Sort(listed)
+	if slices.Sort(run); !slices.Equal(listed, run) {
+		t.Errorf("the page lists the scripts %v and runs %v", listed, run)
 	}
 
 	data := regexp.MustCompile(`<script type="application/json" id="manifest">(.*)</script>`).FindStringSubmatch(html)
