@@ -54,7 +54,7 @@ export class Thermals {
     this.elapsed = 0;
   }
 
-  update(dt, { wind, heap, wet, base }, sun, shadows, time) {
+  update(dt, { wind, heap, wet, base, practice = false }, sun, shadows, time) {
     this.base = base;
     this.wind = wind;
     const energy = heap * (1 - wet) * smoothstep(12, 5, Math.hypot(...wind));
@@ -69,7 +69,8 @@ export class Thermals {
     // Rebuild at equilibrium on a jump. Otherwise update once a second.
     this.elapsed += dt;
     const passed = Math.abs(time - (this.time ?? time)) / 1000;
-    const reset = this.time == null || passed > 15 * 60;
+    const reset = this.time == null || passed > 15 * 60 || this.practice !== practice;
+    this.practice = practice;
     if (!reset && this.elapsed < 1) return;
     const seconds = Math.max(this.elapsed, passed);
     this.time = time;

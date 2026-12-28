@@ -191,6 +191,7 @@ async function boot() {
     readings: [{ time: afternoon, temp: 24, dewpoint: 13, wind_speed: 5, wind_dir: 'N', rain_rate: 0 }],
     past: [], hours: [{ time: afternoon, cloud_cover: 22 }], rain_rate: 0,
   }).at(summer, viewer.sky.ephemeris.sun(summer).altitude);
+  sunny.practice = true;
   let practice = false;
   const setPractice = (on) => {
     if (practice === on) return;

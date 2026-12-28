@@ -424,14 +424,15 @@ ${MARCH}`,
 
   // cover is the share of sky hidden by low cloud; the threshold that gives it was
   // measured from the noise itself.
-  setWeather({ cover, base, thick, heap, density, high, fog, fogDepth, fogTop, creekMist, rain, sunbeams = true }) {
+  setWeather({ cover, base, thick, heap, density, high, fog, fogDepth, fogTop, creekMist, rain, sunbeams = true, practice = false }) {
     this.march.uniforms.uSunbeams.value = sunbeams;
     // Don't carry a different sky into practice or a new time of day.
     const layer = this.cloud.uCloud.value;
-    if (!heap || Math.abs(layer.y - base) > 150 || Math.abs(layer.w - heap) > 0.2) {
+    if (practice !== this.practice || !heap || Math.abs(layer.y - base) > 150 || Math.abs(layer.w - heap) > 0.2) {
       this.groundShade = null;
       this.shadeAge = Infinity; // invalidate a pending read too
     }
+    this.practice = practice;
     layer.set(cover < 0.02 ? 1 : threshold(cover, heap), base, thick, heap);
     this.cloud.uCloudDrift.value.z = density;
     this.cloud.uCloudDrift.value.w = high;

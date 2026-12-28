@@ -264,3 +264,23 @@ test('switching skies discards old shadows, including a read still in flight', a
   air.castShadows(eye, 0.01);
   assert.equal(reads, 3, 'sample the new sky on its first frame');
 });
+
+test('practice swaps the shadow sheet even with the same cloud base and heating', async () => {
+  const air = atmosphere();
+  const eye = vec3(0, 500, 0);
+  frame.uSunDir.value.set(0, 1, 0);
+  const valley = { ...weather({ altitude: 45 }), heap: 1, cover: 0.55 };
+  const practice = { ...valley, cover: 0.22, practice: true };
+  air.renderer.readRenderTargetPixelsAsync = async () => {};
+  air.setWeather(valley);
+  for (const next of [practice, valley]) {
+    air.castShadows(eye, 0.01);
+    await air.readingShade;
+    assert.equal(air.cloudSun(0, 500, 0), 0);
+    air.castShadows(eye, 1);
+    air.setWeather(next);
+    assert.equal(air.cloudSun(0, 500, 0), 1, 'drop the last complete sheet');
+    await air.readingShade;
+    assert.equal(air.cloudSun(0, 500, 0), 1, 'discard the pending read');
+  }
+});

@@ -99,3 +99,14 @@ test('switching to or from practice at the same clock time immediately changes t
   field.update(0.01, overcast, noon, light, 0);
   assert.equal(field.sources.length, 0);
 });
+
+test('practice resets existing climbs even when the time and cloud base match', () => {
+  const field = landscape();
+  const shade = { cloudSun: () => 0 };
+  field.update(0, clear, noon, shade, 0);
+  assert.equal(field.sources.length, 0);
+  field.update(0.01, { ...clear, practice: true }, noon, light, 0);
+  assert.ok(field.sources.some(s => s.strength > 2));
+  field.update(0.01, clear, noon, shade, 0);
+  assert.equal(field.sources.length, 0);
+});
