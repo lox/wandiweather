@@ -84,7 +84,7 @@ export function acousticFrame({ clearance, sun, month, breeze, seconds }, weathe
 
 // Choose a point once per call. HRTF panning then follows the listener,
 // even halfway through a turn or a walk past a singing bird.
-export function callPoint(name, { camera, trees }, near, wind, random = Math.random) {
+export function callPoint(name, { camera, trees, wildlife }, near, wind, random = Math.random) {
   const eye = camera.position;
   const angle = random() * Math.PI * 2;
   if (name === 'frog') {
@@ -95,6 +95,9 @@ export function callPoint(name, { camera, trees }, near, wind, random = Math.ran
     const bearing = Math.atan2(-wind[1], -wind[0]) + (random() - 0.5);
     return { x: eye.x + 180 * Math.cos(bearing), y: eye.y + 45, z: eye.z + 180 * Math.sin(bearing) };
   }
+  // A bird in sight throws its head back and calls. Failing that, one calls unseen.
+  const singer = wildlife?.sing(name);
+  if (singer) return singer;
   // Over open paddocks a distant call can still carry from off in the sky.
   const range = 15 + 22 * random();
   const target = { x: eye.x + Math.cos(angle) * range, y: eye.y + 9, z: eye.z + Math.sin(angle) * range };

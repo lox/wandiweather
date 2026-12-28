@@ -74,6 +74,7 @@ Each concept is computed in one place; every surface (web page, `/api/*`, widget
 | Accuracy log of the displayed forecast | `Server.logDisplayedForecast` in `internal/api/current_data.go` |
 | Daily UV | `internal/forecast/uv.go`, `dayUV` in `internal/api/forecast_sources.go` |
 | Weather in the 3D valley | `internal/api/valley_data.go` passes on the widget's condition, current and hours. `internal/valley/web/js/weather.js` turns them into sky, cloud, fog and rain. |
+| Animals in the 3D valley | `internal/valley/web/js/wildlife.js` decides where they live and what they do; `fauna.js` holds their shape, size and plumage. Eagles are separate, in `eagles.js`. |
 | Public landmarks in the 3D valley | `internal/valley/web/js/landmarks.js` lists them, and `joinery.js` has the parts they are built from. Never add detail to a private house: see [docs/VALLEY.md](docs/VALLEY.md#public-landmarks). |
 
 `/api/widget` is a public contract (installed iOS builds, Home Assistant): add fields, never rename, remove or retype them.

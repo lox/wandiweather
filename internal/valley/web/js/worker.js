@@ -2,10 +2,12 @@
 // that move to the main thread without copying.
 import { decodeHeights, decodePlanes, gunzip } from './decode.js';
 import { Dem, HeightGrid, encodeHalf, valleyFloor } from './dem.js';
+import { growFauna } from './fauna.js';
 import { unpackForest } from './forest.js';
 import { growTrees } from './grow.js';
 import { buildLandmarks } from './landmarks.js';
 import { paintLeaves } from './leaves.js';
+import { openGrass } from './paddocks.js';
 import { buildRibbons } from './ribbons.js';
 import { buildStructures } from './structures.js';
 
@@ -76,6 +78,8 @@ const tasks = {
   trees: ({ leafSize }) => ({ shapes: growTrees(), leaves: paintLeaves(leafSize) }),
 
   forest: ({ from }, part) => unpackForest({ manifest, features, cover: landCover, from }, part),
+
+  fauna: () => ({ models: growFauna(), open: openGrass(landCover, manifest.cover, features) }),
 };
 
 function buffers(value, out = []) {

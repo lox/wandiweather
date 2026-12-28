@@ -21,6 +21,7 @@ import { NearShadows, TerrainShadow, noClouds } from './shadows.js';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
 import { OVERCAST, season } from './weather.js';
+import { Wildlife } from './wildlife.js';
 
 // Average reflectance of paddock and forest, for light bounced off the ground.
 const BOUNCE = [0.085, 0.082, 0.045];
@@ -164,7 +165,11 @@ export class Viewer {
       if (block.raster) this.ground.setCanopy(block.raster);
       this.near.forget();
       this.selection = null;
-    }).finally(() => this.worker.terminate());
+    });
+    // The animals come last: they need the trees to live in, and nothing waits for them.
+    this.settled = this.planted.then(() => this.ask('fauna')).then((fauna) => {
+      this.wildlife = new Wildlife(this, fauna, structures.tiles.map((t) => t.posts), shared);
+    }).catch((error) => console.warn('The wildlife did not arrive', error)).finally(() => this.worker.terminate());
     this.resize();
     addEventListener('resize', () => this.resize());
     this.loaded = true;

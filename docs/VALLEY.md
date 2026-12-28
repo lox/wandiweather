@@ -14,6 +14,7 @@ The model covers 10 km by 18 km at full detail, from Bright to the head of Morse
 | Buildings | Overture outlines, about half with heights | Position and shape are mapped. Walls, roofs, windows and verandas are typical, not real, except at the [public landmarks](#public-landmarks). |
 | Creeks | OpenStreetMap for Morses, its west branch, Growlers and Snowy, and Vicmap for the rest | The viewer follows the mapped course, with small shifts to avoid roads. It generates the bed, sandbars, rocks, vegetation and fallen timber. Flow speed is an estimate based on slope and the cross section under water. |
 | Roads, bridges, dams | OpenStreetMap | Position is mapped. A way that crosses a flowing creek with no bridge mapped gets a plain one. The two swing bridges follow photos. |
+| Kangaroos and birds | None | Local species at life size, in [simulated homes](#wildlife). |
 | Fences, grass, undergrowth, fallen wood | None | Fences follow Vicmap property lines. The rest is a guess from photos, placed by land cover. |
 | Sun, Moon, stars | Computed | Sun and Moon within 0.1° of PyEphem while they are up. |
 
@@ -74,6 +75,24 @@ Try these scenes with headphones. Open **Test weather** in the debug panel to sw
 [`habitat.js`](../internal/valley/web/js/habitat.js) samples mapped water, tree crowns and roofs around the eye. It sums short stretches of creek by length, width, speed and distance. The quiet water and whitewater can come from different directions on a bend. [`soundscape.js`](../internal/valley/web/js/soundscape.js) follows the moving gust pattern used to bend the trees. It estimates shelter and muffles sounds behind intervening terrain. Wildlife follows the selected Sun and season, the weather and the habitat. The live feed currently reports rain without identifying thunderstorms, so you’ll hear thunder only in the storm preview.
 
 [`sound.js`](../internal/valley/web/js/sound.js) pans the broad layers in stereo and uses Web Audio's binaural filter for individual calls. A call stays in one place while the listener moves. The audio clock keeps its normal pace when the time strip plays faster. A failed recording leaves the others playing, with a warning in the sound panel.
+
+## Wildlife
+
+Two entries in **Places** take you to animals that are always there by day:
+
+| Place | What to look for |
+|---|---|
+| **Kangaroo paddock** | Seven to nine eastern grey kangaroos about 20 m away. Walk towards them: they lift their heads, watch, then hop off. |
+| **Kookaburra gum** | Three laughing kookaburras on the bare limbs of one gum. They put up with company. |
+
+Elsewhere, look for more kangaroos on open grass, magpies, galahs and crimson rosellas feeding on mown grass, and sulphur-crested cockatoos on the tops of tall gums. The lawn to the right of the pavilion at **Alpine Park** is a good place to start. Birds move on every minute or so, sit out heavy rain and strong wind, and are not drawn at night. With the sound on, a magpie or kookaburra within 75 m lifts its head to make the call you hear.
+
+The species live in the district, but the animals are simulated: nobody has surveyed where these ones stand. Homes come from the map, one 200 m square at a time, so the same families live in the same places on every visit.
+
+- [`fauna.js`](../internal/valley/web/js/fauna.js) sculpts and paints each animal at life size, in three levels of detail. No model or texture is downloaded.
+- [`gait.js`](../internal/valley/web/js/gait.js) sets the joint angles for grazing, hopping, perching and flight.
+- [`paddocks.js`](../internal/valley/web/js/paddocks.js) maps the open grass. Fences, roads, creeks, ponds and houses close it, so a mob keeps to its own paddock.
+- [`wildlife.js`](../internal/valley/web/js/wildlife.js) chooses homes and perches, moves the animals and draws them in the valley's own light and shadow. `KNOWN` lists the two families that Places promises. If the forest changes, check that the kookaburras' gum still stands.
 
 ## Gliding
 

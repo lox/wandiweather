@@ -512,6 +512,7 @@ async function boot() {
     if (!paused) explorer.update(dt, air);
     if (varioEnabled && explorer.pilot && !paused && document.hasFocus()) vario.update(explorer.pilot.climb);
     soaring.update(dt, air, viewer.time);
+    viewer.wildlife?.update(dt, air, { walking: explorer.mode === 'walk' });
     draw(now, dt);
     sound.update(now, state, explorer, soaring.pilots);
     labels.update(!preview.scene && !practice);
