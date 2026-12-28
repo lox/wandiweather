@@ -1,8 +1,9 @@
+import { smoothstep } from './maths.js';
 import { creekBed, creekLevel } from './ribbons.js';
 
-// Project the feet onto the same triangles as buildWater. Their extra margin
-// lets waves reach the banks, but is not part of the channel.
-function channel({ data, index, bar }, x, z, floor, lift) {
+// Project onto the full water mesh. Its margin lets shallows extend past
+// the nominal bank where the painted creek cut meets the valley floor.
+function channel({ data, index, bar }, x, z, paint) {
   let bed;
   for (let i = 0; i < index.length; i += 3) {
     const a = index[i] * 7, b = index[i + 1] * 7, c = index[i + 2] * 7;
@@ -15,15 +16,17 @@ function channel({ data, index, bar }, x, z, floor, lift) {
     const u = (dx * cz - dz * cx) / area, v = (bx * dz - bz * dx) / area;
     if (u < 0 || v < 0 || u + v > 1) continue;
     if (data[a + 6] < 0) return 'water'; // pond or pool
-    const sample = k => data[a + k] * (1 - u - v) + data[b + k] * u + data[c + k] * v;
-    const across = sample(3), half = data[a + 5];
-    if (Math.abs(across) > half) continue;
-    // Prefer the painted height. Until the patch catches up to the pilot,
-    // use the surveyed bend and the same dry gravel bars as the worker.
-    const bend = bar ? bar[index[i]] * (1 - u - v) + bar[index[i + 1]] * u + bar[index[i + 2]] * v : 0;
-    const depth = lift ? sample(1) - floor : creekLevel(half) - creekBed({ across, half, bend }, x, z);
-    if (depth > 0.01) return 'water';
-    bed = 'gravel';
+    const across = data[a + 3] * (1 - u - v) + data[b + 3] * u + data[c + 3] * v;
+    const half = data[a + 5], d = Math.abs(across);
+    let depth = paint.waterDepth(x, z);
+    if (depth == null) {
+      // Use the distant water shader's section and shoreline fade.
+      const bend = bar ? bar[index[i]] * (1 - u - v) + bar[index[i + 1]] * u + bar[index[i + 2]] * v : 0;
+      depth = (creekLevel(half) - creekBed({ across, half, bend }, x, z)) * (1 - smoothstep(0.76 * half, half + 0.48, d));
+    }
+    // Use the midpoint of the shader's 4–19 mm dithered cutoff for a stable cue.
+    if (depth >= 0.0115) return 'water';
+    if (d <= half) bed = 'gravel';
   }
   return bed;
 }
@@ -48,11 +51,11 @@ function painted(paint, x, z) {
 export function landingSurface(viewer, pilot) {
   const { x, z } = pilot;
   const { paint } = viewer.ground;
-  const lift = paint.lift(x, z), floor = viewer.dem.at(x, z) + lift;
+  const floor = viewer.dem.at(x, z) + paint.lift(x, z);
   // Only a deck can raise Explorer.floor above the painted terrain. Use
   // the floor the pilot stood on so a bridge overhead doesn't count.
   if (pilot.y - pilot.height > floor + 0.01) return 'wood';
-  const bed = channel(viewer.current.water, x, z, floor, lift);
+  const bed = channel(viewer.current.water, x, z, paint);
   if (bed === 'water') return bed;
   if (pilot.result === 'landed') return painted(paint, x, z) ?? bed ?? 'grass';
   return bed ?? 'grass';
