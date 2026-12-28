@@ -1,6 +1,8 @@
 // A small set of continuous stereo beds and occasional calls fixed in the
 // landscape. Web Audio interpolates between updates on its own clock.
 import { frame } from './frame.js';
+import { FlightSound, flightClips, flightLoops } from './flight-sound.js';
+import { gain, locate, settle, voice } from './sound-voice.js';
 import { Habitat } from './habitat.js';
 import { clamp } from './maths.js';
 import { acousticFrame, callPoint, chorus, gustAt, obstruction, relative, runningWater } from './soundscape.js';
@@ -19,7 +21,8 @@ const beds = {
   cicada: ['wildlife', 'canopy', 0.81],
   crickets: ['wildlife', null, 0],
 };
-export const clips = [...Object.keys(beds), 'magpie', 'currawong', 'kookaburra', 'frog', 'thunder'];
+const valleyClips = [...Object.keys(beds), 'magpie', 'currawong', 'kookaburra', 'frog', 'thunder'];
+export const clips = [...valleyClips, ...flightClips];
 
 // Trim decoder padding, then fold the beginning into the tail at equal
 // power. The loop jumps to the first sample after the overlap.
@@ -37,43 +40,6 @@ export function crossfade(buffer) {
   return { start: (pad + count) / rate, end: end / rate };
 }
 
-function settle(param, value, time, decay = 0.075) {
-  param.setTargetAtTime(value, time, decay);
-}
-
-function gain(context, destination, value) {
-  const node = context.createGain();
-  node.gain.value = value;
-  node.connect(destination);
-  return node;
-}
-
-function voice(ctx, destination, clip, rate) {
-  const source = ctx.createBufferSource();
-  source.buffer = clip.buffer;
-  source.playbackRate.value = rate;
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.Q.value = -3;
-  const level = gain(ctx, destination, 0);
-  // Only individual calls need binaural head filtering. The broad sounds
-  // use a much cheaper equal-power pan and keep their stereo width.
-  const pan = clip.loop ? ctx.createStereoPanner() : ctx.createPanner();
-  source.connect(filter).connect(pan).connect(level);
-  if (clip.loop) {
-    const { start, end } = clip.loop;
-    source.loop = true;
-    source.loopStart = start;
-    source.loopEnd = end;
-    source.start(0, start + Math.random() * (end - start));
-  } else {
-    pan.panningModel = 'HRTF';
-    pan.rolloffFactor = 0; // attenuation follows the habitat and distance below
-    source.start();
-  }
-  return { source, filter, level, pan };
-}
-
 class Mix {
   constructor(ctx, levels) {
     this.ctx = ctx;
@@ -88,7 +54,8 @@ class Mix {
     limiter.connect(ctx.destination);
     const volume = gain(ctx, limiter, levels.volume);
     this.channels = { volume };
-    for (const key of ['water', 'weather', 'wildlife']) this.channels[key] = gain(ctx, volume, levels[key]);
+    for (const key of ['water', 'weather', 'wildlife', 'flight']) this.channels[key] = gain(ctx, volume, levels[key]);
+    this.flight = new FlightSound(ctx, this.channels.flight, this.recordings);
   }
 
   async load(name, url, signal) {
@@ -96,7 +63,7 @@ class Mix {
     const response = await fetch(url, { signal });
     if (!response.ok) throw Error('Failed to fetch ' + name + ' (' + response.status + ')');
     const buffer = await this.ctx.decodeAudioData(await response.arrayBuffer());
-    this.recordings.set(name, { buffer, loop: beds[name] && crossfade(buffer) });
+    this.recordings.set(name, { buffer, loop: (beds[name] || flightLoops.includes(name)) && crossfade(buffer) });
   }
 
   sample(viewer, weather, habitat, time) {
@@ -107,7 +74,9 @@ class Mix {
     const month = new Date(viewer.time + 10 * 3600000).getUTCMonth() + 1;
     const levels = acousticFrame({ clearance: viewer.clearance, sun, month, breeze, seconds: time }, weather, near);
     const calls = this.calls(time, levels, this.recordings);
-    for (const [name, clip] of this.recordings) {
+    for (const name of valleyClips) {
+      const clip = this.recordings.get(name);
+      if (!clip) continue;
       const [group, centre, focus] = beds[name] || [name === 'thunder' ? 'weather' : 'wildlife'];
       const level = levels[name];
       let v = this.playing.get(name);
@@ -148,10 +117,11 @@ class Mix {
     }
   }
 
-  update(now, viewer, weather, habitat) {
+  update(now, viewer, weather, habitat, explorer, pilots) {
     if (now < this.nextTurn || this.ctx.state !== 'running') return;
     this.nextTurn = now + 32;
     const time = this.ctx.currentTime;
+    this.flight.update(viewer, explorer, pilots);
     if (now >= this.nextSample) {
       this.sample(viewer, weather, habitat, time);
       this.nextSample = now + 180;
@@ -163,15 +133,14 @@ class Mix {
         settle(v.filter.frequency, v.cutoff, time);
         continue;
       }
-      const { right, front, up } = relative(viewer, v.point);
+      const offset = relative(viewer, v.point);
       if (beds[name]) {
+        const { right, front, up } = offset;
         const d = Math.hypot(right, front, up, 2.5);
         settle(v.pan.pan, v.focus * right / d, time);
         settle(v.filter.frequency, v.cutoff * (1 + 0.54 * Math.min(0, front / d)), time);
       } else {
-        settle(v.pan.positionX, right, time, 0.035);
-        settle(v.pan.positionY, up, time, 0.035);
-        settle(v.pan.positionZ, -front, time, 0.035);
+        locate(v.pan, offset, time);
         settle(v.filter.frequency, v.cutoff, time);
       }
     }
@@ -182,7 +151,7 @@ export class ValleySound {
   constructor(viewer, Context = globalThis.AudioContext) {
     this.viewer = viewer;
     this.Context = Context;
-    this.levels = { volume: 0.72, water: 0.85, weather: 0.8, wildlife: 0.7 };
+    this.levels = { volume: 0.72, water: 0.85, weather: 0.8, wildlife: 0.7, flight: 0.8 };
   }
 
   get enabled() { return !!this.session; }
@@ -252,11 +221,11 @@ export class ValleySound {
     this.onError?.('Sound stopped. Switch off and on to retry.');
   }
 
-  update(now, weather) {
+  update(now, weather, explorer, pilots) {
     const s = this.session;
     if (!s?.mix) return;
     try {
-      s.mix.update(now, this.viewer, weather, this.habitat);
+      s.mix.update(now, this.viewer, weather, this.habitat, this.levels.flight > 0 ? explorer : null, pilots);
     } catch (error) {
       this.fail(s, error); // an audio error must never stop the drawing loop
     }

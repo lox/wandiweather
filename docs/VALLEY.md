@@ -58,9 +58,9 @@ Fog pools over the valley floor. Where the creek bed holds water, a thinner laye
 
 ## Listening to the valley
 
-Your first visit starts silent. Tap **Sound on** when the valley opens or use the speaker button to turn sound on and adjust the mix. You can also click or tab into the 3D view and press **M** to toggle sound while the view has focus. Your browser remembers your choice immediately, along with the overall volume and the balance of creeks, wind and rain, and wildlife. If you left sound on, playback starts when you interact with the valley on your next visit.
+Your first visit starts silent. Tap **Sound on** when the valley opens or use the speaker button to turn sound on and adjust the mix. You can also click or tab into the 3D view and press **M** to toggle sound while the view has focus. Your browser remembers your choice immediately, along with the overall volume and separate levels for creeks, wind and rain, wildlife and flight. If you left sound on, playback starts when you interact with the valley on your next visit.
 
-The 15 [sound files](VALLEY-SOUNDS.md) total about 2.3 MB. They load on demand and each has its own cache address. Hiding the tab suspends playback. Switching sound off cancels outstanding downloads and closes the audio context.
+The 24 [sound files](VALLEY-SOUNDS.md) total about 2.9 MB. They load on demand and each has its own cache address. Hiding the tab suspends playback. Switching sound off cancels outstanding downloads and closes the audio context.
 
 Try these scenes with headphones. Open **Test weather** in the debug panel to switch scenes. **Exit** restores your previous view and weather.
 
@@ -84,12 +84,16 @@ Choose **Glide** beside **Walk** and **Fly**. The wing opens where you are, faci
 | A and D, left and right arrows, or drag sideways | Bank into a turn. Release to level out. |
 | W, up arrow or drag up | Use the speed bar. |
 | S, down arrow or drag down | Brake. Holding the brakes steepens the descent. |
-| Camera button or V | Switch between chase and pilot views. |
-| Speaker beside the wind gauge | Toggle the audio variometer independently of the valley sounds in the top toolbar. |
+| Eye button or V | Switch between chase and pilot views. |
+| Waveform beside the wind gauge | Toggle the variometer’s lift and sink tones independently of the speaker in the top toolbar. |
 | Fly or Esc | Hover at the pilot’s position. |
 | Walk | Descend to the ground below the pilot. |
 
 Touch down to keep walking where you landed. Beyond the detailed walking map you return to **Fly**. Saved views open hovering. The old `/valley?paraglide` shortcut opens a wing at the starting view.
+
+For a listening flight, turn on the top speaker, choose **Glide** and press **V** for the pilot's view. Hold **W** to hear the lines sing a little higher, then brake with **S**. Roll into a turn to hear the harness shift and air rush past the outside ear. Switch back to the chase camera to hear the valley more clearly. The **Flight** slider also controls nearby wings passing you in Walk and Fly.
+
+[`flight-sound.js`](../internal/valley/web/js/flight-sound.js) follows airspeed, bank and changes in rising air. The canopy flutters as you enter and leave a thermal and quietens in steady lift. On touchdown, [`landing-surface.js`](../internal/valley/web/js/landing-surface.js) checks the ground and channel under the pilot's feet to choose between footsteps and splashes. Raised decks sound like timber, and hard ground uses shorter, higher-pitched steps.
 
 Wind and sunlight follow the valley’s time strip. **Sunny practice** temporarily sets a sunny summer afternoon with a light northerly. Choose **Valley weather** or leave Glide to return to the previous time and season.
 

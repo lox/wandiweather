@@ -154,7 +154,7 @@ button { background: none; border: 0; cursor: pointer; }
 #climb.rising { color: var(--live); }
 #wind { min-width: 62px; }
 #wind-arrow { vertical-align: middle; width: 14px; height: 14px; margin-right: 3px; }
-#sound[aria-pressed="true"] .mute, #sound[aria-pressed="false"] .waves { display: none; }
+#instruments .button svg { width: 20px; height: 20px; }
 #practice { background: rgb(255 255 255 / 0.13); gap: 5px; padding: 0 10px; }
 #practice[aria-pressed="true"] { background: rgb(255 255 255 / 0.92); }
 #timeline { container-type: inline-size; }
@@ -423,22 +423,19 @@ dialog a { color: #a8d5ff; }
 </div>
 
 <div class="chrome deck">
-  <button class="button glass" id="sound-invite" hidden>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M2 9h4l6-5v16l-6-5H2zM16 8q4 4 0 8m3-11q7 7 0 14"/>
-    </svg>
-    Sound on
-  </button>
+  <button class="button glass" id="sound-invite" hidden>Sound on</button>
   <div class="movement">
     <div class="glass" id="instruments" role="group" aria-label="Glide instruments" hidden>
       <div class="gauge"><small>Airspeed</small><span id="airspeed"></span></div>
       <div class="gauge"><small>Climb</small><span id="climb"></span></div>
       <div class="gauge" id="wind"><small>Wind</small><svg id="wind-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1 14 15 8 12 2 15Z"/></svg><span id="wind-speed"></span></div>
-      <button class="button round" id="sound" aria-label="Audio variometer" title="Audio variometer" aria-pressed="false">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="2"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="mute" d="m16 10 5 5m0-5-5 5"/><path class="waves" d="M16 8q4 4 0 8m3-11q7 7 0 14"/></svg>
+      <button class="button round" id="vario" aria-label="Beeps for lift and sink (variometer)" title="Enable lift and sink beeps" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12h2m4-4v8m4-12v16m4-12v8m4-4h2"/></svg>
       </button>
-      <button class="button round" id="camera" aria-label="Pilot view" title="Pilot view (V)" aria-pressed="false">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"><path d="M3 7h4l2-3h6l2 3h4q1 0 1 1v11q0 1-1 1H3q-1 0-1-1V8q0-1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>
+      <button class="button round" id="camera" aria-label="Pilot view" aria-keyshortcuts="V" title="Switch to pilot view (V)" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 9V5h4m12 0h4v4M2 15v4h4m12 0h4v-4M5 12q7-9.5 14 0-7 9.5-14 0Z"/><circle cx="12" cy="12" r="1.85" fill="currentColor" stroke="none"/>
+        </svg>
       </button>
     </div>
     <div class="modes glass" role="group" aria-label="How to move">
@@ -503,17 +500,18 @@ dialog a { color: #a8d5ff; }
     <button id="sound-toggle" role="switch" aria-checked="false" aria-labelledby="sound-title" autofocus><span id="sound-state">Off</span><i aria-hidden="true"></i></button>
     <form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
   </header>
-  <p>With headphones on, turn to follow the creek by ear.</p>
+  <p>Try headphones to follow the creek by ear or hear a wing pass overhead.</p>
   <p id="sound-status" role="status"></p>
   <div id="sound-levels">
     <label>Volume<input type="range" id="sound-volume"><span aria-hidden="true"></span></label>
     <label>Creeks<input type="range" id="sound-water"><span aria-hidden="true"></span></label>
     <label>Wind &amp; rain<input type="range" id="sound-weather"><span aria-hidden="true"></span></label>
     <label>Wildlife<input type="range" id="sound-wildlife"><span aria-hidden="true"></span></label>
+    <label>Flight<input type="range" id="sound-flight"><span aria-hidden="true"></span></label>
   </div>
   <details id="sound-credits">
     <summary>About the sounds</summary>
-    <p>The sounds are simulated. Water, weather and night insects use generated audio. Wildlife calls come from Victorian field recordings shared under CC0 on iNaturalist.</p>
+    <p>The sounds are simulated. Water, weather, flight and night insects use generated audio. Wildlife calls come from Victorian field recordings shared under CC0 on iNaturalist.</p>
     <p>John Cull recorded the <a href="https://www.inaturalist.org/observations/108227927" target="_blank" rel="noreferrer">magpie</a>, <a href="https://www.inaturalist.org/observations/212455235" target="_blank" rel="noreferrer">currawong</a> and <a href="https://www.inaturalist.org/observations/306940218" target="_blank" rel="noreferrer">kookaburra</a>, Melissa Doherty the <a href="https://www.inaturalist.org/observations/406030123" target="_blank" rel="noreferrer">banjo frog</a> and Rosalie Lawrence the <a href="https://www.inaturalist.org/observations/332372688" target="_blank" rel="noreferrer">cicada</a>.</p>
   </details>
 </dialog>
@@ -562,10 +560,11 @@ dialog a { color: #a8d5ff; }
       <dt>Steer</dt><dd>Drag sideways</dd>
       <dt>Speed up</dt><dd>Drag up</dd>
       <dt>Brake</dt><dd>Drag down</dd>
-      <dt>Switch view</dt><dd>Tap the camera</dd>
+      <dt>Switch view</dt><dd>Tap the eye</dd>
       <dt>Valley sounds</dt><dd>Tap the top speaker</dd>
       <dt>Hover</dt><dd>Tap Fly</dd>
     </dl>
+    <p class="hint">Use the waveform beside Wind to toggle lift and sink beeps. The eye switches between pilot and chase views.</p>
     <p class="hint lift-tip">
       <svg viewBox="0 0 24 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 29c15-5 16-9 5-11S1 12 15 8M5 22c-4-3 0-5 8-7s11-7 3-9L9 4"/></svg>
       Aim for the centre of an orange spiral. Circle when Climb turns green.
@@ -573,7 +572,7 @@ dialog a { color: #a8d5ff; }
     <details name="glide-tips">
       <summary>Wind and lift</summary>
       <p>Thermals drift downwind as you climb, in the direction of the white arrow. Low amber wisps mark ridge lift.</p>
-      <p>Tap the speaker beside the wind gauge to hear lift. Faster, higher beeps mean a stronger climb. A low tone warns of a steep descent.</p>
+      <p>The variometer beeps faster and higher in a stronger climb. A low tone warns of a steep descent.</p>
     </details>
     <details name="glide-tips">
       <summary>Sunny practice</summary>

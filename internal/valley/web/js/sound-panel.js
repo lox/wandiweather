@@ -20,7 +20,7 @@ export function soundPanel(sound, page = document) {
     return;
   }
 
-  const levels = { volume: 72, water: 85, weather: 80, wildlife: 70 };
+  const levels = { volume: 72, water: 85, weather: 80, wildlife: 70, flight: 80 };
   let preference = null;
   try {
     preference = browser.localStorage.getItem(PREFERENCE);

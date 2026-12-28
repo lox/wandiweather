@@ -6,6 +6,9 @@ import { clips, crossfade, ValleySound } from '../../internal/valley/web/js/soun
 test('each sound in the mix has an independently served recording', () => {
   const actual = readdirSync(new URL('../../internal/valley/web/audio/', import.meta.url)).filter(p => p.endsWith('.mp3'));
   assert.deepEqual(clips.map(k => k + '.mp3').sort(), actual.sort());
+  for (const clip of ['slipstream', 'ripstop', 'webbing', 'billow', 'paddock', 'shingle', 'boardwalk', 'splashdown', 'settle']) {
+    assert.ok(clips.includes(clip), clip);
+  }
 });
 
 test('the end of each channel meets the next sample in its own head, inside the decoder padding', () => {

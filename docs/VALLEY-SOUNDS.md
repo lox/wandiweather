@@ -6,6 +6,12 @@ OpenAI Sound generated ten effects for this viewer. The soft pool, riffles and r
 
 The clips were trimmed and levelled, with low rumble filtered out and brief peaks limited before encoding. The viewer blends overlapping ends of continuous sounds at equal power, varies their starting positions and gently shifts playback rates. The one-shot calls keep their natural endings.
 
+## Paragliding
+
+OpenAI Sound generated nine flight effects. The viewer loops the rush of air (`slipstream`) and the flutter of the canopy (`ripstop`). Short clips cover the wing opening (`billow`), fabric falling after landing (`settle`) and the harness shifting (`webbing`). Four sets of footfalls cover grass (`paddock`), loose stones (`shingle`), timber (`boardwalk`) and shallow water (`splashdown`).
+
+The mixer selects individual steps and strap creaks from each clip and varies their timing and pitch. Web Audio filters noise separately at each ear for the hiss of air and the faint whistle of the lines. The audio variometer has its own control and tone generator.
+
 ## Wildlife
 
 These five field recordings come from Victoria. The sounds in each linked iNaturalist observation carry the [CC0 1.0 public domain dedication](https://creativecommons.org/publicdomain/zero/1.0/). The recordings illustrate the species you might hear in the valley. Their positions and timing in the viewer are simulated.

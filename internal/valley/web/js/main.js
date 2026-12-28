@@ -326,26 +326,31 @@ async function boot() {
     explorer.startGlide();
     canvas.focus();
   });
-  $('camera').addEventListener('click', () => {
+  const viewButton = $('camera');
+  viewButton.addEventListener('click', () => {
     explorer.switchView();
-    press($('camera'), explorer.glideView.firstPerson);
+    const { firstPerson } = explorer.glideView;
+    press(viewButton, firstPerson);
+    viewButton.title = firstPerson ? 'Switch to chase view (V)' : 'Switch to pilot view (V)';
     canvas.focus();
   });
   addEventListener('keydown', (e) => {
     if (!explorer.pilot || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('dialog[open]')) return;
-    if (e.code === 'KeyV') $('camera').click();
+    if (e.code === 'KeyV') viewButton.click();
     if (e.code === 'Escape') explorer.takeOff();
   });
-  $('sound').addEventListener('click', async () => {
+  const beeps = $('vario');
+  beeps.addEventListener('click', async () => {
     try {
       if (!varioEnabled) await vario.enable();
       else vario.silence();
       varioEnabled = !varioEnabled;
-      press($('sound'), varioEnabled);
+      press(beeps, varioEnabled);
+      beeps.title = varioEnabled ? 'Mute lift and sink beeps' : 'Enable lift and sink beeps';
     } catch (error) {
       console.warn('Audio variometer unavailable', error);
-      $('sound').title = 'Audio unavailable in this browser';
-      $('sound').disabled = true;
+      beeps.title = 'Audio unavailable in this browser';
+      beeps.disabled = true;
     }
   });
   addEventListener('blur', () => vario.silence());
@@ -495,7 +500,7 @@ async function boot() {
     if (varioEnabled && explorer.pilot && !paused && document.hasFocus()) vario.update(explorer.pilot.climb);
     soaring.update(dt, air, viewer.time);
     draw(now, dt);
-    sound.update(now, state);
+    sound.update(now, state, explorer, soaring.pilots);
     labels.update(!preview.scene && !practice);
     quality.watch(dt);
     if (now - told < 100) return;

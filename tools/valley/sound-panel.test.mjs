@@ -44,15 +44,27 @@ test('the mixer remembers only valid levels and cannot opt a visitor in', () => 
   get('open-sound').click();
   assert.ok(get('sound-dialog').open);
   assert.equal(sound.enabled, false);
-  assert.deepEqual(sound.levels, { volume: 0.72, water: 0, weather: 0.8, wildlife: 0.7 });
+  assert.deepEqual(sound.levels, { volume: 0.72, water: 0, weather: 0.8, wildlife: 0.7, flight: 0.8 });
   const rain = get('sound-weather');
   rain.value = '41';
   rain.input();
   assert.equal(sound.levels.weather, 0.41);
   assert.equal(rain.nextElementSibling.textContent, '41%');
   rain.change();
-  assert.deepEqual(saved(), { volume: 72, water: 0, weather: 41, wildlife: 70 });
+  assert.deepEqual(saved(), { volume: 72, water: 0, weather: 41, wildlife: 70, flight: 80 });
   assert.equal(sound.enabled, false);
+});
+
+test('flight can be muted independently and remains muted after a reload', () => {
+  const p = panel();
+  const slider = p.get('sound-flight');
+  slider.value = '0';
+  slider.input();
+  slider.change();
+  const next = panel(p.saved());
+  assert.equal(next.sound.levels.flight, 0);
+  assert.equal(next.sound.levels.weather, 0.8);
+  assert.equal(next.sound.starts, 0);
 });
 
 test('the first visit offers sound once, stays silent during exploration and lets the invitation expire', () => {
