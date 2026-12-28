@@ -403,6 +403,14 @@ export class FaunaBatch {
     this.downEnd = 0;
   }
 
+  // Check a whole animal before appending any of its parts.
+  fits(vertices, ovals, triangles) {
+    const { skin, bodies, sheets } = this;
+    return skin.used + vertices <= skin.vertices.count
+      && bodies.used + ovals * bodies.buffer.stride <= bodies.buffer.array.length
+      && sheets.used + triangles * sheets.buffer.stride <= sheets.buffer.array.length;
+  }
+
   // Each section gives a centre, two radius vectors, the upper and
   // lower coat colours, and the amount of light reaching the fold.
   loft(rings, sides = 12) {

@@ -18,6 +18,11 @@ function ring(c, right, top, upper, lower = upper, ao = 1) {
   return [c, vector(c, right), vector(c, top), upper, lower, ao];
 }
 
+// Distance at which a full-sized sulphur would occupy the same angle.
+export function cockatooRange(bird) {
+  return bird.distance / (plumage[bird.species].size * (bird.scale ?? 1));
+}
+
 export function drawCockatoo(batch, bird, distance = bird.distance ?? 0) {
   const { species, x, y, z, female, scale = 1, heading = 0, pitch = 0, bank = 0,
     turn = 0, crest = 0, blink = 0, call = 0, peck = 0, step = 0, spread = 0, stroke = 0, tail = 0 } = bird;
@@ -58,7 +63,7 @@ export function drawCockatoo(batch, bird, distance = bird.distance ?? 0) {
   // Sweep the down on the crest, breast and wings. Leave the bill,
   // eyes and feet bare, and skip the extra shells entirely at distance.
   function coat(rows, crown, count = sides, direction) {
-    if (distance < 620 * unit) {
+    if (distance < 6.2) {
       const sweep = direction ?? (crown ? vector(head(0, 0, 0), head(0, -0.1, -0.39))
         : vector(body(0, 0, 0), body(0, -0.41, -0.38)));
       for (const row of rows) (row[6] ??= {}).sweep = sweep;

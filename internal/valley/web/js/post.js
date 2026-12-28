@@ -62,9 +62,10 @@ void main() {
   // Only open sky should follow the wind.
   bool sky = abs(stored - uFarZ) < 1e-7;
   vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, stored * uDepthParams.z + uDepthParams.w, 1.0);
-  // Reserve -2 in history for the moving canopy. Uncovered ground
-  // and sky must not inherit the previous frame's canopy colour.
-  float cloud = tracked ? -2.0 : distant ? float(parallax > 0.0) : -1.0;
+  // Reserve -2 for moving animals and the tracked canopy. When they
+  // uncover grass or sky, discard their colour from the previous frame.
+  bool moving = tracked || soaring;
+  float cloud = moving ? -2.0 : distant ? float(parallax > 0.0) : -1.0;
   vec3 previous = p.xyz / p.w + uMoved;
   if (sky && cloud > 0.0 && uTrackClouds) previous = normalize(p.xyz) + uCloudMoved * (0.001 * parallax / total);
   vec4 q = uToPrevious * vec4(previous, 1.0);
@@ -102,7 +103,7 @@ void main() {
   // Birds and other wings move independently of both terrain and pilot.
   // Prefer this frame so a thin canopy stays visible against the sky.
   if (soaring) k = max(k, 0.7);
-  if (!tracked && recentCloud < -1.5) k = 1.0;
+  if (!moving && recentCloud < -1.5) k = 1.0;
   o = vec4(unsquash(max(toRgb(mix(old, now, k)), 0.0)), cloud);
 }`;
 
