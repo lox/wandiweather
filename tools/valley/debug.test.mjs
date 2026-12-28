@@ -85,6 +85,7 @@ test('each weather test isolates its effect at a fixed time and viewpoint', () =
     wind: (w) => w.speed > 4 && w.gust > 9 && w.temp > 23,
     storm: (w) => w.rain > 0 && w.storm,
     night: (w) => w.rain > 0,
+    rosella: (w) => w.wildlife !== false && w.rain === 0,
     birds: (w) => w.wildlife !== false && w.rain === 0,
     sulphur: (w) => w.wildlife !== false && w.rain === 0,
     ganggang: (w) => w.wildlife !== false && w.rain === 0,
@@ -164,6 +165,28 @@ test('resetting the wildlife demo restores animals that already took flight', ()
   assert.equal(count, 2);
 });
 
+test('a weather preview preserves the live flock even when a wildlife demo follows it', async () => {
+  const { Wildlife } = await import('../../internal/valley/web/js/wildlife.js');
+  const { THREE } = await import('../../internal/valley/web/js/gpu.js');
+  const p = preview(), viewer = p.viewer;
+  Object.assign(viewer, { scene: new THREE.Scene(), dem: { at: () => 0 } });
+  const w = viewer.wildlife = new Wildlife(viewer, {});
+  const live = w.birds;
+  live.groups.group = { flying: true, time: 3 };
+  w.seconds = 42;
+  const scene = id => WEATHER_SCENES.find(s => s.id === id);
+  p.start(scene('clouds'));
+  w.birds.groups.group = null; // the distant viewpoint loses the roost
+  w.seconds++;
+  p.start(scene('joey'));
+  p.start(scene('rain'));
+  assert.equal(w.kangaroos.mobs[0].find(a => a.joey).alert, 0, 'staging stays in its demo');
+  p.stop();
+  assert.equal(w.birds, live);
+  assert.deepEqual(w.birds.groups.group, { flying: true, time: 3 });
+  assert.equal(w.seconds, 42);
+});
+
 test('the kangaroo preview catches low direct sun while the mob is still feeding', () => {
   const p = preview();
   p.start(WEATHER_SCENES.find(s => s.id === 'roos'));
@@ -240,7 +263,7 @@ test('rotating the phone preserves the whole subject and leaving a portrait rest
   const live = w.kangaroos;
   viewer.camera.aspect = 390 / 844;
   viewer.camera.fov = 62;
-  for (const name of ['portrait', 'joey', 'birds', 'sulphur', 'ganggang', 'galah', 'yellowtail']) {
+  for (const name of ['portrait', 'joey', 'birds', 'rosella', 'sulphur', 'ganggang', 'galah', 'yellowtail']) {
     const scene = WEATHER_SCENES.find(s => s.id === name);
     p.start(scene);
     const half = fov => Math.tan(fov * Math.PI / 360);
@@ -257,9 +280,9 @@ test('rotating the phone preserves the whole subject and leaving a portrait rest
   assert.equal(viewer.camera.fov, 62);
 });
 
-test('cockatoo portraits focus on the right species and release the lens for the flock', () => {
+test('rosella and cockatoo portraits focus on the right species and release the lens for the flock', () => {
   const p = preview();
-  for (const id of ['sulphur', 'ganggang', 'galah', 'yellowtail']) {
+  for (const id of ['rosella', 'sulphur', 'ganggang', 'galah', 'yellowtail']) {
     p.start(WEATHER_SCENES.find(s => s.id === id));
     assert.equal(p.viewer.portrait, id);
   }

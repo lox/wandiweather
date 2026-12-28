@@ -73,6 +73,7 @@ export class FrameStats {
 // arguments to Viewer.stand: east, south, height, bearing and tilt.
 export const WEATHER_SCENES = [
   { id: 'birds', bird: 'kookaburra', name: 'Kookaburra', place: 'Chinese Swing Bridge', at: '19:32', view: [-172.823, -667.508, 4.196, 123.12, 1.63], fov: 6.65, cloud: 14, temp: 18, off: { wildlife: false } },
+  { id: 'rosella', bird: 'rosella', name: 'Crimson rosella', place: 'Valley gums', at: '07:48', view: [-166.563, -819.658, 4.304, 337.31, -4], fov: 5.15, cloud: 10, temp: 17, off: { wildlife: false } },
   { id: 'flock', name: 'Flock takeoff', place: 'Upper valley', at: '07:32', view: [122, -2228, 21, 320, 8], fov: 45, cloud: 12, temp: 19, off: { wildlife: false } },
   { id: 'sulphur', bird: 'sulphur', name: 'Sulphur-crested cockatoo', place: 'Upper valley', at: '08:05', view: [64.477, -2260.239, 3.689, 15.733, -1.952], fov: 8.33, cloud: 12, temp: 19, off: { wildlife: false } },
   { id: 'ganggang', bird: 'ganggang', name: 'Gang-gang cockatoo', place: 'Paddock edge', at: '07:46', view: [-584.316, 4315.137, 2.979, 9.286, -2.065], fov: 7.85, cloud: 12, temp: 19, off: { wildlife: false } },
@@ -107,6 +108,7 @@ export class WeatherPreview {
       const { x, z } = viewer.camera.position;
       const degrees = 180 / Math.PI;
       this.saved = {
+        live: viewer.wildlife?.snapshot?.(),
         fov: viewer.camera.fov,
         view: [x, z, viewer.clearance, viewer.yaw * degrees, viewer.pitch * degrees], mode: explorer.mode,
         cloud: cloud.uCloudDrift.value.clone(), mist: mistDrift.value.clone(),
@@ -118,6 +120,9 @@ export class WeatherPreview {
       readings: [{ time, temp, dewpoint: scene.dewpoint, wind_speed: wind, wind_gust: scene.gust, wind_dir: 'NW', rain_rate: rain }],
       hours: [{ time, cloud_cover: scene.cloud }], past: [], rain_rate: rain, inversion: { active: true, strength: 3 },
     });
+    // Even a weather-only viewpoint can unload the visitor's roost. Give
+    // it fresh, unstaged animals. Wildlife portraits reset in resetView().
+    if (this.saved.live && scene.off.wildlife !== false) viewer.wildlife.reset();
     this.scene = scene;
     this.resize();
     this.enabled = true;
@@ -148,7 +153,6 @@ export class WeatherPreview {
       // Show the pouch on the first frame, including with reduced motion.
       const { wildlife } = this.viewer;
       const family = this.scene.id === 'joey';
-      this.saved.live ??= wildlife?.snapshot?.();
       wildlife?.reset({ watchMothers: family, preview: this.scene.id });
       if (wildlife && (family || this.scene.id === 'portrait')) {
         const mob = wildlife.kangaroos.mobs[0];

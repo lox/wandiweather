@@ -58,13 +58,16 @@ Fog pools over the valley floor. Where the creek bed holds water, a thinner laye
 
 ## Wildlife
 
-The animals are simulated. Their locations are based on the model's trees, fences, grass and water. Time of day, season and weather affect what you can see. Look for magpies dropping from timber posts to feed, currawongs on bare limbs and butterflies over open grass. The kangaroos graze in 16 open paddocks when the Sun is low.
+Open **Places** and choose **Kangaroo paddock** at dawn or dusk, or **Kookaburra gum** during the day. Both keep the time and weather on the strip. Look for magpies stepping between patches of short grass, pairs of crimson rosellas in the gums and currawongs on bare limbs. In strong wind or heavy rain the birds sit out the weather.
+
+The animals and their locations are simulated. Kangaroos graze in 16 handpicked clearings and in additional [paddocks](../internal/valley/web/js/paddocks.js) identified from the map. Each new mob needs gently sloping grass near shelter and enough space to bound away clear of fences, roads, buildings and water. The same map gives the same territories on every visit.
 
 Press **F** and choose **Test weather** to try these views. **Reset view** brings the animals back. **Exit** restores your camera and time of day.
 
 | Scene | What to watch for |
 |---|---|
 | [Kookaburra](http://localhost:8081/valley?debug=birds) | Turn sound on and wait for the bird to call. Its bill follows the notes. Look for the blue wing tips and the claws gripping the sloping branch. |
+| [Crimson rosella](http://localhost:8081/valley?debug=rosella) | Look for the blue cheek patches, scalloped back and long tail. |
 | [Flock takeoff](http://localhost:8081/valley?debug=flock) | After a short pause, 30 white cockatoos lift from the trees and pasture. Listen for the lead bird as the flock crosses the clearing and banks back to land. |
 | [Sulphur-crested cockatoo](http://localhost:8081/valley?debug=sulphur) | Watch the yellow crest unfold and fold back down. |
 | [Gang-gang cockatoo](http://localhost:8081/valley?debug=ganggang) | Look for the male’s red head and curled crest. His mate has a grey head. |
@@ -75,9 +78,9 @@ Press **F** and choose **Test weather** to try these views. **Reset view** bring
 | [Eastern grey](http://localhost:8081/valley?debug=portrait) | Watch the lookout turn its ears and head before it returns to grazing. |
 | [Pouch joey](http://localhost:8081/valley?debug=joey) | Look below the mother's hands for the joey. It ducks back into the pouch as she leans down. |
 
-[Wildlife](../internal/valley/web/js/wildlife.js) runs on elapsed time, so speeding up the forecast keeps the animals moving at their usual pace. The viewer shares meshes across the flock and mob. Close to a mob it adds fine guard hairs and a moving shadow on the grass and soil. The grass parts under the animals as they shift their weight. The animal portraits soften the background while the animal is in view. The forest shadow maps can stay cached as the animals move. Reduced motion keeps the perched birds and grazing mobs still and skips the swallows, insects and falling leaves.
+[Wildlife](../internal/valley/web/js/wildlife.js) runs on elapsed time, so speeding up the forecast keeps the animals moving at their usual pace. The viewer shares meshes across the flock and mob, adjusting detail to each animal's size on screen. Close to a mob it adds fine guard hairs and a moving shadow on the grass and soil. The grass parts under the animals as they shift their weight. The animal portraits soften the background while the animal is in view. The forest shadow maps can stay cached as the animals move. Reduced motion keeps the perched birds and grazing mobs still and skips the swallows, insects and falling leaves.
 
-Outside the portraits, each clearing has one [cockatoo flock](../internal/valley/web/js/flocks.js). Approach the birds on foot or fly low over the paddock to see them take off. They follow individual paths around the clearing and return to their original branches or feeding spots. The portraits hold the flock at rest. Reduced motion skips takeoffs.
+Each of the 16 original clearings has a [cockatoo flock](../internal/valley/web/js/flocks.js). Approach the birds on foot or fly low over the paddock to see them take off. They follow individual paths around the clearing and return to their original branches or feeding spots. The portraits hold the flock at rest. If you turn on reduced motion during a flight, the birds return to their perches or feeding spots immediately.
 
 ## Listening to the valley
 
