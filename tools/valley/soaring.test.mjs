@@ -21,11 +21,12 @@ function sunny() {
   const map = new Uint8Array(kind.length * 4);
   for (let i = 0; i < kind.length; i++) {
     map[i * 4] = kind[i];
-    map[i * 4 + 2] = canopy[i];
+    map[i * 4 + 2] = canopy[i] * 17; // Expand the 4-bit canopy share as in the ground worker.
   }
   const thermals = new Thermals(dem, cover, map);
-  const air = { ...fair, thermals, wind: [0, 5 / 3.6] };
-  const ms = Date.parse('2026-12-27T14:00:00+11:00');
+  // At noon a light north-westerly carries a thermal across the route to the windsock field.
+  const air = { ...fair, thermals, wind: [1, 1] };
+  const ms = Date.parse('2026-12-27T12:00:00+11:00');
   thermals.update(0, air, new Ephemeris(origin.lat, origin.lon).sun(ms).dir, { cloudSun: () => 1 }, ms);
   return air;
 }
@@ -130,7 +131,7 @@ test('pilots fly through mapped lift, bank, climb and glide on to land', () => {
       }
     }
   }
-  assert.ok(high > 20);
+  assert.ok(high > 20, `best banked climb gained ${high.toFixed(1)} m`);
   assert.ok(flights.length > 3);
   for (const p of flights) assert.equal(p.result, 'landed', 'continued down to the field at ' + [p.x, p.z]);
 });
