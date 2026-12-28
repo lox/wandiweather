@@ -144,17 +144,22 @@ export class Paraglider {
     const y = this.explorer.floor(x, z, this.y);
     // Only separate when this footfall would clear the slope. Looking
     // farther ahead can put the pilot back on the flat before a lip.
-    if (launching && this.inflation === 1 && this.speed >= 6 &&
-        (this.y - y) * this.groundSpeed > distance * sink(this.speed)) {
+    const ready = launching && this.inflation === 1 && this.speed >= 6 && this.groundSpeed > 0;
+    const glide = ready ? this.y - distance * sink(this.speed) / this.groundSpeed : y;
+    const departing = glide > y;
+    // Check the first airborne step at flight height. A wall at the lip
+    // blocks launch, but a tree below a drop can pass under the pilot.
+    if (!departing && Math.abs(y - this.y) > 0.6) return false;
+    if (this.explorer.viewer.trees.top(x, z, 2) > (departing ? glide : y + 1)) return false;
+    const point = { x, y: departing ? glide + 1 : y + 1.7, z };
+    this.explorer.bump(point, !departing);
+    if (point.x !== x || point.z !== z) return false;
+    if (departing) {
       this.departing = true;
       this.gait = 1;
       this.running = false;
       return true;
     }
-    if (Math.abs(y - this.y) > 0.6 || this.explorer.viewer.trees.top(x, z, 2) > y + 1) return false;
-    const point = { x, y: y + 1.7, z };
-    this.explorer.bump(point, true);
-    if (point.x !== x || point.z !== z) return false;
     this.x = x;
     this.y = y;
     this.z = z;
@@ -183,6 +188,9 @@ export class Paraglider {
   // at the touchdown point so that traffic can reuse the wing.
   runOut(dt, air) {
     if (!this.running) {
+      // The sound mix runs after the first stride has moved and slowed us.
+      const { x, y, z, height, speed, result } = this;
+      this.touchdown = { x, y, z, height, speed, result };
       this.running = true;
       this.runTime = 0;
       const [east, south] = this.wind ?? air.wind;

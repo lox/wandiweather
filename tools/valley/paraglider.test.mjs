@@ -431,6 +431,30 @@ test('a running launch clears a lip at the footfall that passes it', () => {
   }
 });
 
+test('a tree or wall on the first airborne step blocks launch at the lip', () => {
+  for (const obstacle of ['tree', 'wall']) {
+    const hill = { at: x => 300 - 0.6 * Math.max(0, x - 20) };
+    const p = pilot({ heading: Math.PI / 2 }, hill);
+    if (obstacle === 'tree') p.explorer.viewer.trees.top = x => x > 20 ? 312 : -Infinity;
+    else p.explorer.bump = point => { if (point.x > 20) point.x = 20; };
+    p.startRun(7.5);
+    p.run(3, 0, still);
+    assert.equal(p.result, 'aborted', obstacle);
+    assert.equal(p.x, 20);
+  }
+});
+
+test('a running launch can clear the trees below a ledge', () => {
+  const p = pilot({ heading: Math.PI / 2 }, { at: x => x > 20 ? 280 : 300 });
+  p.explorer.viewer.trees.top = x => x > 20 ? 292 : -Infinity;
+  p.startRun(7.5);
+  p.run(3, 0, still);
+  assert.equal(p.running, false);
+  fly(p, 1);
+  assert.equal(p.result, null);
+  assert.ok(p.x > 26 && p.y > 292);
+});
+
 test('a thermal catching one side raises that tip first, with no phantom brake input', () => {
   for (const hz of [15, 60]) {
     for (const side of [-1, 1]) {

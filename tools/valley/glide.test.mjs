@@ -278,6 +278,24 @@ function runUp(slope, wind = 0) {
   return e;
 }
 
+test('the running launch works with toolbar focus while dialogs and plain Space keep their keys', () => {
+  const e = visitor(1.7);
+  const space = (dialog = false) => {
+    const target = { closest: selector => selector === 'button, a' || (dialog && selector === 'dialog[open]') };
+    let prevented = false;
+    e.key({ code: 'Space', target, preventDefault() { prevented = true; } }, true);
+    return prevented;
+  };
+  assert.equal(space(), false);
+  assert.equal(e.mode, 'walk');
+  key(e, 'ShiftLeft');
+  key(e, 'KeyW');
+  assert.equal(space(true), false);
+  assert.equal(e.mode, 'walk');
+  assert.equal(space(), true);
+  assert.ok(e.pilot?.running);
+});
+
 test('running Space raises the canopy while feet stay on the hill, then glides from the slope', () => {
   const e = runUp(0.34);
   assert.equal(e.mode, 'glide');

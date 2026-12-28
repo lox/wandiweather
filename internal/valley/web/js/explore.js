@@ -72,14 +72,16 @@ export class Explorer extends EventTarget {
     if (!name || e.ctrlKey || e.metaKey || e.altKey) return;
     // A dialog has all its keys, and the time strip its arrows.
     if (down && e.target.closest?.(e.code.startsWith('Arrow') ? 'dialog[open], input' : 'dialog[open]')) return;
-    if (down && name === 'up' && e.code === 'Space' && e.target.closest?.('button, a')) return;
     if (!down) {
       this.held.delete(name);
       return;
     }
+    // Closing Help can leave focus on its button during the sprint.
+    const launch = e.code === 'Space' && this.mode === 'walk' && this.held.has('fast') && this.controls().ahead > 0;
+    if (e.code === 'Space' && !launch && e.target.closest?.('button, a')) return;
     e.preventDefault();
     if (e.repeat) return; // A held run key must not reappear as speed bar or Fly.
-    if (e.code === 'Space' && this.mode === 'walk' && this.held.has('fast') && this.controls().ahead > 0) {
+    if (launch) {
       this.startGlide(true);
       return;
     }

@@ -182,6 +182,32 @@ test('a running start and genuine touchdown get steps, opening in midair and lea
   assert.ok(cues.filter(n => n === 'paddock').length >= 2);
 });
 
+test('landing sounds start on the first stride, at touchdown speed, and do not replay in Walk', () => {
+  const { cues, explorer, tick } = listen();
+  const air = { wind: [0, 0] };
+  const p = explorer.pilot = new Paraglider({
+    viewer: { dem: { at: () => 0 }, trees: { top: () => -Infinity } },
+    floor: () => 0, bump() {},
+  }, { x: 0, y: 0.04, z: 0, heading: 0 });
+  explorer.glideView.elapsed = 3;
+  tick();
+  p.fly(0.05, 0, 0, air);
+  assert.equal(p.result, 'landed');
+  assert.equal(p.runOut(0.05, air), false);
+  tick();
+  assert.deepEqual(cues, ['paddock', 'paddock', 'paddock', 'paddock', 'settle']);
+  cues.length = 0;
+  for (let i = 0; i < 30; i++) {
+    if (p.runOut(0.05, air)) {
+      explorer.mode = 'walk';
+      explorer.pilot = null;
+    }
+    tick();
+  }
+  assert.equal(explorer.mode, 'walk');
+  assert.deepEqual(cues, []);
+});
+
 test('enabling sound in flight skips launch and a held turn does not repeat gear noises', () => {
   const { cues, explorer, tick } = listen();
   const p = explorer.pilot = pilot();
