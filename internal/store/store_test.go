@@ -30,6 +30,30 @@ func setupTestStore(t *testing.T) *Store {
 	return store
 }
 
+func TestActiveAlertsUseElapsedTimeAcrossZones(t *testing.T) {
+	s := setupTestStore(t)
+	now := time.Now()
+	// Older pollers stored the host's local time, including its UTC offset.
+	for id, seen := range map[string]time.Time{
+		"fresh":   now.Add(-29 * time.Minute).In(time.FixedZone("PST", -8*3600)),
+		"expired": now.Add(-31 * time.Minute).In(s.loc),
+	} {
+		if err := s.UpsertAlert(emergency.Alert{ID: id, Severity: emergency.SeverityWarning}, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE emergency_alerts SET last_seen_at = ? WHERE id = ?`, seen, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alerts, err := s.GetActiveAlerts(30 * time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].ID != "fresh" {
+		t.Fatalf("want only fresh warning, got %v", alerts)
+	}
+}
+
 func TestActiveAlertsKeepLatestBOMBulletin(t *testing.T) {
 	s := setupTestStore(t)
 	now := time.Now().UTC()

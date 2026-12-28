@@ -29,21 +29,23 @@ func (s *Store) UpsertAlert(alert emergency.Alert, now time.Time) error {
 		alert.ID, alert.Category, alert.SubCategory, alert.Name, alert.Status,
 		alert.Location, alert.Distance, alert.Severity, alert.Lat, alert.Lon,
 		alert.Headline, alert.Body, alert.URL,
-		now, now, sql.NullTime{Time: alert.Created, Valid: !alert.Created.IsZero()}, alert.Updated,
+		now.UTC(), now.UTC(), sql.NullTime{Time: alert.Created, Valid: !alert.Created.IsZero()}, alert.Updated,
 	)
 	return err
 }
 
 // GetActiveAlerts returns alerts that were seen within the given duration.
 func (s *Store) GetActiveAlerts(maxAge time.Duration) ([]emergency.Alert, error) {
-	cutoff := time.Now().Add(-maxAge)
+	cutoff := time.Now().UTC().Add(-maxAge)
 
+	// SQLite compares wall-clock text. Allow for legacy local offsets in the
+	// index scan, then compare the actual instants before selecting bulletins.
 	rows, err := s.db.Query(`
 		SELECT id, category, subcategory, name, status, location, distance_km,
-		       severity, lat, lon, headline, body, url, created_at, updated_at
+		       severity, lat, lon, headline, body, url, created_at, updated_at, last_seen_at
 		FROM emergency_alerts
 		WHERE last_seen_at > ?
-	`, cutoff)
+	`, cutoff.Add(-14*time.Hour))
 	if err != nil {
 		return nil, err
 	}
@@ -53,12 +55,16 @@ func (s *Store) GetActiveAlerts(maxAge time.Duration) ([]emergency.Alert, error)
 	for rows.Next() {
 		var a emergency.Alert
 		var createdAt, updatedAt *time.Time
+		var lastSeen time.Time
 		if err := rows.Scan(
 			&a.ID, &a.Category, &a.SubCategory, &a.Name, &a.Status,
 			&a.Location, &a.Distance, &a.Severity, &a.Lat, &a.Lon,
-			&a.Headline, &a.Body, &a.URL, &createdAt, &updatedAt,
+			&a.Headline, &a.Body, &a.URL, &createdAt, &updatedAt, &lastSeen,
 		); err != nil {
 			return nil, err
+		}
+		if !lastSeen.After(cutoff) {
+			continue
 		}
 		if createdAt != nil {
 			a.Created = *createdAt
