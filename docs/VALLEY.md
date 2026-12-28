@@ -95,7 +95,13 @@ Watch the wing in chase view. The trailing edge curls down on the side you brake
 
 To turn, the pilot shifts weight and pulls the inside brake. For a hard turn, hold **Shift + A** or **Shift + D**, or drag all the way to one side. After a few seconds the wing spirals down, trading height for speed. Release to level out. The wing can surge and regain some height as it slows.
 
-Hold **S** or drag down a little to slow your descent. Deep braking makes the wing sink faster. Just before touchdown, press **Shift + S** or drag all the way down to flare. The wing trades speed for a softer landing. Brake too early and the effect wears off before touchdown. The pilot runs a few steps as the wing settles, then you’re back in **Walk**.
+Hold **S** or drag down a little to slow your descent. Deep braking makes the wing sink faster. Hold **Shift + S** in the air to stall. The wing falls behind you and the seat drops sharply. Keep holding and the tips curl in, then billow out as the canopy rocks back and forth. You drift slightly backwards through the air. Listen for the fabric on each swing. Release and the wing surges forwards, losing more height as it recovers.
+
+To try it above Bright, open `/valley?paraglide=practice#-155,3872,450,330,-7`. In still air the simulated drop peaks around 11 m/s, then averages 8.3 m/s. In a thermal, the climb gauge shows a slower descent because the air is rising.
+
+Just before touchdown, press **Shift + S** or drag all the way down to flare. The wing trades speed for a softer landing. Brake too early and the effect wears off before touchdown. The pilot runs a few steps as the wing settles, then you’re back in **Walk**.
+
+A sudden loss of airflow under one tip can fold it under. The pilot rolls and turns towards that side, and the lines go slack. When the centre and both tips unload together, the leading edge can fold across the span. The wing slows, then surges as it fills. Using the speed bar makes a collapse more likely in rough air. Listen for the fabric rustling and the snap as it reopens.
 
 Beyond the detailed walking map you return to **Fly**. Saved views open hovering. The old `/valley?paraglide` shortcut opens a wing at the starting view.
 
@@ -106,6 +112,13 @@ For a listening flight, turn on the top speaker, choose **Glide** and press **V*
 Wind and sunlight follow the valley’s time strip. **Sunny practice** temporarily sets a sunny summer afternoon with a light northerly. Choose **Valley weather** or leave Glide to return to the previous time and season.
 
 To try a short approach near Mystic, open `/valley?paraglide=practice#-1456,2640,160,325,-7`. In practice, the orange arrow gives the heading to a nearby thermal, allowing for drift. Let go of W and S. At **Gentle right**, hold **D** or drag partway right to circle in the thermal. The practice strip shows how much height you’ve gained since entering the turn.
+
+Two **Gusty practice** links use a simulated northwesterly at 36 km/h gusting to 63 km/h. Leave the controls centred to fly through the same patch of broken air from different angles. The wing responds to the terrain and moving wind, so steering or changing speed can change the outcome.
+
+- Open `/valley?paraglide=gusts#-1915,1265,103,166,-7` for a left tip fold after about five seconds.
+- Open `/valley?paraglide=gusts#-1953,1283,131,132,-7` for a frontal collapse after about nine seconds.
+
+Choose **Valley weather** to return to the time strip. The usual practice button still starts the sunny afternoon.
 
 **Follow lift** lets you watch the approach and circle. The [practice guide](../internal/valley/web/js/guidance.js) steers using the same wind and flight physics you do. Steer, brake, use the speed bar or select **Take over** to resume manual flight. The guide lets go if the climb fades. If there’s no thermal in reach, try starting higher.
 
@@ -119,7 +132,7 @@ In Walk, Fly and Glide, [eagles](../internal/valley/web/js/eagles.js) patrol the
 
 The three windsocks on Mystic and the one at the landing paddock point downwind. The same gusts that fill the windsocks move the trees and grass and carry your wing across the valley. The position of the landing windsock is approximate.
 
-The wind aloft, birds, pilots and lift are simulated. The model omits stalls, spins and collapses and cannot assess real flying conditions.
+The wind aloft, birds, pilots and lift are simulated. The stall and collapse responses are approximations for the game. The model omits spins, tangled lines and reserve deployments. Do not use it to learn recovery manoeuvres or assess real flying conditions.
 
 ## Rebuilding the model
 

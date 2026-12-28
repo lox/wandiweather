@@ -24,26 +24,40 @@ export class WingLoad {
     this.bank = lerp(this.bank, p.bank, 1 - Math.exp(-dt / 0.38));
     this.speed = lerp(this.speed, p.speed, 1 - Math.exp(-dt / 0.45));
     const speed = p.speed / TRIM, bank = p.bank / BANK;
-    const pressure = speed * speed;
+    const pressure = speed * speed, stall = p.stall ?? 0;
     const load = 1 / Math.cos(p.bank);
+    // The first drop and each swing move air past the pilot even when
+    // forward speed is zero. Neither puts tension back on the lines.
+    const drop = smoothstep(0, 0.35, stall) * clamp((p.stallDrop ?? 0) / 3.2, -0.15, 1);
+    const sweep = stall * clamp((p.surgeRate ?? 0) / 0.65, -1, 1);
+    const rush = (0.27 + 0.36 * pressure + 0.14 * buffet) * (1 - 0.75 * stall);
+    const cloth = 0.21 + 0.14 * speed + 0.44 * buffet + 0.22 * shift + 0.51 * stall;
     // The chase camera eases back to the harness on final approach.
     const close = smoothstep(20, 1.5, distance);
     return {
-      air: (0.27 + 0.36 * pressure + 0.14 * buffet) * lerp(0.4, 1, close),
-      hiss: pressure * (1 + 0.35 * buffet) * lerp(0.21, 1, close),
+      air: (rush + 0.3 * drop + 0.08 * Math.abs(sweep)) * lerp(0.4, 1, close),
+      hiss: pressure * (1 - stall) * (1 + 0.35 * buffet) * lerp(0.21, 1, close),
       pan: -0.23 * bank,
       lineHz: 1770 * speed * Math.sqrt(load) * (1 + 0.04 * buffet),
-      fabric: (0.21 + 0.14 * speed + 0.44 * buffet + 0.22 * shift) * lerp(0.65, 1, close),
+      fabric: (cloth + 0.16 * sweep) * lerp(0.65, 1, close),
       gear: lerp(0.12, 1, close),
-      shift, buffet,
+      shift, buffet, drop, sweep,
     };
   }
 }
 
-// Match the wing's centre in flight.js, six metres above the banked harness.
+// Keep the rustle at the end of the lines as the wing swings behind
+// the pilot and surges ahead again. Match the rotation order in wing.js.
 function canopy(p) {
-  const side = 6 * Math.sin(p.bank);
-  return { x: p.x + side * Math.cos(p.heading), y: p.y + 0.5 + 6 * Math.cos(p.bank), z: p.z + side * Math.sin(p.heading) };
+  const swing = p.swing ?? p.bank, surge = p.surge ?? 0;
+  const side = 6 * Math.sin(swing), vertical = 6 * Math.cos(swing);
+  const ahead = vertical * Math.sin(surge);
+  const sin = Math.sin(p.heading), cos = Math.cos(p.heading);
+  return {
+    x: p.x + side * cos + ahead * sin,
+    y: p.y + 0.5 + vertical * Math.cos(surge),
+    z: p.z + side * sin - ahead * cos,
+  };
 }
 
 export function passingWing(viewer, p) {
@@ -63,6 +77,13 @@ export function passingWing(viewer, p) {
 // them on the audio clock so a dropped frame doesn't change the gait.
 const steps = { grass: 'paddock', gravel: 'shingle', water: 'splashdown', wood: 'boardwalk', hard: 'boardwalk' };
 const LAUNCH_WINDOW = 0.35; // seconds to allow for clips still decoding
+
+function foldPan({ leftFold = 0, frontFold = 0, rightFold = 0 }, threshold) {
+  const deepest = Math.max(leftFold, rightFold, frontFold);
+  if (deepest < threshold) return null;
+  if (frontFold === deepest || leftFold === rightFold) return 0;
+  return leftFold > rightFold ? -0.66 : 0.66;
+}
 
 export class FlightSound {
   constructor(ctx, output, recordings) {
@@ -127,6 +148,9 @@ export class FlightSound {
       this.nextShift = this.nextFlutter = 0;
       this.flutterReady = true;
       this.opening = true;
+      this.stalled = p.stall > 0.4;
+      this.tuck = foldPan(p, 0.14);
+      this.lastFold = now;
       this.run = p.groundStart && explorer.glideView.elapsed <= LAUNCH_WINDOW ? landingSurface(viewer, p.groundStart) : null;
     } else if (previous?.result === 'landed' && this.mode === 'walk') {
       const touchdown = previous.touchdown ?? previous;
@@ -190,15 +214,16 @@ export class FlightSound {
     const speed = p.speed / TRIM;
     const open = explorer.launch ? smoothstep(0, 1.3, explorer.launch.elapsed) : 1;
     const pulse = Math.sin(time * 3.3 + Math.sin(time * 1.7)) * Math.sin(time * 5.9);
-    this.loop('air', 'slipstream', m.air * open, 0.65 + speed * 0.38, 2600 + speed * 4700, m.pan);
-    this.loop('wing', 'ripstop', m.fabric * (1 + 0.18 * pulse), 0.82 + speed * 0.19 + m.buffet * 0.22,
+    this.loop('air', 'slipstream', m.air * open, 0.65 + speed * 0.38 - 0.1 * m.drop, 2600 + speed * 4700, m.pan);
+    this.loop('wing', 'ripstop', m.fabric * (1 + 0.18 * pulse), 0.82 + speed * 0.19 + m.buffet * 0.22 + 0.11 * m.sweep,
       3100 + 6800 * m.gear, relative(viewer, canopy(p)));
     for (const side of [-1, 1]) {
       const flutter = Math.sin(time * (side < 0 ? 8.3 : 6.7) + pulse);
       const air = m.hiss * open * (1 + m.pan * side);
       this.loop(side, null, 0.085 * air * (1 + flutter * (0.07 + 0.22 * m.buffet)),
         1, 640 + 940 * speed + 190 * flutter, 0.79 * side, 0.82);
-      this.loop(side * 2, null, 0.075 * air * (1 + 0.19 * pulse), 1,
+      const fold = Math.max(p.frontFold ?? 0, (side < 0 ? p.leftFold : p.rightFold) ?? 0);
+      this.loop(side * 2, null, 0.075 * air * (1 - fold) * (1 + 0.19 * pulse), 1,
         m.lineHz * (1 + side * 0.033 + 0.014 * flutter), 0.52 * side, 24);
     }
     if (m.shift > 0.22 && time >= this.nextShift) {
@@ -206,7 +231,39 @@ export class FlightSound {
         0, Math.floor(Math.random() * 5) * 0.85, 0.85);
       this.nextShift = time + 1.3;
     }
-    if (m.buffet < 0.16) this.flutterReady = true;
+    this.cloth(p, m, time);
+  }
+
+  cloth(p, m, time) {
+    // Separate the loss of tension from the snap as the cells refill.
+    // Skip the quiet lead-in on the launch recording to catch the surge.
+    if (!this.stalled && p.stall > 0.4) {
+      this.stalled = true;
+      this.shot('ripstop', 0.76, 0, 0.92, 0, 3.96, 0.52);
+      this.nextFlutter = time + 0.7;
+    } else if (this.stalled && p.stall < 0.18) {
+      this.stalled = false;
+      this.shot('billow', 0.47, 0, 1.15, 0, 0.61, 0.48);
+    }
+    // A single fold may travel from tip to nose to opposite tip. Follow
+    // it across a brief zero crossing and snap where it finally clears.
+    const pan = foldPan(p, this.tuck === null ? 0.14 : 0.06);
+    if (pan !== null) {
+      if (this.tuck === null) {
+        if (pan === 0) this.shot('ripstop', 0.98, 0, 0.78, 0, 5.98, 0.53);
+        else this.shot('ripstop', 0.82, pan, 1.23, 0, 2.64, 0.48);
+      }
+      this.tuck = pan;
+      this.lastFold = time;
+    } else if (this.tuck !== null && time - this.lastFold > 0.08) {
+      if (this.tuck === 0) this.shot('billow', 0.55, 0, 0.97, 0, 0.62, 0.52);
+      else this.shot('billow', 0.34, this.tuck, 1.36, 0, 0.62, 0.38);
+      this.tuck = null;
+      this.nextFlutter = time + 0.45;
+    }
+    // The same turbulent edge can also register as a generic flutter.
+    if (this.tuck !== null || foldPan(p, 0.01) !== null) this.flutterReady = false;
+    else if (m.buffet < 0.16) this.flutterReady = true;
     if (m.buffet > 0.43 && this.flutterReady && time >= this.nextFlutter) {
       this.shot('ripstop', 0.48 * m.gear, m.pan, 1.08 + Math.random() * 0.27, 0, Math.random() < 0.5 ? 7.44 : 8.57, 0.5);
       this.flutterReady = false;

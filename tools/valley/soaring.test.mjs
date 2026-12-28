@@ -181,6 +181,21 @@ test('a change of time can open a busy sky immediately, changing camera mode kee
   assert.equal(visible('Paraglider').length, n);
 });
 
+test('a jump on the time strip clears wind history on every wing without ending flights', () => {
+  const before = { ...fair, wind: [0, 4], speed: 4, gust: 6 };
+  const after = { ...fair, wind: [0, -7], speed: 7, gust: 8 };
+  const { traffic } = sky(before);
+  for (let i = 0; i < 60; i++) traffic.update(1 / 30, before);
+  const flights = traffic.pilots.map(f => f.p).filter(Boolean);
+  assert.ok(flights.length > 1);
+  traffic.resetAir();
+  for (let i = 0; i < 7; i++) traffic.update(1 / 30, after, 10 * 60 * 1000);
+  for (const p of flights) {
+    assert.ok(traffic.pilots.some(f => f.p === p));
+    assert.equal(p.frontFold + p.leftFold + p.rightFold, 0);
+  }
+});
+
 test('pilots wait for the new sky before replaying earlier departures', () => {
   const pending = { ...fair, thermals: { ...fair.thermals, pending: true } };
   const { traffic, visible } = sky(pending);

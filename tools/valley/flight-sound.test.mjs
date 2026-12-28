@@ -112,6 +112,156 @@ function listen(loaded = ['paddock', 'billow']) {
   return { cues, explorer, tick, mix };
 }
 
+test('a stall takes the rush off the lines and brings up the loose fabric', () => {
+  const slow = cruise(pilot({ speed: 6 }));
+  const breaking = cruise(pilot({ speed: 6, stall: 0.45 }));
+  const stalled = cruise(pilot({ speed: 1.4, stall: 1 }));
+  assert.ok(breaking.air < slow.air && breaking.hiss < slow.hiss);
+  assert.ok(breaking.fabric > slow.fabric);
+  assert.ok(stalled.air < slow.air * 0.4 && stalled.hiss < slow.hiss * 0.05);
+  assert.ok(stalled.fabric > breaking.fabric && stalled.pan === 0);
+});
+
+test('a stall drop sends a brief lower rush past the pilot without restoring the line whistle', () => {
+  const p = pilot({ stall: 1, speed: 0 });
+  const still = cruise(p);
+  const drop = cruise({ ...p, stallDrop: 3.2 });
+  assert.ok(drop.air > 2 * still.air && drop.air < cruise(pilot()).air);
+  assert.equal(drop.hiss, 0);
+  assert.equal(drop.buffet, 0);
+  assert.deepEqual(cruise({ ...p, climb: -12 }), still);
+  assert.deepEqual(cruise(pilot({ surgeRate: 0.6, stallDrop: 1 })), cruise(pilot()));
+});
+
+test('stalled cloth sounds brighter on the forward swing and the wind eases at each reversal', () => {
+  const { explorer, mix, cues, tick } = listen();
+  explorer.glideView.elapsed = 20;
+  const p = explorer.pilot = pilot({ stall: 1, speed: 0 });
+  const wind = [], cloth = [];
+  mix.loop = (key, name, amount, rate) => {
+    if (key === 'air') wind.push(amount);
+    if (key === 'wing') cloth.push(rate);
+  };
+  for (const surgeRate of [-0.65, 0, 0.65, 0]) {
+    p.surgeRate = surgeRate;
+    tick();
+  }
+  assert.ok(wind[0] > wind[1] && wind[2] > wind[3]);
+  assert.ok(cloth[0] < cloth[1] && cloth[2] > cloth[3]);
+  assert.deepEqual(cues, []);
+});
+
+test('the cloth moves behind the harness in a stall and ahead on recovery', () => {
+  const { explorer, mix, tick } = listen();
+  explorer.glideView.elapsed = 20;
+  const p = explorer.pilot = pilot({ stall: 1, surge: -0.55 });
+  const wing = [];
+  mix.loop = (key, name, amount, rate, cutoff, direction) => {
+    if (key === 'wing') wing.push(direction);
+  };
+  tick();
+  Object.assign(p, { stall: 0, surge: 0.35 });
+  tick();
+  assert.ok(wing[0].front < -2 && wing[1].front > 1);
+  assert.ok(wing.every(point => point.up > 0 && point.right === 0));
+});
+
+test('loose cloth catches once as the stall clears, without replay on a new flight', () => {
+  const { explorer, tick, cues } = listen();
+  explorer.glideView.elapsed = 10;
+  const p = explorer.pilot = pilot();
+  const samples = (...values) => {
+    for (const stall of values) {
+      p.stall = stall;
+      tick();
+    }
+  };
+  samples(0, 0.1, 0, 0.6, 1, 0.7, 0.9);
+  assert.deepEqual(cues, ['ripstop']);
+  samples(0.3, 0.15, 0.25, 0.08, 0);
+  assert.deepEqual(cues.splice(0), ['ripstop', 'billow']);
+  samples(0.8, 0);
+  assert.deepEqual(cues.splice(0), ['ripstop', 'billow']);
+  samples(0.95);
+  explorer.pilot = pilot();
+  tick();
+  assert.deepEqual(cues, ['ripstop']);
+});
+
+function listenToFold() {
+  const { explorer, mix, tick } = listen();
+  explorer.glideView.elapsed = 20;
+  const p = explorer.pilot = pilot();
+  const cues = [], lines = new Map();
+  mix.shot = (name, amount, pan) => cues.push({ name, pan });
+  mix.loop = (key, name, amount) => lines.set(key, amount);
+  tick();
+  return { p, cues, lines, tick };
+}
+
+test('a tip tuck quietens its own lines and replaces the gust flutter with one panned rustle and snap', () => {
+  for (const side of [-1, 1]) {
+    const { p, cues, lines, tick } = listenToFold();
+    const fold = side < 0 ? 'leftFold' : 'rightFold';
+    p.lift = -2;
+    p[fold] = 0.05;
+    tick();
+    for (let i = 0; i < 18; i++) {
+      p[fold] = 0.85;
+      tick();
+    }
+    assert.ok(lines.get(2 * side) < 0.4 * lines.get(-2 * side));
+    assert.ok(lines.get(-2 * side) > 0.04);
+    p.lift = 0;
+    for (const opening of [0.36, 0.17, 0.08, 0.12, 0, 0]) {
+      p[fold] = opening;
+      tick();
+    }
+    assert.equal(lines.get(-2), lines.get(2));
+    assert.deepEqual(cues.map(cue => cue.name), ['ripstop', 'billow']);
+    assert.ok(cues.every(cue => cue.pan * side > 0.4));
+  }
+});
+
+test('a frontal collapse hushes both lines and reopens once in the centre', () => {
+  const { p, cues, lines, tick } = listenToFold();
+  const trim = lines.get(2);
+  p.lift = -3;
+  for (const frontFold of [0.08, 0.45, 0.97, 1, 0.9]) {
+    p.frontFold = frontFold;
+    tick();
+  }
+  assert.ok(lines.get(2) < trim * 0.2 && lines.get(-2) === lines.get(2));
+  for (const frontFold of [0.7, 0.25, 0.15, 0, 0, 0]) {
+    p.frontFold = frontFold;
+    tick();
+  }
+  assert.deepEqual(cues, [{ name: 'ripstop', pan: 0 }, { name: 'billow', pan: 0 }]);
+});
+
+test('a moving collapse snaps where the last cells reopen, even across a brief gap', () => {
+  for (const crossing of [[], [[0, 0, 0]], [[0.25, 0.7, 0], [0, 0.8, 0.2]]]) {
+    const { p, cues, tick } = listenToFold();
+    const open = [0, 0, 0];
+    for (const [leftFold, frontFold, rightFold] of [[0.9, 0, 0], ...crossing, [0, 0.1, 0.7], open, open, open]) {
+      Object.assign(p, { leftFold, frontFold, rightFold });
+      tick();
+    }
+    assert.deepEqual(cues.map(cue => cue.name), ['ripstop', 'billow']);
+    assert.ok(cues[0].pan < -0.4 && cues[1].pan > 0.4);
+  }
+});
+
+test('restoring sound with a folded tip skips the tuck and a new flight clears the snap', () => {
+  const { explorer, tick, cues } = listen();
+  explorer.glideView.elapsed = 15;
+  explorer.pilot = pilot({ leftFold: 0.8 });
+  tick();
+  explorer.pilot = pilot();
+  tick();
+  assert.deepEqual(cues, []);
+});
+
 test('an actual glide through a thermal flutters once on each edge, then a speed bar input loads the harness', () => {
   const { explorer, tick, cues } = listen();
   const wind = [0, 0];

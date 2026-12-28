@@ -5,10 +5,11 @@ import { gunzipSync } from 'node:zlib';
 import { decodeHeights, decodePlanes } from '../../internal/valley/web/js/decode.js';
 import { HeightGrid } from '../../internal/valley/web/js/dem.js';
 import { Ephemeris } from '../../internal/valley/web/js/ephemeris.js';
-import { LiftGuide } from '../../internal/valley/web/js/guidance.js';
+import { headingError, LiftGuide } from '../../internal/valley/web/js/guidance.js';
 import { PLACES, START } from '../../internal/valley/web/js/places.js';
 import { Explorer } from '../../internal/valley/web/js/explore.js';
 import { lift, Paraglider } from '../../internal/valley/web/js/paraglider.js';
+import { practiceWeather } from '../../internal/valley/web/js/weather.js';
 import { Thermals } from '../../internal/valley/web/js/thermals.js';
 
 const still = { wind: [0, 0], heap: 0, wet: 0, base: 1500 };
@@ -84,12 +85,14 @@ test('the descent from Mystic reaches the same valley floor at low frame rates',
     const options = { hz, air: { ...still, wind: [0, 5 / 3.6] } };
     // Fly out past the trees, bank right, then brake on the long final leg.
     fly(p, 15, options);
-    fly(p, 1.2, { ...options, turn: 0.94 });
-    // With a steeper deep-brake glide, delay braking to reach the same field.
-    fly(p, 136, options);
-    fly(p, 90, { ...options, bar: -1 });
+    fly(p, 1.2, { ...options, turn: 0.915 });
+    // Keep flying the final leg on deep brake. Holding full travel for
+    // the whole approach would stall the wing well short of the field.
+    fly(p, 48, options);
+    fly(p, 210, { ...options, bar: -0.8 });
     assert.equal(p.result, null);
-    fly(p, 30, { ...options, bar: -1 });
+    assert.equal(p.stall, 0);
+    fly(p, 30, { ...options, bar: -0.8 });
     assert.equal(p.result, 'landed');
     assert.ok(Math.hypot(p.x + 192, p.z + 3860) < 10);
     return p;
@@ -418,15 +421,274 @@ test('takeoff commits the same frame of steering and speed input as free flight'
   const p = pilot({ heading: Math.PI / 2 }, hill);
   p.startRun(7.5);
   p.inflation = 1;
-  p.speed = 7.5;
+  p.forwardSpeed = 7.5;
   const trial = pilot({ heading: Math.PI / 2, height: 0 }, hill);
   trial.departing = true;
-  trial.speed = p.speed;
+  trial.forwardSpeed = p.forwardSpeed;
   trial.fly(1 / 15, 0.6, -0.2, still);
   p.run(1 / 15, 0.6, still, -0.2);
   for (const key of ['x', 'z', 'y', 'speed', 'heading', 'bank', 'leftBrake', 'rightBrake']) {
     assert.equal(p[key], trial[key], key);
   }
+});
+
+test('a sustained two-handed pull stalls the canopy, then the pilot swings through recovery', () => {
+  for (const hz of [15, 30, 59.94, 120]) {
+    const p = pilot({ height: 300 });
+    fly(p, 0.8, { hz, bar: -1 });
+    assert.equal(p.stall, 0, 'a short flare should still fly');
+    fly(p, 1, { hz, bar: -1 });
+    assert.ok(p.stall > 0 && p.stall < 1, 'the wing softens progressively');
+    fly(p, 3, { hz, bar: -1 });
+    assert.ok(p.stall > 0.97 && p.speed < 2 && p.climb < -6 && p.climb > -11);
+    assert.ok(p.surge < -0.25, 'the canopy hangs behind the seat');
+    const y = p.y;
+    fly(p, 1.6, { hz });
+    assert.ok(p.surge > 0.1 && p.speed > 7 && p.y < y - 5, 'the dive costs altitude');
+    fly(p, 10, { hz });
+    assert.equal(p.stall, 0);
+    assert.ok(Math.abs(p.surge) < 0.02 && Math.abs(p.climb + 1.1) < 0.02);
+    assert.equal(p.result, null);
+  }
+});
+
+test('light braking, sustained deep drag and a hard turn each stay on the flying side of stall', () => {
+  for (const input of [{ bar: -0.2 }, { bar: -0.8 }, { turn: 1 }, { turn: -1, bar: -0.2 }]) {
+    const p = pilot({ height: 400 });
+    fly(p, 9, input);
+    assert.equal(p.stall, 0);
+  }
+});
+
+test('a stalled wing drifts with the airmass and cannot carve a tight turn', () => {
+  const p = pilot({ height: 300 });
+  const air = { ...still, wind: [4, 0] };
+  fly(p, 6, { air, bar: -1 });
+  const x = p.x;
+  fly(p, 2, { air, turn: 1, bar: -1 });
+  assert.ok(Math.abs(p.heading) < 0.1);
+  assert.ok(Math.abs(p.x - x - 8) < 0.2);
+  assert.ok(p.speed < 2 && p.stall > 0.97);
+});
+
+test('a sudden loss of support under one tip folds that side and turns the wing towards it', () => {
+  for (const hz of [15, 60, 120]) {
+    for (const side of [-1, 1]) {
+      const p = pilot({ height: 300 });
+      const air = { ...still, thermals: { lift: x => side * x > 2 ? -4 : 0 } };
+      fly(p, 1, { hz });
+      fly(p, 0.2, { hz, air });
+      const [fold, flying] = side < 0 ? [p.leftFold, p.rightFold] : [p.rightFold, p.leftFold];
+      assert.ok(fold > 0.65 && fold <= 1 && flying === 0);
+      assert.ok(p.bank * side > 0.2 && p.heading * side > 0.03);
+      assert.ok(p.climb < -3 && p.speed < 10);
+      assert.equal(p.leftBrake + p.rightBrake, 0);
+      fly(p, 5, { hz });
+      assert.equal(p.leftFold + p.rightFold, 0);
+      assert.ok(p.heading * side > 0.2 && Math.abs(p.bank) < 0.01);
+      assert.ok(Math.abs(p.speed - 10) < 0.02);
+    }
+  }
+});
+
+test('a weaker gust crossing the wing can fold the opposite tip before the first refills', () => {
+  const gust = (side, loss) => ({ ...still, thermals: { lift: x => side * x > 2 ? -loss : 0 } });
+  for (const hz of [10, 15, 60, 120]) {
+    for (const side of [-1, 1]) {
+      const p = pilot({ height: 300 });
+      fly(p, 1, { hz });
+      fly(p, 0.2, { hz, air: gust(side, 4.4) });
+      assert.ok(side * p.tipFold > 0.8);
+      fly(p, 0.2, { hz, air: gust(-side, 3.15) });
+      assert.ok(side * p.tipFold < -0.15 && side * p.bank < 0, 'the new loss reverses the roll');
+    }
+  }
+});
+
+test('speed bar makes the wing more sensitive to unloading, while steady shear stays flyable', () => {
+  const air = { ...still, thermals: { lift: x => x < -2 ? -2.3 : 0 } };
+  const encounter = (bar, initial) => {
+    const p = pilot({ height: 250 });
+    fly(p, 2, { bar, air: initial });
+    fly(p, 0.2, { bar, air });
+    return p.leftFold;
+  };
+  assert.ok(encounter(1, still) > encounter(0, still) + 0.3);
+  assert.equal(encounter(1, air), 0, 'a steady gradient at entry needs no collapse');
+  const p = pilot({ height: 300 });
+  fly(p, 8, { turn: 1, bar: 1, air: { ...still, wind: [9, 3] } });
+  assert.equal(p.leftFold + p.rightFold, 0, 'turning through a steady wind is not a gust');
+});
+
+test('a broad drop in airflow folds the nose, checks forward speed and costs height without a turn', () => {
+  for (const hz of [15, 30, 59.94, 120]) {
+    const p = pilot({ height: 300 });
+    fly(p, 2, { hz });
+    const y = p.y;
+    const air = { ...still, thermals: { lift: () => -6 } };
+    fly(p, 0.2, { hz, air });
+    assert.ok(p.frontFold > 0.7 && p.frontFold <= 1);
+    assert.equal(p.leftFold + p.rightFold, 0);
+    assert.ok(p.speed < 8 && p.climb < -6 && p.surge < 0);
+    fly(p, 0.5, { hz });
+    assert.ok(p.speed < 7 && p.surge < -0.1);
+    fly(p, 2, { hz });
+    assert.ok(p.surge > 0.04 && p.y < y - 6);
+    fly(p, 7, { hz });
+    assert.equal(p.frontFold, 0);
+    assert.equal(p.heading, 0);
+    assert.ok(Math.abs(p.speed - 10) < 0.01 && Math.abs(p.climb + 1.1) < 0.01);
+  }
+});
+
+test('a sharp lull folds an accelerated wing sooner, while smooth changes and first samples stay open', () => {
+  const encounter = (bar, gradual) => {
+    const p = pilot({ height: 300 });
+    const air = { ...still, wind: [0, 7] };
+    fly(p, 3, { air, bar });
+    assert.equal(p.frontFold, 0);
+    let peak = 0;
+    for (let i = 1; i <= 180; i++) {
+      p.fly(1 / 60, 0, bar, { ...still, wind: [0, gradual ? 7 - 7 * i / 180 : 0] });
+      peak = Math.max(peak, p.frontFold);
+    }
+    return peak;
+  };
+  assert.equal(encounter(0, false), 0);
+  assert.equal(encounter(1, true), 0);
+  assert.ok(encounter(1, false) > 0.65);
+});
+
+test('a gust crossing the span shares the fabric between tip, nose and stall', () => {
+  const p = pilot({ height: 300 });
+  fly(p, 2, { bar: 1 });
+  let tip = 0, front = 0;
+  for (let i = 0; i < 180; i++) {
+    const air = { ...still, thermals: { lift: x => i < 12 && x > -2 ? 0 : -5 } };
+    p.fly(1 / 60, 0, i < 30 ? 1 : -1, air);
+    assert.ok(p.leftFold + p.rightFold + p.frontFold + p.stall <= 1 + 1e-10);
+    tip = Math.max(tip, p.leftFold);
+    front = Math.max(front, p.frontFold);
+  }
+  assert.ok(tip > 0.75 && front > 0.5 && p.stall > 0.5);
+});
+
+test('the gusty practice routes fold different parts of the wing in the same moving wind', () => {
+  const { lat, lon } = JSON.parse(model('manifest.json')).origin;
+  const sky = new Ephemeris(lat, lon);
+  const weather = practiceWeather(sky, true);
+  assert.equal(Math.round(weather.speed * 3.6), 36);
+  assert.equal(Math.round(weather.gust * 3.6), 63);
+  const calm = practiceWeather(sky, false);
+  assert.equal(Math.round(calm.speed * 3.6), 5);
+  for (const hz of [10, 15, 30, 59.94, 120]) {
+    for (const [x, z, height, bearing, fold] of [
+      [-1915, -1265, 103, 166, 'leftFold'],
+      [-1953, -1283, 131, 132, 'frontFold'],
+    ]) {
+      const p = pilot({ x, z, height, heading: bearing * Math.PI / 180 }, dem);
+      const air = { ...weather, gusts: { x: 0, y: 0 } };
+      let peak = 0, other = 0;
+      for (let i = 0; i < 13 * hz; i++) {
+        const drift = (1.5 + air.speed) / (air.speed * hz);
+        air.gusts.x += air.wind[0] * drift;
+        air.gusts.y += air.wind[1] * drift;
+        const before = p.sink;
+        p.fly(1 / hz, 0, 0, air);
+        if (p[fold]) assert.ok((p.sink - before) * hz <= 9.81 + 1e-6, fold + ' exceeds free fall at ' + hz + ' Hz');
+        peak = Math.max(peak, p[fold]);
+        other = Math.max(other, p.leftFold + p.rightFold + p.frontFold - p[fold]);
+      }
+      assert.ok(peak > 0.55 && other < 0.1, fold + ' at ' + hz + ' Hz, peak ' + peak + ', other ' + other);
+      assert.ok(!p.result && p[fold] < 0.01, 'the wing reopens clear of the slope');
+    }
+  }
+});
+
+test('switching weather or resuming discards stale air samples without resetting the flight', () => {
+  const p = pilot({ height: 240 });
+  fly(p, 2, { air: { ...still, wind: [0, 9] }, bar: 1 });
+  const speed = p.speed;
+  p.resetAir();
+  p.fly(1 / 30, 0, 1, still);
+  assert.ok(Math.abs(p.speed - speed) < 0.05);
+  assert.equal(p.leftFold + p.rightFold + p.frontFold, 0);
+  assert.equal(p.result, null);
+});
+
+test('a collapse adds sink to an autonomous landing circuit until the wing refills', () => {
+  for (const hz of [15, 60, 120]) {
+    for (const lift of [x => x < -2 ? -4.4 : 0, () => -6]) {
+      const p = pilot({ height: 140 });
+      const approach = (seconds, air) => {
+        for (let i = 0; i < seconds * hz; i++) p.fly(1 / hz, 0, 0, air, 1.45);
+      };
+      approach(1, still);
+      assert.equal(p.climb, -1.45);
+      const y = p.y;
+      approach(0.4, { ...still, thermals: { lift } });
+      assert.ok(p.leftFold + p.frontFold > 0.6);
+      assert.ok(p.climb < -3 && p.climb >= -1.45 - 9.81 * 0.4);
+      assert.ok(y - p.y > 1, 'the approach loses height faster with a folded wing');
+      approach(5, still);
+      assert.equal(p.climb, -1.45);
+    }
+  }
+});
+
+test('a tip folded on the way to a landing field reopens during the autonomous circuit', () => {
+  const p = pilot({ height: 140 });
+  fly(p, 1);
+  fly(p, 0.2, { air: { ...still, thermals: { lift: x => x < -2 ? -4 : 0 } } });
+  assert.ok(p.leftFold > 0.6);
+  for (let i = 0; i < 150; i++) p.fly(1 / 30, 0, 0, still, 1.45);
+  assert.equal(p.leftFold, 0);
+  assert.ok(Math.abs(p.bank) < 0.01 && p.climb === -1.45);
+});
+
+test('losing support cannot accelerate a stall faster than free fall in still air', () => {
+  for (const hz of [15, 60, 120]) {
+    const p = pilot({ height: 100 });
+    fly(p, 1, { hz });
+    for (let i = 0; i < 3 * hz; i++) {
+      const before = p.climb;
+      p.fly(1 / hz, 0, -1, still);
+      assert.ok((before - p.climb) * hz <= 9.81 + 1e-6);
+    }
+  }
+});
+
+test('a stall drops sharply, then rocks through a nearly vertical descent in still air', () => {
+  for (const hz of [15, 60, 120]) {
+    const p = pilot({ height: 300 });
+    const hold = { hz, bar: -1 };
+    fly(p, 2, hold);
+    assert.ok(p.climb < -10 && p.climb > -12, 'short initial drop');
+    assert.ok(p.surge < -0.45, 'the canopy falls back on entry');
+    fly(p, 4, hold);
+    const { z, y } = p;
+    let aft = 0, forward = -1, swings = 0;
+    for (let i = 0; i < 9 * hz; i++) {
+      const rate = p.surgeRate;
+      p.fly(1 / hz, 0, -1, still);
+      if (rate < 0 && p.surgeRate >= 0) swings++;
+      aft = Math.min(aft, p.surge);
+      forward = Math.max(forward, p.surge);
+      assert.ok(p.speed >= 0 && p.speed < 0.6 && p.climb < -7 && p.climb > -9.5);
+    }
+    assert.ok(swings >= 3 && forward - aft > 0.35, 'the swing persists while held');
+    assert.ok(Math.abs((y - p.y) / 9 - 8.3) < 0.1);
+    assert.ok(p.z > z + 1 && p.z < z + 5, 'the wing drifts backwards through still air');
+    assert.equal(p.heading, 0);
+  }
+});
+
+test('crossing zero airspeed keeps steering and practice guidance finite', () => {
+  const p = pilot({ height: 300 });
+  p.forwardSpeed = 0;
+  assert.equal(headingError(p, 0, still.wind), 0);
+  p.turn(1 / 60, 0);
+  assert.ok(Number.isFinite(p.heading) && Number.isFinite(p.course));
 });
 
 test('the harness lags the canopy, swings through centre and damps at different frame rates', () => {

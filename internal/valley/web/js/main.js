@@ -5,7 +5,7 @@ import { TRIM } from './paraglider.js';
 import { LiftGuide } from './guidance.js';
 import { Soaring } from './soaring.js';
 import { Vario } from './vario.js';
-import { STALE, Weather } from './weather.js';
+import { practiceWeather, STALE, Weather } from './weather.js';
 import { Timeline } from './timeline.js';
 import { Labels } from './labels.js';
 import { Quality } from './quality.js';
@@ -189,18 +189,12 @@ async function boot() {
   for (const p of viewer.places) labels.put(p.n, { name: p.n, detail: p.k === 'peak' ? `${p.z} m` : '', x: p.x, z: -p.y, lift: p.k === 'village' ? 40 : 14, reach: reach[p.k] });
   for (const p of SUMMITS) labels.put(p.n, { name: p.n, detail: `${p.z} m`, x: p.x, z: -p.y, lift: 30, reach: 60000 });
 
-  // Sunny practice borrows the sky, leaving the visitor's time strip intact.
-  const afternoon = '2026-12-27T14:00:00+11:00';
-  const summer = Date.parse(afternoon);
-  const sunny = new Weather({
-    readings: [{ time: afternoon, temp: 24, dewpoint: 13, wind_speed: 5, wind_dir: 'N', rain_rate: 0 }],
-    past: [], hours: [{ time: afternoon, cloud_cover: 22 }], rain_rate: 0,
-  }).at(summer, viewer.sky.ephemeris.sun(summer).altitude);
-  sunny.practice = true;
-  let practice = false;
-  const setPractice = (on) => {
-    if (practice === on) return;
-    practice = on;
+  // Practice borrows the sky, leaving the visitor's time strip intact.
+  let practice = null;
+  const setPractice = (on, gusty = false) => {
+    if (Boolean(practice) === on) return;
+    practice = on ? practiceWeather(viewer.sky.ephemeris, gusty) : null;
+    soaring.resetAir();
     explorer.guide = on ? new LiftGuide() : null;
     $('follow-lift').hidden = true;
     press($('practice'), on);
@@ -212,7 +206,7 @@ async function boot() {
     $('play').hidden = $('clock').hidden = $('strip').parentElement.hidden = on;
     $('live').hidden = on || timeline.at == null;
     $('open-seasons').disabled = on || Boolean(preview.scene);
-    viewer.setSeason(on ? summer : timeline.date(timeline.time));
+    viewer.setSeason(practice?.time ?? timeline.date(timeline.time));
     viewer.post.reset = true;
   };
   $('practice').addEventListener('click', () => setPractice(!practice));
@@ -225,21 +219,29 @@ async function boot() {
   const guideLift = (p, guide) => {
     const { source, following, distance, error, circling } = guide;
     const button = $('follow-lift');
-    button.hidden = !source || p.running;
+    const folded = Math.max(p.frontFold, p.leftFold, p.rightFold);
+    const upset = p.stall > 0.15 || folded > 0.12;
+    button.hidden = !source || p.running || (upset && !following);
     press(button, following);
     say(button, following ? 'Take over' : 'Follow lift');
     const spiral = !following && p.spiral > 0.1;
+    const guiding = source && !p.running && !spiral && !upset;
     const arrow = $('lift-arrow');
-    arrow.toggleAttribute('hidden', !source || p.running || spiral);
+    arrow.toggleAttribute('hidden', !guiding);
     arrow.classList.toggle('circle', circling);
     arrow.style.transform = circling || !source ? '' : `rotate(${error}rad)`;
-    if (p.running || !source || spiral) {
-      say($('lift-detail'), 'Sunny practice');
+    if (!guiding) {
+      say($('lift-detail'), practice.name);
       if (p.running) {
         say($('lift-action'), p.result ? 'Wing settling' : 'Running downhill');
         return;
       }
       if (p.fallSpeed) return say($('lift-action'), 'Inflating');
+      if (p.stall > 0.15) return say($('lift-action'), explorer.controls().ahead < -0.8 ? 'Wing stalling' : 'Wing refilling');
+      if (folded > 0.12) {
+        const tip = p.leftFold > p.rightFold ? 'Left tip folded' : 'Right tip folded';
+        return say($('lift-action'), p.frontFold === folded ? 'Frontal collapse' : tip);
+      }
       say($('lift-action'), spiral ? 'Ease out of turn' : explorer.launch ? 'Launching' : 'No thermal in reach');
       return;
     }
@@ -259,10 +261,10 @@ async function boot() {
     if (preview.scene) return preview.state;
     const ms = timeline.time;
     const date = timeline.date(ms);
-    const state = practice ? sunny : weather.at(ms, viewer.sky.ephemeris.sun(date).altitude);
+    const state = practice ?? weather.at(ms, viewer.sky.ephemeris.sun(date).altitude);
     // The hourly forecast supplies rain but doesn't report thunder.
     state.storm = !practice && timeline.at == null && ms - weather.last < STALE && data?.condition?.base === 'storm';
-    viewer.time = practice ? summer : date;
+    viewer.time = practice?.time ?? date;
     viewer.pace = !practice && timeline.playing ? 40 : 1;
     viewer.setWeather(state);
     return state;
@@ -285,7 +287,7 @@ async function boot() {
     if (now) source = `Live from the station, ${ago < 1 ? 'just now' : `${ago} min ago`}`;
     else if ([temp, label, speed].every((v) => v == null)) source = live ? 'No live weather just now, so this is a fair day' : 'No weather on record for this time';
     else if (live) source = `Forecast. The station ${weather.last > 0 ? `went quiet at ${clock.format(weather.last)}` : 'has been quiet all day'}`;
-    if (practice) source = 'Sunny practice · 2 pm · Simulated weather';
+    if (practice) source = practice.name + ' · 2 pm · Simulated weather';
     else if (timeline.shift) source += `, under the Sun of ${season.about.split(',')[0]}`;
     say($('source').lastChild, source);
     $('source').classList.toggle('live', Boolean(now) && !timeline.shift);
@@ -496,7 +498,8 @@ async function boot() {
     url.searchParams.delete('paraglide');
     history.replaceState(null, '', url);
     explorer.startGlide();
-    if (params.get('paraglide') === 'practice') setPractice(true);
+    const flight = params.get('paraglide');
+    if (flight === 'practice' || flight === 'gusts') setPractice(true, flight === 'gusts');
   }
   let last = performance.now();
   let told = 0;
@@ -504,9 +507,15 @@ async function boot() {
     requestAnimationFrame(loop);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!preview.scene && !practice) timeline.tick(dt);
+    if (!preview.scene && !practice) {
+      // Check for a scrub before playback advances the clock. At 15 FPS
+      // a single ordinary frame plays through 96 seconds of weather.
+      if (Math.abs(timeline.date(timeline.time) - viewer.time) > MINUTE) soaring.resetAir();
+      timeline.tick(dt);
+    }
     const state = show();
     const paused = explorer.pilot && (document.hidden || document.querySelector('dialog[open]'));
+    if (paused) explorer.pilot.resetAir();
     const sun = viewer.sky.ephemeris.sun(viewer.time);
     viewer.thermals.update(dt, state, sun.dir, viewer.air, viewer.time);
     const air = { ...state, thermals: viewer.thermals, gusts: viewer.blow(dt) };

@@ -93,13 +93,17 @@ export class GlideView {
     }
     const x = p.x - dx * back + dz * offset;
     const z = p.z + dz * back + dx * offset;
-    const y = Math.max(p.y + target + back * (0.4 + 0.24 * dive), viewer.dem.at(x, z) + 3 * chase);
+    // Let the seat fall away from the chase camera on stall entry.
+    // In the harness, follow the same drop with the pilot's gaze.
+    const drop = calm ? 0 : p.stallDrop ?? 0;
+    const lag = 0.65 * drop * chase;
+    const y = Math.max(p.y + target + back * (0.4 + 0.24 * dive) + lag, viewer.dem.at(x, z) + 3 * chase);
     camera.position.set(x, y, z);
     // On a short portrait screen the time strip occupies the lower third.
     const room = camera.aspect < 1 ? 0.085 * smoothstep(730, 550, viewer.canvas.clientHeight) : 0;
     const pitch = back > 0.01 ? -Math.atan2(y - p.y - target, back) - room : -0.24;
     viewer.pitch = lerp(this.pitch, lerp(lerp(-0.24, -0.14, walking), pitch, chase), ease);
-    if (!calm) viewer.pitch += (this.firstPerson ? 0.55 : 0.12) * p.bodyPitch;
+    if (!calm) viewer.pitch += this.firstPerson ? 0.55 * p.bodyPitch - 0.065 * drop : 0.12 * p.bodyPitch;
     viewer.roll = this.firstPerson && !calm ? -0.62 * p.bodyRoll : 0;
     // The shader moves the wisps continuously between samples of the air.
     if (this.elapsed >= this.nextWisps) {
