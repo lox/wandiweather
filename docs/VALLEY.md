@@ -144,6 +144,10 @@ Under **Places → Secret place**, choose **Save this view** to remember one cam
 
 Open **? → Help & settings** for the controls for your current mode. Switching guide tabs leaves your movement mode unchanged. Choose **Graphics detail** below the guide, or leave it on **Auto**. The **About** tab lists the data sources.
 
+**Auto** starts at Medium and checks the average frame time every 20 frames. It steps down when the average exceeds 20 ms, counting up to 60 ms per frame so a single long pause has limited influence. After a sustained run below 18 ms it tries a higher setting. Repeated slowdowns at the same setting lengthen the wait before the next try.
+
+On large displays, Auto at Low and Medium also reduces the size of the images used for temporal antialiasing and bloom. It keeps at least a 1920×1080 pixel budget when the display has that many pixels, then sharpens and draws at the full display size. Manual settings keep full-size filtering.
+
 Press **F** to toggle the performance panel, or open `/valley?debug` to start with it visible. It averages FPS, time between frames and draw calls per frame over half a second, and resets when you switch tabs.
 
 [`contact.js`](../internal/valley/web/js/contact.js) estimates how much skylight nearby surfaces block and traces the first half metre towards the Sun. It uses the depth of visible objects, so objects outside the frame cannot contribute. The effect fades out between 40 and 80 metres. The existing air pass samples these shadows, applies them to surfaces before adding haze and fog, and leaves the final smoothing to temporal antialiasing.
@@ -168,7 +172,15 @@ Choose **Test weather** in the panel to jump to a viewpoint with simulated condi
 
 **Window** is the view in CSS pixels. **Render** is the scene in actual pixels, after applying the screen's pixel ratio (up to 2×) and the detail setting. At Full, a 1280×800 view on a 2× screen renders at 2560×1600.
 
-For repeatable comparisons, use the same view, time, window size and fixed detail level. At every level, individual trees fade into the continuous canopy between 3.9 and 4.8 km. Run `node --test tools/valley/*.test.mjs` with Node 22.7+ to check the renderer and performance counters without a GPU.
+For repeatable comparisons, use the same view, time, window size and fixed detail level. To check motion, start **Tour** after a fresh load and watch the eight-second descent to the Chinese Swing Bridge. Compare the first approach with a later one to catch shaders that only compile on the first visit. Repeat with Auto and watch **Render** to see when it changes detail.
+
+At every level, individual trees fade into the continuous canopy between 3.9 and 4.8 km. The viewer skips a group of distant trees only when the terrain hides the entire group, including the tallest crown and its motion in the wind. Hidden trees can still cast shadows. Nearby branches draw once, between the depth and colour passes for leaves.
+
+To compare fixed High, keep both the window size and screen pixel ratio constant. A 1554×1023 window at 2× draws the scene at 2642×1739 and resolves it at 3108×2046 throughout the Tour. Check the approach to the bridge, the nine seconds from the bridge to Wandi Pub and the eleven seconds from the pub to the orchards separately. Run `node --test tools/valley/*.test.mjs` with Node 22.7+ to check the renderer and performance counters without a GPU.
+
+For a repeatable GPU profile, use the **Clouds** test weather at 1 pm on 27 December and start each leg at the previous Tour stop. Warm up for twelve frames. Advance the Tour at 1/60 second per frame and alternate builds every twenty frames, reversing the order each time. Wait for GPU completion once per batch. This compares the same 540 and 660 camera positions even when one build is slower. Measure live FPS separately with animation frame timestamps and check how busy the GPU is between runs.
+
+At the bridge, profile nearby trees and contact shadows. Over open ground, check terrain shading and the atmosphere separately. The ground shader skips the outer maps where the fine survey has full weight. Dry daylight also skips puddles and lamps. A one-bit land cover map lets the viewer skip whole strips of ferns and fallen wood where the shader would reject every plant. The margins account for how the shader scatters plants across cell boundaries.
 
 On a clear day, start at `/valley#3800,-6700,2600,245,-54` and climb to 3400 m above ground. The forest below should stay continuous as the last individual trees fade. Both use the distance to the slope where the trees grow. When a pixel spans 9 m or more, the shader uses the average crown height from the terrain vertices. Try the climb at Low and Full to check the transition at different resolutions.
 

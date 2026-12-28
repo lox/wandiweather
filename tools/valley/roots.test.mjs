@@ -52,6 +52,17 @@ function creek() {
   return water;
 }
 
+test('changing the water at the same bank invalidates cached roots', () => {
+  const roots = grove([gum]);
+  roots.select(bank, creek());
+  assert.ok(roots.bank.segments.length > 0);
+  roots.select(bank, dry);
+  assert.deepEqual(roots.bank.segments, []);
+  const fresh = grove([gum]);
+  fresh.select(bank, dry);
+  assert.deepEqual(limbs(roots), limbs(fresh));
+});
+
 test('only the exposed wood across water interrupts the flow, alongside existing timber', () => {
   const water = creek();
   const roots = grove([gum]);

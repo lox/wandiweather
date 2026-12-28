@@ -84,7 +84,7 @@ function stem(path, tree, bark, fade, instances, segments) {
   }
 }
 
-function grow(tree, shape, floor, stamp, instances, segments, eyeDistance) {
+function grow(tree, shape, floor, eyeDistance) {
   const { x, z, height, wide } = tree;
   const scale = height / shape.height;
   const radius = shape.trunk * scale ** 1.1 * (wide / scale) ** 0.35;
@@ -93,6 +93,8 @@ function grow(tree, shape, floor, stamp, instances, segments, eyeDistance) {
   const { edge } = floor(x, z);
   const fade = edge < LENGTH ? CREEKSIDE : INLAND;
   if (eyeDistance >= fade[1] + MARGIN) return;
+  const instances = [], segments = [], stamps = [];
+  const stamp = (x, z, radius, channel, strength) => stamps.push(x, z, radius, channel, strength);
   const rnd = random(Math.round(x * 3) * 73856093 ^ Math.round(z * 3) * 19349663);
   const bank = edge < 3.2;
   const count = 4 + Math.floor(3 * rnd());
@@ -147,6 +149,7 @@ function grow(tree, shape, floor, stamp, instances, segments, eyeDistance) {
       branch({ ...p, r: size }, Math.atan2(q.z - p.z, q.x - p.x) + turn, length * (0.26 + rnd() * 0.31), size, false);
     }
   }
+  return { instances: new Float32Array(instances), segments, stamps, reach: fade[1] + MARGIN };
 }
 
 const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${CAST_GLSL}${PAINT_GLSL}${TREETOP_GLSL}
@@ -214,21 +217,25 @@ void main() {
   o = lightSurface(bark * (1.0 - 0.56 * wet), n, normalize(eye), sun, ao, 0.0, wet * 0.62, bounce, vec3(0.0));
 }`;
 
-function upload(geometry, instances) {
-  geometry.instanceCount = instances.length / STRIDE;
-  if (!instances.length) return;
+function upload(geometry, roots, size) {
+  geometry.instanceCount = size / STRIDE;
+  if (!size) return;
   let buffer = geometry.attributes.start?.data;
-  if (!buffer || buffer.array.length < instances.length) {
+  if (!buffer || buffer.array.length < size) {
     if (buffer) geometry.dispose();
-    buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(instances.length * 2), STRIDE).setUsage(THREE.DynamicDrawUsage);
+    buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(size * 2), STRIDE).setUsage(THREE.DynamicDrawUsage);
     for (const [i, name] of ['start', 'end', 'axisA', 'axisB', 'wood'].entries()) {
       geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, 4, 4 * i));
     }
     geometry.setAttribute('fade', new THREE.InterleavedBufferAttribute(buffer, 2, 20));
   }
-  buffer.array.set(instances);
+  let at = 0;
+  for (const { instances } of roots) {
+    buffer.array.set(instances, at);
+    at += instances.length;
+  }
   buffer.clearUpdateRanges();
-  buffer.addUpdateRange(0, instances.length);
+  buffer.addUpdateRange(0, size);
   buffer.needsUpdate = true;
 }
 
@@ -270,13 +277,16 @@ export class Roots {
   }
 
   select(bank, water) {
-    if (this.eye === bank) return false;
+    if (this.eye === bank && this.water === water) return false;
     this.eye = bank;
     this.bank = bank;
     const { uRootGrid, uRoots } = this.shared;
     const was = this.mesh.visible;
     this.mesh.visible = false;
     uRootGrid.value.z = 0;
+    const previous = this.water === water ? this.cache : null;
+    this.water = water;
+    this.cache = new Map();
     if (!bank) return was;
 
     const x = Math.round(bank.x), z = Math.round(bank.z);
@@ -296,15 +306,32 @@ export class Roots {
     };
     const reaches = nearby(water, x, z);
     const floor = floorAt(this.dem, water, reaches);
-    const instances = [], segments = [];
+    const roots = [], segments = [];
+    let size = 0;
     const range = reaches.length ? RANGE : INLAND[1] + MARGIN;
     this.trees.around(bank.x, bank.z, range, tree => {
       if (!GUMS.has(tree.form)) return;
       const distance = Math.hypot(tree.x - bank.x, tree.z - bank.z);
-      if (distance < range) grow(tree, this.trees.shapes[tree.shape], floor, stamp, instances, segments, distance);
+      if (distance >= range) return;
+      // Reuse the previous patch's roots only when the same surveyed
+      // reaches can shape them. Allow LENGTH for the root and LENGTH
+      // for nearLine's search beyond the water's edge.
+      let key = [tree.x, tree.y, tree.z, tree.height, tree.wide, tree.shape, tree.turn, tree.hash].join(',');
+      for (const { i, u, v, length } of reaches) {
+        const half = water.data[water.index[i] * 7 + 5];
+        if (Math.max(Math.abs(tree.x - u), Math.abs(tree.z - v)) < 2 * LENGTH + half + length) key += ',' + i;
+      }
+      const root = previous?.get(key) ?? grow(tree, this.trees.shapes[tree.shape], floor, distance);
+      if (!root || distance >= root.reach) return;
+      this.cache.set(key, root);
+      const s = root.stamps;
+      for (let i = 0; i < s.length; i += 5) stamp(s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4]);
+      roots.push(root);
+      size += root.instances.length;
+      segments.push(...root.segments);
     });
-    upload(this.mesh.geometry, instances);
-    this.mesh.visible = instances.length > 0;
+    upload(this.mesh.geometry, roots, size);
+    this.mesh.visible = size > 0;
     if (this.mesh.visible) {
       uRootGrid.value.set(x, z, 1 / SPAN);
       uRoots.value.needsUpdate = true;

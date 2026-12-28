@@ -532,7 +532,9 @@ export class Explorer extends EventTarget {
     const { viewer, route: r } = this;
     r.passed = Math.min(r.time, r.passed + dt);
     const t = r.passed / r.time;
-    const s = t * t * t * (t * (6 * t - 15) + 10);
+    // Rounding near arrival can push the easing curve just past 1. The
+    // fractional power of a negative sine would then poison camera height.
+    const s = clamp(t * t * t * (t * (6 * t - 15) + 10));
     viewer.camera.position.set(lerp(r.from.x, r.to[0], s), lerp(r.from.y, r.to[1], smoothstep(0, 1, s)) + r.arc * Math.sin(Math.PI * s) ** 0.8, lerp(r.from.z, r.to[2], s));
     // On a long leg, look where it is going before turning to the view.
     let { yaw, pitch } = r;

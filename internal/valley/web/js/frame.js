@@ -3,6 +3,7 @@
 import { THREE, uniform, vec2, vec3, vec4 } from './gpu.js';
 
 const LAMPS = 24;
+export const LAMP_THRESHOLD = 0.002;
 
 export const frame = {
   uViewProj: uniform(new THREE.Matrix4()), // camera-relative world to clip, jittered
@@ -108,7 +109,7 @@ uniform vec4 uLamps[${LAMPS}]; uniform float uNightLights;
 // Solid.lamplight does the same for what is built there.
 vec3 lampLight(vec3 at, vec3 n) {
   float light = 0.0;
-  if (uNightLights > 0.002) for (int i = 0; i < ${LAMPS}; i++) {
+  if (uNightLights > ${LAMP_THRESHOLD}) for (int i = 0; i < ${LAMPS}; i++) {
     vec3 d = uLamps[i].xyz - at;
     float far = dot(d, d);
     light += uLamps[i].w * max(0.0, 0.1 + 0.9 * dot(d, n) / sqrt(far + 1e-4)) / (far + 0.4);
