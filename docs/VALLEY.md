@@ -1,6 +1,6 @@
 # The 3D valley
 
-`/valley` draws Wandiligong as it is now: walk it, fly it, or drag the time strip from a day ago to two days ahead. Go serves the page and its data from one binary, with no JavaScript build step.
+`/valley` draws Wandiligong as it is now: walk, fly, glide or drag the time strip from a day ago to two days ahead. Go serves the page and its data from one binary, with no JavaScript build step.
 
 ## What is surveyed and what is guessed
 
@@ -56,6 +56,40 @@ The weather sets cloud amount, height and drift. [`air.js`](../internal/valley/w
 
 Fog pools over the valley floor. Where the creek bed holds water, a thinner layer of mist rises and drifts with the wind. Its strength follows the same calm, damp conditions as valley fog. The exact banks of mist and gaps in the clouds are simulated. Shafts of light follow the shadows of clouds, ridges and nearby trees.
 
+## Gliding
+
+Choose **Glide** beside **Walk** and **Fly**. The wing opens where you are, facing the same way. On foot or among trees, you rise to 45 m above the ground or higher to clear the canopy. In open air, you keep your altitude. For a view towards Bright, choose **Places → Mystic launch** first.
+
+| Control | Action |
+|---|---|
+| A and D, left and right arrows, or drag sideways | Bank into a turn. Release to level out. |
+| W, up arrow or drag up | Use the speed bar. |
+| S, down arrow or drag down | Brake. Holding the brakes steepens the descent. |
+| Camera button or V | Switch between chase and pilot views. |
+| Speaker button | Toggle the audio variometer. |
+| Fly or Esc | Hover at the pilot’s position. |
+| Walk | Descend to the ground below the pilot. |
+
+Touch down to keep walking where you landed. Beyond the detailed walking map you return to **Fly**. Saved views open hovering. The old `/valley?paraglide` shortcut opens a wing at the starting view.
+
+Wind and sunlight follow the valley’s time strip. **Sunny practice** temporarily sets a sunny summer afternoon with a light northerly. Choose **Valley weather** or leave Glide to return to the previous time and season.
+
+To try a short approach near Mystic, open `/valley?paraglide=practice#-1456,2640,160,325,-7`. In practice, the orange arrow gives the heading to a nearby thermal, allowing for drift. Let go of W and S. At **Circle right**, hold D or drag partway right. The practice strip shows how much height you’ve gained since entering the turn.
+
+**Follow lift** lets you watch the approach and circle. The [practice guide](../internal/valley/web/js/guidance.js) steers using the same wind and flight physics you do. Steer, brake, use the speed bar or select **Take over** to resume manual flight. The guide lets go if the climb fades. If there’s no thermal in reach, try starting higher.
+
+The white wind arrow points downwind relative to the pilot. The wing glides at 36 km/h with the controls released. Wind blowing uphill gives ridge lift. In dry sunshine look for other wings or eagles circling in rising air. The climb reading turns green when you gain height. The variometer beeps faster and higher in stronger climbs, stays quiet in a normal glide and gives a lower tone in strong sink.
+
+In either Glide camera, aim between the rising orange arcs. They wrap around the thermal’s core and fade as you enter it. Circle when the climb reading turns green. Low amber wisps mark ridge lift along windward slopes. Walk and Fly hide both kinds of markings. The best hillside changes as the Sun crosses the valley. Passing cloud shadows weaken a climb gradually. The higher you climb, the farther downwind you’ll find the centre of the rising air.
+
+[`thermals.js`](../internal/valley/web/js/thermals.js) samples terrain, land cover and canopy across the detailed valley. It checks which slopes receive direct sunlight, including shade cast by nearby ridges, and samples the same moving cloud shadows you see on the ground. Warm patches compete to feed a column. Wet ground and strong winds weaken it, and lift fades near cloud base. [`paraglider.js`](../internal/valley/web/js/paraglider.js) adds ridge lift.
+
+In Walk, Fly and Glide, [eagles](../internal/valley/web/js/eagles.js) patrol the ridges and creek and circle in lift. Look for [other pilots](../internal/valley/web/js/soaring.js) leaving Mystic, gliding over the spur or turning above a field before landing. The model has four landing fields, including the paddock by the windsock. On a dry overcast day you may see a single pilot and a few eagles. Sunshine and light winds bring out more of both. Birds can still be out when gusts or low cloud keep pilots on the ground.
+
+The three windsocks on Mystic and the one at the landing paddock point downwind. They share the valley’s wind direction, with gust strength varying across the terrain. The position of the landing windsock is approximate.
+
+The wind aloft, birds, pilots and lift are simulated. The model cannot assess real flying conditions.
+
 ## Rebuilding the model
 
 `tools/valley` downloads the sources, puts them in one metre grid around 36.78°S 146.98°E (GDA2020 / MGA zone 55) and writes `internal/valley/web/model`. Never edit those files by hand. A rebuild from cached downloads takes four minutes and gives identical files.
@@ -73,13 +107,13 @@ Run one build at a time: the steps share `manifest.json`. Downloads and slow ste
 
 `mise run dev` serves the page and rebuilds when a script changes; reload to see it. Browsers and Cloudflare keep every file for good, because its address holds a hash of its contents. The scripts share one hash and each file of the model has its own, so a release that changes a script sends nobody the model again. [`valley.go`](../internal/valley/valley.go) writes the addresses into the page. Scripts find a model file through `manifest.files`, by its name in `web/model`.
 
-The page needs WebGL2 with float render targets, and a real GPU. It picks its own detail level and keeps adjusting, and touch screens get smaller textures. The address keeps your place: `#east,north,height,bearing,tilt`. Add `?still` to stop the frame loop for screenshots; `window.valley` is the viewer.
+The page needs WebGL2 with float render targets, and a real GPU. It picks its own detail level and keeps adjusting, and touch screens get smaller textures. The address keeps your place in the form `#east,north,height,bearing,tilt`. At 4 m or lower, links start on foot unless they end in `,fly`. Glide and Fly add this suffix automatically at low altitude so you reopen the view hovering. Add `?still` to stop the frame loop for screenshots. The viewer is available as `window.valley`.
 
 Under **Places → Secret place**, choose **Save this view** to remember one camera position, direction and walking or flying mode. **Visit** returns to it in the current weather. The bookmark stays in this browser for this site, including the port. If two tabs try to change it at once, the first save wins and the other tab shows the updated bookmark. Clearing site data removes it. The address still includes the current viewpoint, so take care when sharing a link.
 
-Press **F** to toggle the performance panel, or open `/valley?debug` to start with it visible. It averages FPS, time between frames and draw calls per frame over half a second, and resets when you switch tabs.
+Open **? → Help & settings** for the controls for your current mode. Switching guide tabs leaves your movement mode unchanged. Choose **Graphics detail** below the guide, or leave it on **Auto**. The **About** tab lists the data sources.
 
-Use **AO + shadows** to compare ambient occlusion and short contact shadows from the same spot. Try the benches and posts at `/valley?debug#253,187,1.7,272,-8`. Each switch restarts the counters. Closing the panel restores both effects.
+Press **F** to toggle the performance panel, or open `/valley?debug` to start with it visible. It averages FPS, time between frames and draw calls per frame over half a second, and resets when you switch tabs.
 
 [`contact.js`](../internal/valley/web/js/contact.js) estimates how much skylight nearby surfaces block and traces the first half metre towards the Sun. It uses the depth of visible objects, so objects outside the frame cannot contribute. The effect fades out between 40 and 80 metres. The existing air pass samples these shadows, applies them to surfaces before adding haze and fog, and leaves the final smoothing to temporal antialiasing.
 
