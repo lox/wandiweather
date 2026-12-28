@@ -201,17 +201,32 @@ test('a narrow viewport submits less grass and widening it restores the original
   assert.equal(count(1536), wide);
 });
 
-test('walking resolves a quarter-metre shore while a high flyover skips that detail', () => {
+test('only a nearby creek needs quarter-metre terrain, with stitched edges on dry ground', () => {
   const terrain = Object.create(Terrain.prototype);
   terrain.heightRange = () => [0, 1];
   terrain.mesh({}, 32);
-  const grid = (y) => {
-    const count = terrain.select({ x: 1, y, z: 1 }, y, { intersectsBox: () => true });
+  const grid = (x, y) => {
+    const count = terrain.select({ x, y, z: 1 }, y, { intersectsBox: () => true });
     assert.ok(count < terrain.nodes.count, 'no patches lost to the instance limit');
     return Math.min(...terrain.nodes.array.slice(0, count * 4).filter((_, i) => i % 4 === 2)) / 32;
   };
-  assert.ok(grid(2) <= 0.25);
-  assert.ok(grid(100) >= 1);
+  assert.equal(grid(1, 2), 1, 'dry ground keeps its metre grid');
+  const data = [];
+  for (const z of [-12, 12]) for (const s of [1, -1]) data.push(8 + s * 3, 0, z, s * 3, 0, 2.2, 1);
+  for (const [x, z] of [[510, 0], [514, 0], [512, 4]]) data.push(x, 0, z, 0, 0, 1, -1);
+  terrain.setCreeks({ data, index: [0, 1, 2, 1, 3, 2, 4, 5, 6] });
+  assert.equal(grid(512, 2), 1, 'a pond has no ragged creek shore');
+  assert.ok(grid(1, 100) >= 1, 'a high flyover skips the extra detail');
+  assert.equal(grid(1, 2), 0.25);
+  const at = (x, z) => {
+    for (let i = 0; i < terrain.object.geometry.instanceCount; i++) {
+      if (terrain.nodes.getX(i) === x && terrain.nodes.getY(i) === z) return [terrain.nodes.getZ(i), terrain.stitch.getX(i)];
+    }
+    assert.fail(`no patch at ${x}, ${z}`);
+  };
+  assert.equal(at(-16, 0)[0], 16, 'leave one intermediate level between the bank and dry ground');
+  assert.deepEqual(at(0, 0), [8, 0], 'snap the west edge where the metre spacing doubles');
+  assert.equal(at(-64, 0)[0], 32, 'dry patches stay coarse in the same view');
 });
 
 test('water can reveal the real bed and submerged rocks in both depth conventions', () => {

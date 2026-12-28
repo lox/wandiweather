@@ -9,6 +9,26 @@ const REACH = 124; // metres from the eye before 32 m patches give way
 const DEPTH = 13; // 32 m << 13 covers the far elevation grid
 const MIN_LEVEL = -2; // 8 m patches underfoot
 const STRIDE = 2 ** (DEPTH - MIN_LEVEL); // patches per axis at the finest level
+const patchKey = (x, z, size) => Math.floor(x / size) * STRIDE + Math.floor(z / size);
+
+// Mark the patches touched by each creek quad, including the gravel
+// beyond the water. A further 16 m at the coarser level keeps an 8 m
+// patch from meeting a 32 m one, even where a bend just clips a corner.
+function creekPatches({ data, index }, size, pad) {
+  const patches = new Set();
+  for (let i = 0; i < index.length; i += 6) {
+    const a = index[i] * 7, b = index[i + 2] * 7;
+    if (data[a + 6] < 0) break; // ponds follow the creeks
+    const x0 = Math.min(data[a], data[a + 7], data[b], data[b + 7]) - pad;
+    const x1 = Math.max(data[a], data[a + 7], data[b], data[b + 7]) + pad;
+    const z0 = Math.min(data[a + 2], data[a + 9], data[b + 2], data[b + 9]) - pad;
+    const z1 = Math.max(data[a + 2], data[a + 9], data[b + 2], data[b + 9]) + pad;
+    for (let x = Math.floor(x0 / size); x <= Math.floor(x1 / size); x++) {
+      for (let z = Math.floor(z0 / size); z <= Math.floor(z1 / size); z++) patches.add(x * STRIDE + z);
+    }
+  }
+  return patches;
+}
 
 export class Terrain {
   constructor(renderer, dem, half) {
@@ -69,10 +89,17 @@ void main() {
     this.nodes = new THREE.InstancedBufferAttribute(new Float32Array(4 * 2048), 4);
     this.nodes.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('node', this.nodes);
+    this.stitch = new THREE.InstancedBufferAttribute(new Int8Array(2 * this.nodes.count), 2);
+    this.stitch.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('stitch', this.stitch);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
     this.object = mesh;
     return mesh;
+  }
+
+  setCreeks(water) {
+    this.creeks = { 16: creekPatches(water, 16, 4), 32: creekPatches(water, 32, 4 + 16) };
   }
 
   // Lowest and highest ground in a patch, with room for trees above.
@@ -117,20 +144,33 @@ void main() {
       const finer = REACH * 2 ** (level - 1);
       // Split the last metre cells twice more underfoot so the mesh
       // follows narrow gravel shelves and the water cuts a ragged shore.
-      if (level > MIN_LEVEL && near2 < finer * finer) {
+      if (level > MIN_LEVEL && near2 < finer * finer && (level > 0 || this.creeks?.[size].has(patchKey(x, z, size)))) {
         const half = size / 2;
         // Nearest first, so the depth test rejects hidden ground early.
         const right = eye.x > x + half ? 1 : 0;
         const down = eye.z > z + half ? 1 : 0;
         for (const [i, j] of [[right, down], [1 - right, down], [right, 1 - down], [1 - right, 1 - down]]) visit(x + i * half, z + j * half, half, level - 1);
       } else if (count < 2048) {
+        // Distance already morphs the outer edge of each level. At a dry
+        // boundary the adjacent parent never splits, even underfoot.
+        let sx = -1, sz = -1;
+        if (level < 0) {
+          const parent = size * 2, neighbours = this.creeks[parent];
+          if (!neighbours.has(patchKey(x - size, z, parent))) sx = 0;
+          else if (!neighbours.has(patchKey(x + size, z, parent))) sx = 1;
+          if (!neighbours.has(patchKey(x, z - size, parent))) sz = 0;
+          else if (!neighbours.has(patchKey(x, z + size, parent))) sz = 1;
+        }
+        this.stitch.setXY(count, sx, sz);
         out.set([x, z, size, REACH * 2 ** level], 4 * count++);
       }
     };
     visit(-131072, -131072, 262144, DEPTH);
-    this.nodes.clearUpdateRanges();
-    this.nodes.addUpdateRange(0, 4 * count);
-    this.nodes.needsUpdate = true;
+    for (const attribute of [this.nodes, this.stitch]) {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, attribute.itemSize * count);
+      attribute.needsUpdate = true;
+    }
     this.object.geometry.instanceCount = count;
     return count;
   }
@@ -142,11 +182,14 @@ void main() {
 export const PATCH_GLSL = /* glsl */ `
 in vec3 position;
 in vec4 node; // x, z, size, reach
+in vec2 stitch; // edge to join to the coarser grid per axis: 0, 1 or neither (-1)
 uniform float uClearance;
 float eyeDistance(vec2 xz) { return length(vec3(xz - uCamera.xz, uClearance)); }
 vec2 patchVertex(float patchCells) {
   vec2 g = position.xy * patchCells;
-  g -= fract(g * 0.5) * 2.0 * smoothstep(0.87, 1.0, eyeDistance(node.xy + position.xy * node.z) / node.w);
+  float morph = smoothstep(0.87, 1.0, eyeDistance(node.xy + position.xy * node.z) / node.w);
+  if (position.x == stitch.x || position.y == stitch.y) morph = 1.0;
+  g -= fract(g * 0.5) * 2.0 * morph;
   return node.xy + g * node.z / patchCells;
 }
 `;

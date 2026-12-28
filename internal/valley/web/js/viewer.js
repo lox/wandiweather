@@ -135,6 +135,7 @@ export class Viewer {
     const { uCanopy, uGroundA, uGroundMean, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
     this.built = new Built(structures, signs, { ...shared, uCanopy, uGroundA, uGroundMean, uGroundMap });
     this.current = new Current(structures.water, structures.tiles);
+    this.terrain.setCreeks(structures.water);
     this.water = waterMesh(structures.water, {
       ...shared, ...this.terrain.demUniforms, ...this.current.shared, uCanopy, uGroundA, uGroundMean, uPaintWindow, uPaintShape,
       uSkyView: this.sky.uniforms.uSkyView, uRain: this.rain.amount,
