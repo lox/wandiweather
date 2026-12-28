@@ -51,7 +51,7 @@ steps:
       automatic: false
       manual:
         allowed: false
-        reason: "The candidate may already be live. Publish a new main build instead."
+        reason: "The candidate may already be live. Push a new commit to main instead."
     concurrency: 1
     concurrency_group: wandiweather-ovh
     timeout_in_minutes: 25
