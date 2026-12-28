@@ -4,6 +4,7 @@
 import { THREE, HEADER, arrayTexture, loadArray, target, unbounded, uniform, vec2, vec3, vec4 } from './gpu.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, frame, pick } from './frame.js';
 import { CLUSTER, PACK, WOOD } from './forest.js';
+import { BOUNCE_LIGHT_GLSL, BOUNCE_MAP_GLSL } from './bounce.js';
 import { CANOPY_SUN_GLSL, TREETOP_GLSL } from './ground.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 
@@ -18,14 +19,14 @@ const FOLIAGE = [
   { leaf: [0.082, 0.088, 0.048], seen: [0.0307, 0.0310, 0.0131], gloss: 0.55, thin: 0.28 }, // dry gum
   { leaf: [0.067, 0.079, 0.042], seen: [0.0270, 0.0281, 0.0112], gloss: 0.65, thin: 0.28 }, // tall gum
   { leaf: [0.076, 0.087, 0.047], seen: [0.0340, 0.0328, 0.0129], gloss: 0.6, thin: 0.3 }, // open gum
-  { leaf: [0.043, 0.061, 0.026], seen: [0.0240, 0.0255, 0.0097], gloss: 0.25, thin: 0.2 }, // pine
+  { leaf: [0.040, 0.057, 0.027], seen: [0.0240, 0.0255, 0.0097], gloss: 0.25, thin: 0.2 }, // pine
   { leaf: [0.062, 0.094, 0.030], seen: [0.0360, 0.0360, 0.0125], gloss: 0.35, thin: 0.6 }, // broadleaf
   { leaf: [0.076, 0.110, 0.036], seen: [0.0360, 0.0360, 0.0125], gloss: 0.4, thin: 0.6 }, // poplar
   { leaf: [0.044, 0.060, 0.028], seen: [0.0600, 0.0550, 0.0280], gloss: 0.15, thin: 0.15 }, // cypress
   { leaf: [0.074, 0.092, 0.042], seen: [0.0455, 0.0440, 0.0200], gloss: 0.3, thin: 0.5 }, // shrub
   { leaf: [0.064, 0.092, 0.033], seen: [0.0580, 0.0565, 0.0240], gloss: 0.35, thin: 0.55 }, // apple
   { leaf: [0.062, 0.096, 0.029], seen: [0.0550, 0.0530, 0.0220], gloss: 0.35, thin: 0.6 }, // nut
-  { leaf: [0.054, 0.076, 0.031], seen: [0.0300, 0.0310, 0.0120], gloss: 0.25, thin: 0.3 }, // young pine
+  { leaf: [0.051, 0.071, 0.033], seen: [0.0300, 0.0310, 0.0120], gloss: 0.25, thin: 0.3 }, // young pine
   { leaf: [0.082, 0.094, 0.048], seen: [0.0290, 0.0295, 0.0120], gloss: 0.6, thin: 0.35 }, // snow gum
   { leaf: [0.060, 0.076, 0.035], seen: [0.0340, 0.0328, 0.0129], gloss: 0.4, thin: 0.35 }, // wattle
 ];
@@ -42,9 +43,13 @@ vec3 leafColour(int form, vec2 xz, float h) {
   vec3 seen = textureLod(uAlbedo, (xz - vec2(-5120.0, -7680.0)) / vec2(10240.0, 17920.0), 1.0).rgb;
   // Mostly its brightness: soil between small trees would otherwise turn them brown.
   vec3 ratio = clamp(seen * seen * 0.5 / uSeen[form], 0.55, 1.8);
-  vec3 c = uLeafColour[form] * mix(vec3(1.0), mix(vec3(ratio.g), ratio, 0.35), form < 4 || form == 11 ? 0.6 : 0.2);
+  // Let the satellite set the tone of a whole stand. Separate neighbouring
+  // crowns with the same tree hash on both sides of the mesh transition.
+  bool pine = form == 3 || form == 10;
+  float stand = pine ? 0.75 : (form < 3 || form == 11 ? 0.6 : 0.2);
+  vec3 c = uLeafColour[form] * mix(vec3(1.0), mix(vec3(ratio.g), ratio, 0.35), stand);
   if (form == 12 && fract(h * 9.1) > 0.6) c = vec3(0.074, 0.092, 0.054); // silver wattle among the blackwoods
-  c *= 0.86 + 0.28 * fract(h * 7.31);
+  c *= 1.0 + (pine ? 0.62 : 0.40) * (fract(h * 19.7) - 0.5);
   c.r *= 0.93 + 0.14 * fract(h * 3.7);
   if (sheds(form)) {
     c *= mix(vec3(0.70, 0.76, 0.92), vec3(1.22, 1.10, 0.86), fract(h * 13.7)); // from oak and elm to lime and ash
@@ -57,15 +62,15 @@ vec3 leafColour(int form, vec2 xz, float h) {
 }
 `;
 
-export const LEAF_LIGHT_GLSL = /* glsl */ `
-vec3 lightLeaf(vec3 albedo, vec3 n, vec3 toEye, float sun, float ao, vec2 look) {
+export const LEAF_LIGHT_GLSL = /* glsl */ `${BOUNCE_MAP_GLSL}${BOUNCE_LIGHT_GLSL}
+vec3 lightLeaf(vec3 albedo, vec3 n, vec3 toEye, float sun, float ao, vec2 look, vec3 bounce) {
   float nl = dot(n, uSunDir);
   float front = clamp((nl + 0.1) / 1.1, 0.0, 1.0), back = clamp((0.1 - nl) / 1.1, 0.0, 1.0);
   float glow = pow(clamp(-dot(toEye, uSunDir), 0.0, 1.0), 4.0);
   // Light coming through a leaf is yellower and more saturated than light off it.
   vec3 through = pow(albedo, vec3(0.88)) * vec3(1.05, 1.15, 0.55) * look.y;
   vec3 L = uSunLight / PI * sun * (albedo * front + through * (back + 0.75 * glow));
-  L += (albedo * skyLight(normalize(n + vec3(0.0, 0.35, 0.0))) + through * skyLight(normalize(vec3(0.0, 0.35, 0.0) - n))) * ao;
+  L += (albedo * skyLight(normalize(n + vec3(0.0, 0.35, 0.0)), bounce) + through * skyLight(normalize(vec3(0.0, 0.35, 0.0) - n), bounce)) * ao;
   vec3 h = normalize(toEye + uSunDir);
   float nh = max(dot(n, h), 0.0), f = 0.04 + 0.96 * pow(1.0 - max(dot(h, toEye), 0.0), 5.0);
   L += uSunLight * sun * look.x * f * (pow(nh, 22.0) * 0.62) * max(nl, 0.0) * ao;
@@ -246,15 +251,16 @@ void main() {
     ao *= 0.6 + 0.4 * k.z;
     albedo *= 1.0 - 0.45 * uWet;
   }
-  float sun = ridgeSun(vWorld.xz, vLook.z * 0.5) * cloudSun(vWorld);
+  float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, vLook.z * 0.5) * cloud;
+  vec3 bounce = bounceChange(bounceAt(vWorld.xz), cloud, uWet);
   if (sun > 0.001) {
     // Some light finds its way through the crown above, as the sky's does.
     float near = nearSun(vWorld, n, eye, noise);
     sun *= vLeaf == 1 ? within * mix(0.5 * vNormal.w, 1.0, near) : near;
   }
-  if (vLeaf == 1) o = vec4(lightLeaf(albedo, n, toEye, sun, ao, vLook.xy * vec2(1.0 + uWet, 1.0)), 1.0);
+  if (vLeaf == 1) o = vec4(lightLeaf(albedo, n, toEye, sun, ao, vLook.xy * vec2(1.0 + uWet, 1.0), bounce), 1.0);
   else {
-    vec3 direct = uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun, sky = skyLight(n) * ao;
+    vec3 direct = uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun, sky = skyLight(n, bounce) * ao;
     o = contactLight(albedo * (direct + sky), albedo * sky, albedo * direct);
   }
 }`;
@@ -354,10 +360,11 @@ void main() {
   n = normalize(n.xzy);
   n.xz = spin(n.xz, vTree.y);
   vec3 toEye = normalize(uCamera - vWorld);
-  float sun = ridgeSun(vWorld.xz, vTree.w * 0.5) * cloudSun(vWorld);
+  float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, vTree.w * 0.5) * cloud;
+  vec3 bounce = bounceChange(bounceAt(vWorld.xz), cloud, uWet);
   if (sun > 0.001) sun *= eye < uNearReach ? min(nearSun(vWorld, n, eye, noise), mix(1.0, vShade.x, smoothstep(0.75, 1.0, eye / max(uNearReach, 1.0)))) : vShade.x;
   vec3 c = a.rgb * a.rgb;
-  vec3 L = b.a > 0.5 ? lightLeaf(c / 0.35 * vTone, n, toEye, sun, b.z, vLook * vec2(1.0 + uWet, 1.0)) : c * (1.0 - 0.45 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n) * b.z);
+  vec3 L = b.a > 0.5 ? lightLeaf(c / 0.35 * vTone, n, toEye, sun, b.z, vLook * vec2(1.0 + uWet, 1.0), bounce) : c * (1.0 - 0.45 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n, bounce) * b.z);
   o = vec4(L, 1.0);
 }`;
 
@@ -366,8 +373,9 @@ in vec3 position; in vec4 normal; in vec3 coord; in vec4 bend;
 uniform vec3 uRight, uUp, uBack; uniform vec4 uBox; // half width, half height, middle height, depth
 uniform vec4 uCell; // clip scale and offset
 uniform float uCover;
-${CARD_NUMBER_GLSL}out vec3 vNormal; out vec4 vCoord; flat out int vLeaf; out float vBare;
+${CARD_NUMBER_GLSL}out vec3 vNormal, vCrown; out vec4 vCoord; flat out int vLeaf; out float vBare;
 void main() {
+  vCrown = position / vec3(uBox.x, 2.0 * uBox.z, uBox.x);
   vec3 p = position - vec3(0.0, uBox.z, 0.0);
   vec2 q = vec2(dot(p, uRight), dot(p, uUp)) / uBox.xy;
   vNormal = normal.xyz; vCoord = vec4(coord, normal.w); vLeaf = bend.z > 0.5 ? 1 : 0;
@@ -377,7 +385,7 @@ void main() {
 }`;
 
 const BAKE_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${BARK_GLSL}
-in vec3 vNormal; in vec4 vCoord; flat in int vLeaf; in float vBare;
+in vec3 vNormal, vCrown; in vec4 vCoord; flat in int vLeaf; in float vBare;
 uniform sampler2DArray uLeafInk, uLeafTilt, uBarkA;
 uniform vec3 uLeafMean[20];
 layout(location = 0) out vec4 oA; layout(location = 1) out vec4 oB;
@@ -391,6 +399,16 @@ void main() {
     n = normalize(n + ((tilt.x - 0.5) * right + (tilt.y - 0.5) * up) * 0.7);
     c = pow(t.rgb, vec3(2.2)) / uLeafMean[int(vCoord.z + 0.5)] * 0.35;
     ao *= 0.3 + 0.7 * tilt.b; leaf = 1.0;
+    // The distant picture loses the gaps and self-shadow of a mesh. Bake
+    // the shelter of the crown into its existing maps. Tilt normals towards
+    // its outside so the bright side still follows the Sun.
+    vec3 outward = vec3(vCrown.x, (vCrown.y - 0.72) * 1.5, vCrown.z);
+    n = normalize(n + 0.72 * normalize(outward + 0.001));
+    float top = smoothstep(0.34, 0.99, vCrown.y);
+    float edge = smoothstep(0.23, 0.85, length(vCrown.xz));
+    float open = mix(top, edge, 0.25);
+    ao *= 0.48 + 0.61 * open;
+    c *= 0.53 + 0.71 * open;
   } else {
     c = barkColour(vCoord.xyz, pow(texture(uBarkA, vCoord.xyz).rgb, vec3(2.2)), 0.5);
     c = damagedBark(c, vBare);

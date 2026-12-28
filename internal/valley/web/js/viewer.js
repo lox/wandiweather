@@ -5,6 +5,7 @@ import { Dem, HeightGrid } from './dem.js';
 import { Ephemeris } from './ephemeris.js';
 import { frame } from './frame.js';
 import { Ground } from './ground.js';
+import { GroundLight } from './bounce.js';
 import { Terrain } from './terrain.js';
 import { Trees } from './trees.js';
 import { Air } from './air.js';
@@ -27,10 +28,9 @@ const BOUNCE = [0.085, 0.082, 0.045];
 // Light from a covered sky, brightest overhead. It puts 2.4435 on level ground.
 const VEILED = [1.1816, 1.1939, 0, 0, 0, 0, -0.1652, 0, -0.286];
 
-// Pixels across the pictures that take the most memory: the shadow map, the ground
-// and bark, a spray of leaves, and a far tree. Phones have less memory to share.
-const FULL = { shadow: 4096, ground: 768, bark: 512, leaves: 512, tree: 128 };
-const LIGHT = { shadow: 2048, ground: 512, bark: 256, leaves: 256, tree: 96 };
+// Texture widths in pixels. Phones have less memory to share.
+const FULL = { shadow: 4096, ground: 768, bark: 512, leaves: 512, tree: 128, bounce: 512 };
+const LIGHT = { shadow: 2048, ground: 512, bark: 256, leaves: 256, tree: 96, bounce: 256 };
 
 const halton = (i, b) => {
   let f = 1;
@@ -125,7 +125,8 @@ export class Viewer {
     this.ground.paint.add(await this.ask('ribbons'));
     const clouds = noClouds();
     this.air = new Air(this.renderer, { sky: this.sky, ridges: this.ridges, near: this.near, ground: this.ground, floor, shared: clouds });
-    const shared = { ...this.ridges.shared, ...this.near.shared, ...this.near.toLight, ...clouds };
+    this.bounce = new GroundLight(this.renderer, this.ground, this.ridges, this.pixels.bounce);
+    const shared = { ...this.ridges.shared, ...this.near.shared, ...this.near.toLight, ...clouds, ...this.bounce.shared };
     this.trees.materials({ ...shared, uAlbedo: this.ground.shared.uAlbedo, uCanopy: this.ground.shared.uCanopy, uNormalCore: this.ground.shared.uNormalCore, uShell: this.ground.shared.uShell });
     const { uCanopy, uGroundA, uGroundMean, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
     const { uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt } = this.trees.shared;
@@ -286,17 +287,25 @@ export class Viewer {
       sh[1].addScaledVector(sky.uniforms.uNightGlow.value, 1.535 * glow);
       this.cloudLight(sh, frame.uSunLight.value, Math.max(0, lit.dir[1]));
       this.fogLight(sh, frame.uSunLight.value, Math.max(0, lit.dir[1]));
+    } else {
+      // The first sky reading is asynchronous. Never bounce last frame's light again.
+      for (const coefficient of sh) coefficient.set(0, 0, 0);
     }
     // Light bounced up off the valley fills shade and the undersides of things.
     const down = Math.max(0, lit.dir[1]);
     const sun = frame.uSunLight.value;
+    const beam = down * this.air.cloud.uDirect.value;
     BOUNCE.forEach((albedo, c) => {
-      const sky_ = 0.886227 * sh[0].getComponent(c) + 1.023328 * sh[1].getComponent(c);
-      const up = (albedo * (sun.getComponent(c) * down + Math.max(0, sky_))) / Math.PI;
+      // skyLight for an upward normal, before adding the lower hemisphere.
+      const level = 0.886227 * sh[0].getComponent(c) + 1.023328 * sh[1].getComponent(c)
+        - 0.247708 * sh[6].getComponent(c) - 0.429043 * sh[8].getComponent(c);
+      const diffuse = Math.max(level, 0.05 * sh[0].getComponent(c)) / Math.PI;
+      const up = albedo * (sun.getComponent(c) * beam / Math.PI + diffuse);
+      frame.uBounceSky.value.setComponent(c, diffuse);
+      frame.uMeanBounce.value.setComponent(c, up);
       sh[0].setComponent(c, sh[0].getComponent(c) + 1.7725 * up);
       sh[1].setComponent(c, sh[1].getComponent(c) - 1.535 * up);
     });
-    this.ridges.update(lit.dir);
     // A lit room is about 100 cd/m2, against 128,000 lux of sunlight above the air.
     frame.uNightLights.value = Math.min(7.8e-4 * sky.exposure, 0.03);
     // By day the eye takes Sun and sky together as white; low Sun stays golden.
@@ -304,6 +313,7 @@ export class Viewer {
     const mean = (total[0] + total[1] + total[2]) / 3;
     const trust = 0.75 * smoothstep(2, 30, altitude) * (1 - amber);
     this.post.finish.uniforms.uWhite.value.set(...total.map((t) => (mean / Math.max(t, 1e-9)) ** trust));
+    return this.ridges.update(lit.dir);
   }
 
   // Turns clear-sky light into light from under clouds. Fully overcast, about a
@@ -390,7 +400,8 @@ export class Viewer {
     frame.uResolution.value.copy(this.size);
     this.blow(dt);
     this.updateCamera();
-    this.updateLight();
+    const ridgesChanged = this.updateLight();
+    this.bounce.update(ridgesChanged);
     this.air.castShadows(this.camera.position, dt);
     this.ground.shared.uClearance.value = this.clearance;
     this.ground.paint.update(camera.position);

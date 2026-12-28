@@ -172,10 +172,11 @@ void main() {
     float fibre = valueNoise(vec2(side * 19.0 + seed * 80.0, t * 3.0));
     albedo *= 1.0 + 0.65 * (fibre - 0.5) * (1.0 - smoothstep(0.02, 0.18, footprint));
   }
-  float sun = ridgeSun(world.xz, 0.2) * cloudSun(world);
+  float cloud = cloudSun(world), sun = ridgeSun(world.xz, 0.2) * cloud;
+  vec3 bounce = bounceChange(bounceAt(world.xz), cloud, uWet);
   if (sun > 0.001) sun *= nearSun(world, n, length(vRelative), dither(gl_FragCoord.xy, uFrame));
   albedo *= 1.0 - 0.43 * uWet;
-  o = lightSurface(albedo, n, normalize(-vRelative), sun, vDetail.w, 0.0, uWet * 0.48, albedo * lampLight(world, n));
+  o = lightSurface(albedo, n, normalize(-vRelative), sun, vDetail.w, 0.0, uWet * 0.48, bounce, albedo * lampLight(world, n));
 }`;
 
 export class Litter {

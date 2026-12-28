@@ -104,7 +104,14 @@ export class TerrainShadow {
   }
 }
 
-const RIDGE_GLSL = /* glsl */ `
+export const RIDGE_VISIBILITY_GLSL = /* glsl */ `
+float ridgeVisibility(vec2 blocker, float up) {
+  float w = 0.05 + 0.0055 * blocker.y;
+  return smoothstep(-w, w, up - blocker.x);
+}
+`;
+
+const RIDGE_GLSL = RIDGE_VISIBILITY_GLSL + /* glsl */ `
 uniform sampler2D uShadeCore, uShadeMid;
 // Share of the Sun's disc that clears the terrain, from a point up metres above the ground.
 float ridgeSun(vec2 xz, float up) {
@@ -112,8 +119,7 @@ float ridgeSun(vec2 xz, float up) {
   vec2 edge = min(a, 1.0 - a);
   vec2 s = textureLod(uShadeMid, (xz - vec2(-30720.0, -29720.0)) / 61440.0, 0.0).rg;
   if (min(edge.x, edge.y) > 0.0) s = mix(s, textureLod(uShadeCore, a, 0.0).rg, smoothstep(0.0, 0.02, min(edge.x, edge.y)));
-  float w = 0.05 + 0.0055 * s.y;
-  return smoothstep(-w, w, up - s.x);
+  return ridgeVisibility(s, up);
 }
 `;
 

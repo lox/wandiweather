@@ -83,7 +83,8 @@ void main() {
   float det = ux.x * uy.y - ux.y * uy.x, px = max(length(ux), length(uy));
   vec3 across = (dx * uy.y - dy * ux.y) * sign(det), down = (dy * ux.x - dx * uy.x) * sign(det);
   across /= max(length(across), 1e-9); down /= max(length(down), 1e-9);
-  float gloss = 0.0, ao = vTint.a * vOpen, sun = ridgeSun(vWorld.xz, 3.0) * cloudSun(vWorld); vec2 bump = vec2(0.0); vec3 dapple = vec3(0.0);
+  float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, 3.0) * cloud;
+  float gloss = 0.0, ao = vTint.a * vOpen; vec2 bump = vec2(0.0); vec3 dapple = vec3(0.0);
   float stain = valueNoise(uv * vec2(1.7, 0.35) + seed * 91.0);
   if (material == 0 || material == 3) { // corrugated iron, ribs running down the sheet
     float period = material == 0 ? 0.076 : 0.19, rib = seen(period, px);
@@ -222,10 +223,11 @@ void main() {
   if (dot(n, toEye) < -0.2) n = -n;
   albedo *= 1.0 - 0.35 * uWet * (material == 0 || material == 3 ? 0.3 : 1.0);
   // What reaches the underside of a thing has come off walls and paths as well as grass.
-  vec3 under = skyLight(n); albedo *= mix(vec3(1.0), dot(under, vec3(0.3, 0.5, 0.2)) / max(under, vec3(1e-6)), 0.6 * max(-n.y, 0.0));
+  vec3 bounce = bounceChange(bounceAt(vWorld.xz), cloud, uWet);
+  vec3 under = skyLight(n, bounce); albedo *= mix(vec3(1.0), dot(under, vec3(0.3, 0.5, 0.2)) / max(under, vec3(1e-6)), 0.6 * max(-n.y, 0.0));
   glow += albedo * vec3(1.0, 0.60, 0.29) * uNightLights * vLamp;
-  if (cloth) glow += albedo * 0.4 * (uSunLight / PI * max(-dot(n, uSunDir), 0.0) * sun + skyLight(-n)); // light comes through cloth
-  o = lightSurface(albedo, n, toEye, sun, ao, gloss, uWet * 0.45 * max(n.y, 0.0), albedo * dapple + glow);
+  if (cloth) glow += albedo * 0.4 * (uSunLight / PI * max(-dot(n, uSunDir), 0.0) * sun + skyLight(-n, bounce)); // light comes through cloth
+  o = lightSurface(albedo, n, toEye, sun, ao, gloss, uWet * 0.45 * max(n.y, 0.0), bounce, albedo * dapple + glow);
 }`;
 
 const THIN_COMMON = /* glsl */ `

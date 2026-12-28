@@ -140,6 +140,10 @@ Press **F** to toggle the performance panel, or open `/valley?debug` to start wi
 
 [`contact.js`](../internal/valley/web/js/contact.js) estimates how much skylight nearby surfaces block and traces the first half metre towards the Sun. It uses the depth of visible objects, so objects outside the frame cannot contribute. The effect fades out between 40 and 80 metres. The existing air pass samples these shadows, applies them to surfaces before adding haze and fog, and leaves the final smoothing to temporal antialiasing.
 
+From Mystic at `/valley#-1254,2380.5,115,350,-13`, look for regrowth on harvested slopes and shadow between pine crowns. [`ground.js`](../internal/valley/web/js/ground.js) varies the surface by land cover and fades the finer patterns as they shrink below a pixel. [`trees.js`](../internal/valley/web/js/trees.js) bakes crown shading and outward-facing normals into the existing distant tree pictures so the bright side follows the Sun. These patterns are simulated.
+
+[`bounce.js`](../internal/valley/web/js/bounce.js) estimates the colour of light reflected onto nearby surfaces from seasonal satellite colour, slope, ridge shadows, canopy cover and sky visibility. The grid covers the detailed valley in 20 m cells, or 40 m on touch screens (448 KiB). It takes one draw when the ridge shadows or seasonal map change. Clouds and wet ground affect the light every frame without rebuilding the grid. The terrain samples it at vertices to stay within the 16 fragment texture units guaranteed by WebGL 2.
+
 The model grows the limbs and bark of each gum from a small set of tree shapes. Near the ground, [`roots.js`](../internal/valley/web/js/roots.js) uses the tree's position, height and crown width to grow branching roots over the slope and down cut banks. They leave patches of shade and leaf litter. Try the gums near the Chinese Swing Bridge at `/valley#-136,611,1.25,276,-17`. Walk away and come back to check that the same roots, fallen leaves and logs stay in place.
 
 [`meadow.js`](../internal/valley/web/js/meadow.js) grows bracken, low shrubs and creekside runners among the grass. Moss and shelf fungi grow on some fallen logs. Underfoot, [`litter.js`](../internal/valley/web/js/litter.js) fits loose leaves, bark, twigs and small plants to the triangles of the ground. These details are generated from land cover and terrain. The viewer stops drawing the loose litter by 7 metres above ground, the logs by 20 and the roots by 30.
@@ -155,6 +159,8 @@ Choose **Test weather** in the panel to jump to a viewpoint with simulated condi
 **Window** is the view in CSS pixels. **Render** is the scene in actual pixels, after applying the screen's pixel ratio (up to 2×) and the detail setting. At Full, a 1280×800 view on a 2× screen renders at 2560×1600.
 
 For repeatable comparisons, use the same view, time, window size and fixed detail level. At every level, individual trees fade into the continuous canopy between 3.9 and 4.8 km. Run `node --test tools/valley/*.test.mjs` with Node 22.7+ to check the renderer and performance counters without a GPU.
+
+On a clear day, start at `/valley#3800,-6700,2600,245,-54` and climb to 3400 m above ground. The forest below should stay continuous as the last individual trees fade. Both use the distance to the slope where the trees grow. When a pixel spans 9 m or more, the shader uses the average crown height from the terrain vertices. Try the climb at Low and Full to check the transition at different resolutions.
 
 With a reversed depth buffer, the valley draws the ground after trees and buildings so their pixels can skip the cost of shading the terrain behind them. A strict depth test keeps objects visible where they touch the ground. With standard depth, distant hills can share a depth value, so the ground keeps its earlier place in the draw order. Check both paths when changing terrain rendering.
 

@@ -2,6 +2,7 @@
 // up close, and roads and creeks painted around the viewer at falling detail.
 import { THREE, HEADER, dataTexture, draw, loadArray, loadTexture, pass, settled, target, unbounded, uniform, vec3, vec4 } from './gpu.js';
 import { clamp, lerp, smoothstep } from './maths.js';
+import { BOUNCE_LIGHT_GLSL, BOUNCE_MAP_GLSL } from './bounce.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { CAMERA_GLSL, LAMP_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { BED_GLSL, LINES_GLSL } from './ribbons.js';
@@ -243,8 +244,9 @@ Cover coverAt(vec2 xz) {
 }
 // The same, with the edges between one kind and the next broken up as growth breaks them.
 Cover coverNear(vec2 xz, float footprint) {
+  if (footprint >= 12.0) return coverAt(xz);
   vec2 warp = (vec2(valueNoise(xz * 0.13), valueNoise(xz * 0.13 + 31.7)) - 0.5) * 9.0 + (vec2(valueNoise(xz * 0.8 + 7.1), valueNoise(xz * 0.8 + 57.3)) - 0.5) * 2.0;
-  return coverAt(xz + warp * smoothstep(12.0, 3.0, footprint));
+  return coverAt(xz + warp * (1.0 - smoothstep(3.0, 12.0, footprint)));
 }
 float forestShare(Cover c) { return c.weight[7] + c.weight[8] + c.weight[9] + 0.8 * c.weight[10] + 0.6 * c.weight[11]; }
 // What trees leave the ground of the sky's light, and the sunlight that comes down through their leaves.
@@ -270,10 +272,10 @@ void mapAt(vec2 xz, out vec3 colour, out vec3 normal, out float inCore) {
 `;
 
 // Direct and sky light on a surface. gloss is the sheen it has when dry, and wet the sheen water gives it.
-export const SURFACE_GLSL = /* glsl */ `
-vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss, float wet, vec3 extra) {
+const SURFACE = /* glsl */ `${BOUNCE_LIGHT_GLSL}
+vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss, float wet, vec3 bounce, vec3 extra) {
   float nl = max(dot(n, uSunDir), 0.0);
-  vec3 direct = uSunLight * nl * sun / PI, sky = skyLight(n) * open;
+  vec3 direct = uSunLight * nl * sun / PI, sky = skyLight(n, bounce) * open;
   vec3 L = albedo * (direct + sky), sunGlint = vec3(0.0);
   // The Sun glints on anything that shines when dry, but only comes in slowly with the wet: ground
   // that has all but dried must not show pale puddles.
@@ -286,9 +288,18 @@ vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float 
     float f = 0.02 + 0.98 * pow(1.0 - max(dot(h, toEye), 0.0), 5.0), fv = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
     float d = a * a / (PI * k * k);
     sunGlint = uSunLight * sun * nl * min(d * f * 0.25 / max(nl * nv, 0.05), 40.0) * glint;
-    L += sunGlint + skyLight(reflect(-toEye, n)) * fv * open * gloss;
+    L += sunGlint + skyLight(reflect(-toEye, n), bounce) * fv * open * gloss;
   }
   return contactLight(L + extra, albedo * sky, albedo * direct + sunGlint);
+}
+`;
+
+// Objects sample the field per pixel. The ground has no spare fragment
+// samplers, so it interpolates the same coarse field from the vertices.
+export const SURFACE_GLSL = BOUNCE_MAP_GLSL + SURFACE + /* glsl */ `
+// Smaller objects can use the valley average without sampling the field.
+vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss, float wet, vec3 extra) {
+  return lightSurface(albedo, n, toEye, sun, open, gloss, wet, vec3(0.0), extra);
 }
 `;
 
@@ -339,10 +350,11 @@ float canopySun(vec2 xz, float up, vec2 slope, float jitter) {
 }
 `;
 
-const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${HEIGHT_GLSL}${PATCH_GLSL}${PAINT_GLSL}${TREETOP_GLSL}${ROOT_GLSL}
+const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${HEIGHT_GLSL}${PATCH_GLSL}${PAINT_GLSL}${TREETOP_GLSL}${ROOT_GLSL}${BOUNCE_MAP_GLSL}
 uniform vec2 uShell;
+out vec4 vBounce;
 out vec2 vRoots;
-out vec3 vWorld; out vec2 vShell; // canopy height added, share of it that shows
+out vec3 vWorld; out vec2 vShell; // average crown height, share of it that shows
 void main() {
   // Patches of two sizes meet only if both work out the same height there, so what is
   // added to the ground depends on where it is and never on the size of the patch.
@@ -350,15 +362,20 @@ void main() {
   float texel, eye = eyeDistance(xz), h = demHeight(xz), cuts = smoothstep(940.0, 700.0, eye); // beyond, cells are too wide for a creek or a road
   vec2 uv = paintUv(xz, texel);
   if (uv.x >= 0.0 && cuts > 0.0) h += textureLod(uPaintShape, uv, 0.0).r * cuts;
-  float show = smoothstep(uShell.x, uShell.y, eye);
-  float top = show > 0.0 ? treetop(xz, clamp(log2(eye / 500.0), 0.0, 5.0)) * show : 0.0;
+  // The patch grid uses clearance under the eye. Match the trees on the
+  // opposite slope by measuring to the ground they actually stand on.
+  float range = distance(uCamera, vec3(xz.x, h, xz.y));
+  float show = smoothstep(uShell.x, uShell.y, range);
+  float top = show > 0.0 ? treetop(xz, clamp(log2(range / 500.0), 0.0, 5.0)) : 0.0;
   vShell = vec2(top, show);
   vRoots = rootCover(xz);
-  vWorld = vec3(xz.x, h + top * 0.92, xz.y);
+  vBounce = bounceAt(xz);
+  vWorld = vec3(xz.x, h + top * show * 0.92, xz.y);
   gl_Position = uViewProj * vec4(fromCamera(vWorld), 1.0);
 }`;
 
-const FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LAMP_GLSL}${MAP_GLSL}${COVER_GLSL}${PAINT_GLSL}${SURFACE_GLSL}${TREETOP_GLSL}${CANOPY_SUN_GLSL}${BRACKEN_GLSL}${SHADOW_GLSL}
+const FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LAMP_GLSL}${MAP_GLSL}${COVER_GLSL}${PAINT_GLSL}${SURFACE}${TREETOP_GLSL}${CANOPY_SUN_GLSL}${BRACKEN_GLSL}${SHADOW_GLSL}
+in vec4 vBounce;
 in vec3 vWorld; in vec2 vShell, vRoots;
 uniform vec3 uCamera, uGroundMean[8];
 uniform sampler2DArray uGroundA, uGroundN;
@@ -400,7 +417,9 @@ void main() {
   mapAt(xz, sat, n, inCore);
   vec2 slope = -n.xz / n.y;
   vec3 colour = sat, nGround = n;
-  float open = 1.0, gloss = 0.0, canopy = 0.0, forest = 0.0, direct = ridgeSun(xz, 0.0) * cloudSun(vWorld);
+  float cloud = cloudSun(vWorld), direct = ridgeSun(xz, 0.0) * cloud;
+  vec3 bounce = inCore * bounceChange(vBounce, cloud, uWet);
+  float open = 1.0, gloss = 0.0, canopy = 0.0, forest = 0.0;
   vec3 dapple = vec3(0.0);
 
   if (inCore > 0.0) {
@@ -408,11 +427,12 @@ void main() {
     canopy = c.canopy;
     forest = forestShare(c);
     open = skyUnder(c);
-    dapple = leafLight(c, direct);
+    // Slopes and foliage that hide the sky also reflect some light back down.
+    dapple = leafLight(c, direct) + 0.3 * (1.0 - open) * (uMeanBounce + bounce);
     vec2 shift = vec2(0.0);
     vec3 made = sat; float kept = 1.0, water = 0.0;
     if (vShell.y < 1.0 || forest < 0.99) {
-      float patchy = fbm(xz * 0.35), broad = valueNoise(xz * 0.045 + 9.0);
+      float patchy = fbm(xz * 0.35, footprint * 0.35), broad = valueNoise(xz * 0.045 + 9.0);
       float turf = c.weight[0] + c.weight[1] + c.weight[2] + c.weight[3] + c.weight[4] + c.weight[14] + 0.8 * c.weight[10] + 0.5 * c.weight[11] + 0.55 * c.weight[12] + 0.15 * c.weight[9];
       float gum = c.weight[8] + 0.85 * c.weight[9], other = 0.3 * c.weight[10] + 0.5 * c.weight[11] + 0.25 * c.weight[12];
       // Leaves lie where there are crowns above. Clearings are grass, but for gum
@@ -431,7 +451,10 @@ void main() {
       vec3 green = sat * vec3(0.82, 1.06, 0.76), straw = sat * vec3(1.13, 1.02, 0.85);
       vec3 grassColour = mix(green, straw, smoothstep(0.3, 0.72, patchy * 0.75 + broad * 0.25)) * mix(1.0, 1.45, forest);
       // Tussocks and hollows, finer than the satellite sees.
-      grassColour *= 1.0 + 0.6 * (0.5 * valueNoise(xz * 0.55 + 4.0) + 0.3 * valueNoise(xz * 1.7 + 9.0) + 0.2 * valueNoise(xz * 4.1) - 0.5) * smoothstep(4.0, 0.6, footprint);
+      if (turf > 0.0 && footprint < 4.0) {
+        float tussock = 0.5 * valueNoise(xz * 0.55 + 4.0) + 0.3 * valueNoise(xz * 1.7 + 9.0) + 0.2 * valueNoise(xz * 4.1);
+        grassColour *= 1.0 + 0.6 * (tussock - 0.5) * (1.0 - smoothstep(0.6, 4.0, footprint));
+      }
       vec3 litterColour = mix(vec3(0.062, 0.049, 0.040), vec3(0.084, 0.061, 0.045), patchy) * mix(vec3(1.0), floorTint, 0.12);
       if (eye < 30.0 && litter > 0.0) {
         float fines = 0.51 * patchy + 0.31 * valueNoise(xz * 1.45) + 0.18 * valueNoise(xz * 6.2);
@@ -443,7 +466,7 @@ void main() {
       }
       Mix m = Mix(vec3(0.0), vec2(0.0), 0.0);
       if (footprint < 1.5) {
-        float bare = smoothstep(0.66, 0.8, fbm(xz * 0.9 + 40.0)) * 0.5;
+        float bare = smoothstep(0.66, 0.8, fbm(xz * 0.9 + 40.0, footprint * 0.9)) * 0.5;
         lay(m, 0, turf * (1.0 - bare), 2.4, xz, grassColour);
         lay(m, 7, rubble + turf * bare * 0.6 + litter * (0.2 + bare), 3.0, xz, mix(mix(sat, vec3(0.13, 0.095, 0.06), 0.35), litterColour, litter));
         // From further off, the one dark clod in the litter scan repeats in rows.
@@ -459,6 +482,34 @@ void main() {
       } else {
         made = grassColour * turf + (rubble + soil) * sat + litter * litterColour + needles * mix(sat * 1.15, vec3(0.095, 0.068, 0.045), smoothstep(0.3, 0.9, canopy));
         made /= max(turf + rubble + soil + litter + needles, 1e-3);
+      }
+      // Between the scans underfoot and the 10 m satellite pixels, break up
+      // open ground. Reuse the grass patterns and fade the finest marks first.
+      // The roads and creek beds painted below replace both colour and bump.
+      float felled = c.weight[6], paddock = c.weight[1] + c.weight[3] + c.weight[4];
+      float visible = smoothstep(10.0, 50.0, eye) * (1.0 - smoothstep(5.0, 12.0, footprint));
+      float amount = visible * (felled + 0.64 * c.weight[5] + 0.44 * paddock);
+      if (amount > 0.0) {
+        float clumps = (broad - 0.5) * 0.65;
+        float marks = 0.0, rows = 0.0;
+        if (footprint < 4.0) {
+          vec2 q = mat2(0.87, 0.493, -0.493, 0.87) * xz;
+          float bend = valueNoise(q * 0.021);
+          q += (vec2(bend, broad) - 0.5) * vec2(13.0, 6.0);
+          float fine = 1.0 - smoothstep(1.3, 4.0, footprint);
+          float field = valueNoise(q * vec2(0.27, 0.15)) - 0.5;
+          marks = 0.62 * field * fine + (patchy - 0.5) * (1.0 - smoothstep(0.5, 2.0, footprint));
+          // Broken windrows and green regrowth on harvested pine blocks.
+          if (felled > 0.0) {
+            float streak = valueNoise(q * vec2(0.46, 0.043)) - 0.5;
+            float row = 0.55 - 1.3 * smoothstep(0.05, 0.47, abs(fract(q.x * 0.119 + 0.22 * field) - 0.5));
+            rows = fine * felled * (0.30 * streak + 0.16 * row * smoothstep(0.40, 0.68, bend));
+          }
+        }
+        float regrowth = smoothstep(0.10, 0.36, clumps + 0.24 * marks);
+        made *= mix(vec3(1.0), vec3(0.57, 0.84, 0.62), regrowth * felled * visible);
+        made *= 1.0 + amount * clamp(0.65 * clumps + marks + rows, -0.61, 0.78);
+        shift += 0.38 * amount * vec2(marks, clumps - rows);
       }
       // Bracken too far off to draw plant by plant.
       float share = min(0.95, 0.4 * c.weight[8] + 0.95 * c.weight[9] + 0.22 * c.weight[10] + 0.35 * c.weight[12] + 0.25 * c.weight[6] + 0.12 * c.weight[7]);
@@ -540,19 +591,25 @@ void main() {
       float near = nearSun(vWorld, n, eye, noise);
       s *= near < 1.0 || eye < uNearReach ? near : canopySun(xz, 0.3, slope, noise);
     }
-    surface = lightSurface(colour, nGround, toEye, s, open, 0.0, gloss, colour * (dapple + lampLight(vWorld, nGround)));
+    surface = lightSurface(colour, nGround, toEye, s, open, 0.0, gloss, bounce, colour * (dapple + lampLight(vWorld, nGround)));
   }
   if (shell > 0.0) {
-    // Forest beyond the last drawn tree: crowns shaded from the same survey.
-    float e = 4.0;
-    vec2 g = vec2(treetop(xz + vec2(e, 0.0), 0.0) - treetop(xz - vec2(e, 0.0), 0.0), treetop(xz + vec2(0.0, e), 0.0) - treetop(xz - vec2(0.0, e), 0.0)) / (2.0 * e);
-    float fine = smoothstep(9.0, 2.0, footprint);
-    vec3 nc = normalize(vec3(n.x / n.y - g.x * 0.8 * fine, 1.0, n.z / n.y - g.y * 0.8 * fine));
-    float h = treetop(xz, 0.0), s = direct * mix(1.0, canopySun(xz, h * 0.95, slope, noise), 0.85 * fine);
+    // Once a pixel spans several crowns, use the filtered height already
+    // sampled by the vertices. A single gap would flicker as the eye moves.
+    float fine = 1.0 - smoothstep(2.0, 9.0, footprint);
+    float h = vShell.x, s = direct;
+    vec3 nc = n;
+    if (fine > 0.0) {
+      float crown = treetop(xz, 0.0), e = 4.0;
+      vec2 g = vec2(treetop(xz + vec2(e, 0.0), 0.0) - treetop(xz - vec2(e, 0.0), 0.0), treetop(xz + vec2(0.0, e), 0.0) - treetop(xz - vec2(0.0, e), 0.0)) / (2.0 * e);
+      nc = normalize(vec3(n.x / n.y - g.x * 0.8 * fine, 1.0, n.z / n.y - g.y * 0.8 * fine));
+      h = mix(h, crown, fine);
+      if (s > 0.0) s *= mix(1.0, canopySun(xz, crown * 0.95, slope, noise), 0.85 * fine);
+    }
     float wrap = clamp((dot(nc, uSunDir) + 0.25) / 1.25, 0.0, 1.0);
     // The survey colour already includes the shade between crowns at midday.
     vec3 leaf = sat * mix(1.0, 1.4, fine);
-    vec3 C = leaf * (uSunLight * wrap * s / PI + skyLight(normalize(nc + vec3(0.0, 0.6, 0.0))) * mix(0.85, 1.0, fine) * (0.55 + 0.45 * smoothstep(0.0, 18.0, h)));
+    vec3 C = leaf * (uSunLight * wrap * s / PI + skyLight(normalize(nc + vec3(0.0, 0.6, 0.0)), bounce) * mix(0.85, 1.0, fine) * (0.55 + 0.45 * smoothstep(0.0, 18.0, h)));
     surface.rgb = mix(surface.rgb, C, shell);
   }
   o = surface;
