@@ -366,23 +366,25 @@ test('a tailwind at Mystic keeps the pilot running when the first glide would hi
   }
 });
 
-test('the first airborne update clears the full frame in a Mystic crosswind', () => {
+test('launches in either Mystic crosswind stay clear of the slope after takeoff', () => {
   const site = PLACES.find(p => p.name === 'Mystic launch');
   const bearing = site.bearing * Math.PI / 180;
-  const air = { ...still, wind: [7, 3.1] };
-  for (const distance of [0, 1, 4.4]) {
-    const x = site.x + distance * Math.sin(bearing), z = -site.north - distance * Math.cos(bearing);
-    const p = pilot({ x, z, heading: 0, height: 1.7 }, dem);
-    p.startRun(0);
-    for (let i = 0; i < 91 && p.running && !p.result; i++) {
-      p.run(1 / 15, 0, air);
-      if (!p.running) {
-        assert.ok(p.height > 0, 'the accepted flight step has already moved clear');
-        p.fly(1 / 15, 0, 0, air);
-        assert.equal(p.result, null);
+  for (const east of [-8, 7]) {
+    const air = { ...still, wind: [east, 3.1] };
+    for (const hz of [15, 30, 60]) {
+      for (const distance of [0, 1, 4.4]) {
+        const x = site.x + distance * Math.sin(bearing), z = -site.north - distance * Math.cos(bearing);
+        const p = pilot({ x, z, heading: 0, height: 1.7 }, dem);
+        p.startRun(0);
+        for (let i = 0; i <= 6 * hz && p.running && !p.result; i++) p.run(1 / hz, 0, air);
+        const run = 'east ' + east + ', ' + hz + ' FPS, starting ' + distance + ' m down the slope';
+        assert.ok(!p.running && p.height > 0, run);
+        const clearance = p.height;
+        fly(p, 4, { hz, air });
+        assert.equal(p.result, null, run);
+        assert.ok(p.height > clearance, run);
       }
     }
-    assert.ok(!p.running || p.result === 'aborted');
   }
 });
 

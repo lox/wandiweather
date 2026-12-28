@@ -171,9 +171,8 @@ export class Paraglider {
     }
   }
 
-  // A downhill stride can start partway through a frame. Fly only the
-  // remaining time, then check one more full frame for an immediate
-  // touchdown. Keep the first state so the extra check never advances time.
+  // The launch stride can start partway through a frame. Only commit
+  // the remaining time after checking the flight path on a separate copy.
   takeOff({ remaining, dt, turn, bar, air }) {
     const trial = Object.assign(Object.create(Paraglider.prototype), this, {
       running: false, departing: true, gait: 1,
@@ -186,8 +185,13 @@ export class Paraglider {
     }
     const next = Object.assign(Object.create(Paraglider.prototype), trial);
     if (trial.flare) next.flare = { ...trial.flare };
-    next.fly(dt, turn, bar, air);
-    if (next.result === 'landed') return false;
+    // A few millimetres of clearance can disappear as the wing accelerates.
+    // Check a full second at the current frame rate, up to the physics rate.
+    const steps = Math.min(60, Math.ceil(1 / dt));
+    for (let i = 0; i < steps; i++) {
+      next.fly(1 / steps, turn, bar, air);
+      if (next.result) return false;
+    }
     Object.assign(this, trial);
     return true;
   }
