@@ -386,6 +386,31 @@ test('the first airborne update clears the full frame in a Mystic crosswind', ()
   }
 });
 
+test('a shallow first frame at Mystic can grow into sustained clearance', () => {
+  const { x, north } = PLACES.find(p => p.name === 'Mystic launch');
+  const air = { ...still, wind: [-8, -0.9] };
+  const p = pilot({ x, z: -north, heading: 0, height: 1.7 }, dem);
+  p.startRun(0);
+  for (let i = 0; i < 91 && p.running && !p.result; i++) p.run(1 / 15, 0, air);
+  assert.equal(p.result, null);
+  assert.ok(!p.running && p.height > 0);
+  fly(p, 5, { hz: 15, air });
+  assert.ok(p.height > 10 && !p.result);
+});
+
+test('the last downhill stride before the run expires can launch between frames', () => {
+  const hill = { at: x => 300 - 0.6 * Math.max(0, x - 44.7) };
+  for (const hz of [15, 60]) {
+    const p = pilot({ heading: Math.PI / 2 }, hill);
+    p.startRun(7.5);
+    for (let i = 0; i <= 6 * hz && p.running && !p.result; i++) p.run(1 / hz, 0, still);
+    assert.equal(p.result, null);
+    assert.ok(!p.running && p.stride > 44.5 && p.stride < 45);
+    fly(p, 2, { hz });
+    assert.ok(p.height > 6 && !p.result);
+  }
+});
+
 test('takeoff commits the same frame of steering and speed input as free flight', () => {
   const hill = { at: x => 300 - x * 0.6 };
   const p = pilot({ heading: Math.PI / 2 }, hill);
