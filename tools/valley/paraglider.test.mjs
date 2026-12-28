@@ -491,6 +491,20 @@ test('a sudden loss of support under one tip folds that side and turns the wing 
   }
 });
 
+test('a weaker gust crossing the wing can fold the opposite tip before the first refills', () => {
+  const gust = (side, loss) => ({ ...still, thermals: { lift: x => side * x > 2 ? -loss : 0 } });
+  for (const hz of [10, 15, 60, 120]) {
+    for (const side of [-1, 1]) {
+      const p = pilot({ height: 300 });
+      fly(p, 1, { hz });
+      fly(p, 0.2, { hz, air: gust(side, 4.4) });
+      assert.ok(side * p.tipFold > 0.8);
+      fly(p, 0.2, { hz, air: gust(-side, 3.15) });
+      assert.ok(side * p.tipFold < -0.15 && side * p.bank < 0, 'the new loss reverses the roll');
+    }
+  }
+});
+
 test('speed bar makes the wing more sensitive to unloading, while steady shear stays flyable', () => {
   const air = { ...still, thermals: { lift: x => x < -2 ? -2.3 : 0 } };
   const encounter = (bar, initial) => {
@@ -569,7 +583,7 @@ test('the gusty practice routes fold different parts of the wing in the same mov
   assert.equal(Math.round(calm.speed * 3.6), 5);
   for (const hz of [10, 15, 30, 59.94, 120]) {
     for (const [x, z, height, bearing, fold] of [
-      [-1914, -1264, 104, 166, 'leftFold'],
+      [-1915, -1265, 103, 166, 'leftFold'],
       [-1953, -1283, 131, 132, 'frontFold'],
     ]) {
       const p = pilot({ x, z, height, heading: bearing * Math.PI / 180 }, dem);
@@ -600,6 +614,26 @@ test('switching weather or resuming discards stale air samples without resetting
   assert.ok(Math.abs(p.speed - speed) < 0.05);
   assert.equal(p.leftFold + p.rightFold + p.frontFold, 0);
   assert.equal(p.result, null);
+});
+
+test('a collapse adds sink to an autonomous landing circuit until the wing refills', () => {
+  for (const hz of [15, 60, 120]) {
+    for (const lift of [x => x < -2 ? -4.4 : 0, () => -6]) {
+      const p = pilot({ height: 140 });
+      const approach = (seconds, air) => {
+        for (let i = 0; i < seconds * hz; i++) p.fly(1 / hz, 0, 0, air, 1.45);
+      };
+      approach(1, still);
+      assert.equal(p.climb, -1.45);
+      const y = p.y;
+      approach(0.4, { ...still, thermals: { lift } });
+      assert.ok(p.leftFold + p.frontFold > 0.6);
+      assert.ok(p.climb < -3 && p.climb >= -1.45 - 9.81 * 0.4);
+      assert.ok(y - p.y > 1, 'the approach loses height faster with a folded wing');
+      approach(5, still);
+      assert.equal(p.climb, -1.45);
+    }
+  }
 });
 
 test('a tip folded on the way to a landing field reopens during the autonomous circuit', () => {

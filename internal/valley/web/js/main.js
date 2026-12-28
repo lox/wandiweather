@@ -220,7 +220,7 @@ async function boot() {
     const button = $('follow-lift');
     const folded = Math.max(p.frontFold, p.leftFold, p.rightFold);
     const upset = p.stall > 0.15 || folded > 0.12;
-    button.hidden = !source || p.running || upset;
+    button.hidden = !source || p.running || (upset && !following);
     press(button, following);
     say(button, following ? 'Take over' : 'Follow lift');
     const spiral = !following && p.spiral > 0.1;

@@ -115,7 +115,7 @@ To try a short approach near Mystic, open `/valley?paraglide=practice#-1456,2640
 
 Two **Gusty practice** links use a simulated northwesterly at 36 km/h gusting to 63 km/h. Leave the controls centred to fly through the same patch of broken air from different angles. The wing responds to the terrain and moving wind, so steering or changing speed can change the outcome.
 
-- Open `/valley?paraglide=gusts#-1914,1264,104,166,-7` for a left tip fold after about five seconds.
+- Open `/valley?paraglide=gusts#-1915,1265,103,166,-7` for a left tip fold after about five seconds.
 - Open `/valley?paraglide=gusts#-1953,1283,131,132,-7` for a frontal collapse after about nine seconds.
 
 Choose **Valley weather** to return to the time strip. The usual practice button still starts the sunny afternoon.

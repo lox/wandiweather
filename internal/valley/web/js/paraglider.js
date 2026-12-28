@@ -49,7 +49,9 @@ function support(local, previous, blend, head) {
 }
 
 function fold(current, target, dt) {
-  const rate = Math.abs(target) > Math.abs(current) ? 15 : 1.85;
+  // A gust reaching the other tip starts a new fold, even if weaker.
+  const entering = current * target < 0 || Math.abs(target) > Math.abs(current);
+  const rate = entering ? 15 : 1.85;
   const value = lerp(current, target, 1 - Math.exp(-dt * rate));
   return !target && Math.abs(value) < 0.001 ? 0 : value;
 }
@@ -385,7 +387,11 @@ export class Paraglider {
     return { wind, rising, roll };
   }
 
-  descent(dt, initial, bar) {
+  descent(dt, initial, bar, approachSink) {
+    // The landing circuit predicts the descent of an open wing.
+    const foldSink = 2.85 * Math.abs(this.tipFold) + 4.6 * this.frontFold;
+    if (approachSink != null) return approachSink + foldSink;
+
     // Express kinetic energy per unit weight in metres. Diving to gain
     // speed costs that much height, on top of the aerodynamic losses.
     const spent = (this.speed ** 2 - initial ** 2) / (2 * GRAVITY);
@@ -394,7 +400,7 @@ export class Paraglider {
     const glide = sink(this.stall || this.frontFold ? Math.max(6, this.speed) : this.speed, this.bank);
     // The refilling wing checks the fall on each forward swing.
     const stalled = 8.3 - 0.8 * this.surgeRate;
-    const drag = lerp(glide, stalled, this.stall) + this.stallDrop + 2.85 * Math.abs(this.tipFold) + 4.6 * this.frontFold;
+    const drag = lerp(glide, stalled, this.stall) + this.stallDrop + foldSink;
     if (spent >= 0) return drag + spent / dt;
     // One flare per approach. Only a fresh brake pull converts lost
     // kinetic energy into metres of reduced sink. A long pull runs out.
@@ -450,7 +456,7 @@ export class Paraglider {
       this.z += (-Math.cos(this.course) * this.forwardSpeed + wind[1]) * step;
       // Loss of lift can unload the pilot only as far as free fall.
       // Limit the acceleration through the air before applying lift.
-      const sink = approachSink ?? this.descent(step, previous, bar);
+      const sink = this.descent(step, previous, bar, approachSink);
       const unloaded = this.stall || this.tuck || this.frontal;
       this.sink = unloaded ? Math.min(sink, this.sink + GRAVITY * step) : sink;
       lost += this.sink * step;
