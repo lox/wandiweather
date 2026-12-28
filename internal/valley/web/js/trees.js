@@ -4,7 +4,7 @@
 import { THREE, HEADER, arrayTexture, loadArray, target, unbounded, uniform, vec2, vec3, vec4 } from './gpu.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, frame, pick } from './frame.js';
 import { CLUSTER, PACK, WOOD } from './forest.js';
-import { BOUNCE_LIGHT_GLSL, BOUNCE_MAP_GLSL } from './bounce.js';
+import { OBJECT_BOUNCE_GLSL } from './bounce.js';
 import { CANOPY_SUN_GLSL, TREETOP_GLSL } from './ground.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 
@@ -62,7 +62,7 @@ vec3 leafColour(int form, vec2 xz, float h) {
 }
 `;
 
-export const LEAF_LIGHT_GLSL = /* glsl */ `${BOUNCE_MAP_GLSL}${BOUNCE_LIGHT_GLSL}
+export const LEAF_LIGHT_GLSL = /* glsl */ `${OBJECT_BOUNCE_GLSL}
 vec3 lightLeaf(vec3 albedo, vec3 n, vec3 toEye, float sun, float ao, vec2 look, vec3 bounce) {
   float nl = dot(n, uSunDir);
   float front = clamp((nl + 0.1) / 1.1, 0.0, 1.0), back = clamp((0.1 - nl) / 1.1, 0.0, 1.0);
@@ -252,7 +252,7 @@ void main() {
     albedo *= 1.0 - 0.45 * uWet;
   }
   float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, vLook.z * 0.5) * cloud;
-  vec3 bounce = bounceChange(bounceAt(vWorld.xz), cloud, uWet);
+  vec3 bounce = bounceAt(vWorld.xz, cloud, uWet);
   if (sun > 0.001) {
     // Some light finds its way through the crown above, as the sky's does.
     float near = nearSun(vWorld, n, eye, noise);
@@ -361,7 +361,7 @@ void main() {
   n.xz = spin(n.xz, vTree.y);
   vec3 toEye = normalize(uCamera - vWorld);
   float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, vTree.w * 0.5) * cloud;
-  vec3 bounce = bounceChange(bounceAt(vWorld.xz), cloud, uWet);
+  vec3 bounce = bounceAt(vWorld.xz, cloud, uWet);
   if (sun > 0.001) sun *= eye < uNearReach ? min(nearSun(vWorld, n, eye, noise), mix(1.0, vShade.x, smoothstep(0.75, 1.0, eye / max(uNearReach, 1.0)))) : vShade.x;
   vec3 c = a.rgb * a.rgb;
   vec3 L = b.a > 0.5 ? lightLeaf(c / 0.35 * vTone, n, toEye, sun, b.z, vLook * vec2(1.0 + uWet, 1.0), bounce) : c * (1.0 - 0.45 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n, bounce) * b.z);

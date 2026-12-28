@@ -2,7 +2,7 @@
 // up close, and roads and creeks painted around the viewer at falling detail.
 import { THREE, HEADER, dataTexture, draw, loadArray, loadTexture, pass, settled, target, unbounded, uniform, vec3, vec4 } from './gpu.js';
 import { clamp, lerp, smoothstep } from './maths.js';
-import { BOUNCE_LIGHT_GLSL, BOUNCE_MAP_GLSL } from './bounce.js';
+import { BOUNCE_LIGHT_GLSL, BOUNCE_MAP_GLSL, OBJECT_BOUNCE_GLSL } from './bounce.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { CAMERA_GLSL, LAMP_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { BED_GLSL, LINES_GLSL } from './ribbons.js';
@@ -216,7 +216,7 @@ vec2 paintUv(vec2 xz, out float texel) {
 `;
 
 export const COVER_GLSL = /* glsl */ `
-uniform sampler2D uGroundMap; // class, canopy top, canopy cover, sky view
+// uGroundMap holds class, canopy top, canopy cover and sky view.
 struct Cover { float weight[15]; float top; float canopy; float sky; };
 Cover coverAt(vec2 xz) {
   vec2 p = clamp((xz - vec2(-5120.0, -7680.0)) / 10.0 - 0.5, vec2(0.0), vec2(1022.0, 1790.0));
@@ -272,7 +272,7 @@ void mapAt(vec2 xz, out vec3 colour, out vec3 normal, out float inCore) {
 `;
 
 // Direct and sky light on a surface. gloss is the sheen it has when dry, and wet the sheen water gives it.
-const SURFACE = /* glsl */ `${BOUNCE_LIGHT_GLSL}
+const SURFACE = /* glsl */ `
 vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss, float wet, vec3 bounce, vec3 extra) {
   float nl = max(dot(n, uSunDir), 0.0);
   vec3 direct = uSunLight * nl * sun / PI, sky = skyLight(n, bounce) * open;
@@ -296,7 +296,7 @@ vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float 
 
 // Objects sample the field per pixel. The ground has no spare fragment
 // samplers, so it interpolates the same coarse field from the vertices.
-export const SURFACE_GLSL = BOUNCE_MAP_GLSL + SURFACE + /* glsl */ `
+export const SURFACE_GLSL = OBJECT_BOUNCE_GLSL + SURFACE + /* glsl */ `
 // Smaller objects can use the valley average without sampling the field.
 vec4 lightSurface(vec3 albedo, vec3 n, vec3 toEye, float sun, float open, float gloss, float wet, vec3 extra) {
   return lightSurface(albedo, n, toEye, sun, open, gloss, wet, vec3(0.0), extra);
@@ -369,12 +369,14 @@ void main() {
   float top = show > 0.0 ? treetop(xz, clamp(log2(range / 500.0), 0.0, 5.0)) : 0.0;
   vShell = vec2(top, show);
   vRoots = rootCover(xz);
-  vBounce = bounceAt(xz);
+  vBounce = textureLod(uBounce, bounceUv(xz), 0.0);
   vWorld = vec3(xz.x, h + top * show * 0.92, xz.y);
   gl_Position = uViewProj * vec4(fromCamera(vWorld), 1.0);
 }`;
 
-const FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LAMP_GLSL}${MAP_GLSL}${COVER_GLSL}${PAINT_GLSL}${SURFACE}${TREETOP_GLSL}${CANOPY_SUN_GLSL}${BRACKEN_GLSL}${SHADOW_GLSL}
+const FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LAMP_GLSL}${MAP_GLSL}
+uniform sampler2D uGroundMap;
+${COVER_GLSL}${PAINT_GLSL}${BOUNCE_LIGHT_GLSL}${SURFACE}${TREETOP_GLSL}${CANOPY_SUN_GLSL}${BRACKEN_GLSL}${SHADOW_GLSL}
 in vec4 vBounce;
 in vec3 vWorld; in vec2 vShell, vRoots;
 uniform vec3 uCamera, uGroundMean[8];
@@ -418,12 +420,13 @@ void main() {
   vec2 slope = -n.xz / n.y;
   vec3 colour = sat, nGround = n;
   float cloud = cloudSun(vWorld), direct = ridgeSun(xz, 0.0) * cloud;
-  vec3 bounce = inCore * bounceChange(vBounce, cloud, uWet);
+  vec3 bounce = vec3(0.0);
   float open = 1.0, gloss = 0.0, canopy = 0.0, forest = 0.0;
   vec3 dapple = vec3(0.0);
 
   if (inCore > 0.0) {
     Cover c = coverNear(xz, footprint);
+    bounce = inCore * bounceChange(vBounce, c.sky, cloud, uWet);
     canopy = c.canopy;
     forest = forestShare(c);
     open = skyUnder(c);

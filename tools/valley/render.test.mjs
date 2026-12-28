@@ -27,6 +27,15 @@ function renderer() {
   };
 }
 
+test('bounce recipients share the existing sky visibility map independently of the light grid', () => {
+  const gpu = renderer();
+  const land = ground(gpu);
+  const light = new GroundLight(gpu, land, { shared: {} }, 1);
+  assert.equal(light.shared.uGroundMap, land.shared.uGroundMap);
+  assert.equal(light.field.textures.length, 1);
+  assert.equal(light.field.texture.type, THREE.UnsignedByteType);
+});
+
 test('reflected light redraws once per ridge or seasonal change, with no CPU readback', () => {
   const gpu = renderer();
   const land = ground(gpu);

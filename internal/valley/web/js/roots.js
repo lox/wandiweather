@@ -207,7 +207,7 @@ void main() {
   bark *= vec3(0.49, 0.43, 0.39) * (0.58 + 0.66 * fleck);
   bark = mix(bark, vec3(0.039, 0.049, 0.014) * (0.25 + fleck), moss * (1.0 - lip));
   float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, 0.16) * cloud;
-  vec3 bounce = bounceChange(bounceAt(vWorld.xz), cloud, uWet);
+  vec3 bounce = bounceAt(vWorld.xz, cloud, uWet);
   vec3 eye = uCamera - vWorld;
   if (sun > 0.001) sun *= nearSun(vWorld, n, length(eye), dither(gl_FragCoord.xy, uFrame));
   float ao = vOpen * (0.62 + 0.38 * k.z) * mix(0.35, 1.0, smoothstep(-0.4, 0.7, n.y));

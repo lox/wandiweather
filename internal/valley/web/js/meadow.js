@@ -79,7 +79,7 @@ out vec4 o;
 vec3 lit(vec3 albedo, vec3 n, float ao, float noise) {
   vec3 toEye = normalize(uCamera - vWorld);
   float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, 0.2) * cloud;
-  vec3 bounce = bounceChange(bounceAt(vWorld.xz), cloud, uWet);
+  vec3 bounce = bounceAt(vWorld.xz, cloud, uWet);
   if (sun > 0.001) sun *= nearSun(vWorld, n, distance(uCamera, vWorld), noise);
   return lightLeaf(albedo * (1.0 - 0.2 * uWet), n, toEye, sun, ao, vec2(0.25 + 0.6 * uWet, 0.55), bounce) + albedo * ao * lampLight(vWorld, n);
 }
@@ -502,7 +502,7 @@ void main() {
     }
   #endif
   float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, 0.2) * cloud;
-  vec3 bounce = bounceChange(bounceAt(vWorld.xz), cloud, uWet);
+  vec3 bounce = bounceAt(vWorld.xz, cloud, uWet);
   if (sun > 0.001) sun *= nearSun(vWorld, n, distance(uCamera, vWorld), dither(gl_FragCoord.xy, uFrame));
   // Skylight has come down through leaves, which keep the blue.
   vec3 direct = albedo * uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun;

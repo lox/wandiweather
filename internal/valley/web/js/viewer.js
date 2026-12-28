@@ -128,7 +128,7 @@ export class Viewer {
     this.bounce = new GroundLight(this.renderer, this.ground, this.ridges, this.pixels.bounce);
     const shared = { ...this.ridges.shared, ...this.near.shared, ...this.near.toLight, ...clouds, ...this.bounce.shared };
     this.trees.materials({ ...shared, uAlbedo: this.ground.shared.uAlbedo, uCanopy: this.ground.shared.uCanopy, uNormalCore: this.ground.shared.uNormalCore, uShell: this.ground.shared.uShell });
-    const { uCanopy, uGroundA, uGroundMean, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
+    const { uCanopy, uGroundA, uGroundMean, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
     const { uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt } = this.trees.shared;
     this.roots = new Roots(this.trees, this.dem, { ...shared, uCanopy, uPaintKind, uPaintWindow, uBarkA, uBarkN });
     this.scene.add(this.ground.mesh({ ...shared, ...this.roots.shared }, 32), this.trees.group, this.roots.mesh, this.sky.group);
@@ -140,7 +140,7 @@ export class Viewer {
     this.verandas = structures.verandas;
     this.decks = structures.decks;
     this.lamps = structures.lamps;
-    this.built = new Built(structures, signs, { ...shared, uCanopy, uGroundA, uGroundMean, uGroundMap });
+    this.built = new Built(structures, signs, { ...shared, uCanopy, uGroundA, uGroundMean });
     this.current = new Current(structures.water, structures.tiles);
     this.terrain.setCreeks(structures.water);
     this.water = waterMesh(structures.water, {
@@ -153,7 +153,7 @@ export class Viewer {
     this.scene.add(this.stones.group);
     this.near.scene.add(this.stones.casters);
     this.meadow = new Meadow({
-      ...shared, ...this.terrain.demUniforms, ...this.roots.shared, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow,
+      ...shared, ...this.terrain.demUniforms, ...this.roots.shared, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow,
       uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt,
     }, structures.water, this.terrain);
     this.scene.add(this.meadow.group);
