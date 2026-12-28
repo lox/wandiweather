@@ -7,6 +7,7 @@ import { Labels } from './labels.js';
 import { Quality } from './quality.js';
 import { FrameStats, WEATHER_SCENES, WeatherPreview } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
+import { address, cameraPlace, loadPlace, storePlace } from './saved-place.js';
 
 const MINUTE = 60e3;
 const REFRESH = 5 * MINUTE; // the station reports every five minutes
@@ -43,6 +44,49 @@ function choices(list, items, choose) {
     row.append(button);
     return row;
   }));
+}
+
+function secretPlace(current, visit) {
+  const save = $('save-place'), remove = $('remove-place'), go = $('visit-place');
+  let saved;
+  const show = (place) => {
+    saved = place;
+    go.hidden = remove.hidden = !saved;
+    say(save, saved ? 'Replace' : 'Save this view');
+    say($('secret-status'), saved ? 'Saved in this browser' : 'Only in this browser');
+  };
+  const failed = (error) => {
+    console.warn('Secret place storage unavailable', error);
+    say($('secret-status'), 'Browser storage unavailable');
+  };
+  $('open-places').addEventListener('click', () => {
+    try {
+      show(loadPlace(localStorage));
+    } catch (error) {
+      show(null);
+      failed(error);
+    }
+  });
+  const update = (place) => {
+    try {
+      storePlace(localStorage, place);
+    } catch (error) {
+      return failed(error);
+    }
+    show(place);
+    (place ? go : save).focus();
+  };
+  save.addEventListener('click', () => {
+    if (!saved || confirm('Replace your secret place with this view?')) update(current());
+  });
+  remove.addEventListener('click', () => {
+    if (confirm('Remove your secret place from this browser?')) update(null);
+  });
+  go.addEventListener('click', () => {
+    $('places').close();
+    visit(saved);
+    canvas.focus();
+  });
 }
 
 function debugPanel(viewer, enabled, onHide) {
@@ -209,6 +253,18 @@ async function boot() {
   });
 
   // Places, seasons, names, help and detail.
+  let arrival = linked ? { view: [x, -north, height, bearing, tilt], mode: explorer.mode } : null;
+  const current = () => cameraPlace(viewer, explorer.mode, arrival);
+  const remember = (place) => {
+    if (preview.scene) return; // keep the return view in the address
+    const hash = address(place);
+    if (hash !== location.hash) history.replaceState(null, '', hash);
+  };
+  secretPlace(current, (place) => {
+    if (!preview.scene) arrival = place;
+    explorer.jump(place.view, place.mode);
+    remember(place);
+  });
   opens($('open-places'), $('places'));
   choices($('place-list'), PLACES, (p) => {
     explorer.leave();
@@ -319,14 +375,7 @@ async function boot() {
   requestAnimationFrame(loop);
   setTimeout(() => cover.classList.add('done'), 400); // let the eye settle first
 
-  let kept = '';
-  setInterval(() => {
-    if (preview.scene) return; // keep the return view in the address
-    const { position } = viewer.camera;
-    const here = [position.x, -position.z, viewer.clearance, (((viewer.yaw * DEG) % 360) + 360) % 360, viewer.pitch * DEG].map((v, i) => Number(v.toFixed(i === 2 ? 1 : 0))).join(',');
-    if (here !== kept) history.replaceState(null, '', `#${here}`);
-    kept = here;
-  }, 1500);
+  setInterval(() => remember(current()), 1500);
   addEventListener('hashchange', () => location.reload()); // a link to another view, opened here
 }
 

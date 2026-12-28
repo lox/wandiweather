@@ -145,6 +145,11 @@ dialog a { color: #a8d5ff; }
 .choice { display: flex; flex-wrap: wrap; gap: 6px; }
 .choice .button { height: 34px; background: rgb(255 255 255 / 0.1); }
 .choice .button[aria-pressed="true"] { background: rgb(255 255 255 / 0.92); }
+#secret-place { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
+#secret-place h3 { margin: 0; font-size: 0.95rem; }
+#secret-place p { font-size: 0.8rem; color: var(--soft); }
+#secret-place .button { padding: 0 12px; height: 40px; }
+#visit-place.button, #visit-place[hidden] + #save-place { background: rgb(255 255 255 / 0.92); color: #0c1218; }
 .credits li { margin: 0 0 4px 16px; font-size: 0.82rem; }
 
 #cover { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; background: radial-gradient(120% 90% at 50% 100%, #35505a, #14202a 62%, #0c1218); transition: opacity 1.4s ease-out, visibility 1.4s; }
@@ -240,6 +245,14 @@ dialog a { color: #a8d5ff; }
 
 <dialog id="places" class="glass" aria-labelledby="places-title">
   <header><h2 id="places-title">Places</h2><form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
+  <section id="secret-place" aria-labelledby="secret-title">
+    <div><h3 id="secret-title">Secret place</h3><p role="status" id="secret-status">Only in this browser</p></div>
+    <div class="choice">
+      <button class="button" id="visit-place" hidden>Visit</button>
+      <button class="button" id="save-place">Save this view</button>
+      <button class="button" id="remove-place" hidden>Remove</button>
+    </div>
+  </section>
   <ul class="places" id="place-list"></ul>
 </dialog>
 

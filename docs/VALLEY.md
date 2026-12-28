@@ -75,6 +75,8 @@ Run one build at a time: the steps share `manifest.json`. Downloads and slow ste
 
 The page needs WebGL2 with float render targets, and a real GPU. It picks its own detail level and keeps adjusting, and touch screens get smaller textures. The address keeps your place: `#east,north,height,bearing,tilt`. Add `?still` to stop the frame loop for screenshots; `window.valley` is the viewer.
 
+Under **Places → Secret place**, choose **Save this view** to remember one camera position, direction and walking or flying mode. **Visit** returns to it in the current weather. The bookmark stays in this browser for this site, including the port. Clearing site data removes it. The address still includes the current viewpoint, so take care when sharing a link.
+
 Press **F** to toggle the performance panel, or open `/valley?debug` to start with it visible. It averages FPS, time between frames and draw calls per frame over half a second, and resets when you switch tabs.
 
 Use **AO + shadows** to compare ambient occlusion and short contact shadows from the same spot. Try the benches and posts at `/valley?debug#253,187,1.7,272,-8`. Each switch restarts the counters. Closing the panel restores both effects.
