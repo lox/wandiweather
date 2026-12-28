@@ -1,7 +1,7 @@
 // A metre tile of fallen gum leaves, bark ribbons and fine sticks. The same
 // strip has a raised spine on a twig, a fold on a leaf and rolled edges on bark.
 // In damp hollows four strips can sprout together through the litter.
-import { THREE, HEADER, unbounded, uniform, vec2 } from './gpu.js';
+import { THREE, HEADER, unbounded, uniform, vec2, vec3 } from './gpu.js';
 import { CAMERA_GLSL, LIGHT_GLSL, LAMP_GLSL, NOISE_GLSL } from './frame.js';
 import { PAINT_GLSL, ROOT_GLSL, SURFACE_GLSL } from './ground.js';
 import { SHADOW_GLSL } from './shadows.js';
@@ -15,29 +15,44 @@ in vec3 tile; // x, z, terrain grid spacing
 in vec2 position; // side, distance from stem
 uniform sampler2D uGroundMap, uFloor;
 uniform vec2 uOrigin;
+uniform vec3 uPatches[9]; // grid spacing, stitched x edge, stitched z edge
 uniform float uReach;
 uniform vec4 uLeaf;
 out vec3 vRelative, vColour;
 out vec4 vDetail; // side, distance from stem, material and seed, sky
 
-float corner(vec2 xz) {
+float heightAt(vec2 xz) {
   float texel;
   vec2 uv = paintUv(xz, texel);
   return texelFetch(uFloor, ivec2((xz - uOrigin) * 4.0), 0).r + textureLod(uPaintShape, uv, 0.0).r;
 }
 
+// Terrain collapses every other edge vertex. With alternating diagonals the
+// two triangles at that vertex share a single apex one cell inland. Sampling
+// the midpoint of the coarse edge reproduces the surviving triangle exactly.
+float corner(vec2 xz, vec3 grid) {
+  vec2 d;
+  if (xz.x == grid.y && mod(xz.y, 2.0 * grid.x) != 0.0) d = vec2(0.0, grid.x);
+  else if (xz.y == grid.z && mod(xz.x, 2.0 * grid.x) != 0.0) d = vec2(grid.x, 0.0);
+  else return heightAt(xz);
+  return 0.5 * (heightAt(xz - d) + heightAt(xz + d));
+}
+
 // Even a centimetre matters here. Follow Terrain.mesh's alternating triangles
-// through the painted cuts.
+// through the painted cuts. A twig's tip can cross into a neighbouring patch.
 float floorAt(vec2 xz) {
-  vec2 p = xz / tile.z, cell = floor(p), f = p - cell;
-  vec2 a = cell * tile.z, step_ = vec2(tile.z);
+  ivec2 offset = ivec2(floor(xz / 8.0) - floor(uCamera.xz / 8.0));
+  vec3 grid = uPatches[4 + offset.x + 3 * offset.y];
+  if (grid.x == 0.0) grid = vec3(tile.z, tile.xy - 2.0); // tip outside the terrain frustum
+  vec2 p = xz / grid.x, cell = floor(p), f = p - cell;
+  vec2 a = cell * grid.x, step_ = vec2(grid.x);
   if (((int(cell.x) + int(cell.y)) & 1) == 0) {
-    f.x = 1.0 - f.x; a.x += tile.z; step_.x = -tile.z;
+    f.x = 1.0 - f.x; a.x += grid.x; step_.x = -grid.x;
   }
   if (f.x + f.y > 1.0) {
     f = 1.0 - f; a += step_; step_ = -step_;
   }
-  return dot(vec3(1.0 - f.x - f.y, f), vec3(corner(a), corner(a + vec2(step_.x, 0.0)), corner(a + vec2(0.0, step_.y))));
+  return dot(vec3(1.0 - f.x - f.y, f), vec3(corner(a, grid), corner(a + vec2(step_.x, 0.0), grid), corner(a + vec2(0.0, step_.y), grid)));
 }
 
 bool clearOfPaint(vec2 xz) {
@@ -181,10 +196,11 @@ export class Litter {
     // A small reusable height grid avoids three cubic DEM lookups per vertex.
     this.floor = new THREE.DataTexture(new Float32Array(GRID * GRID), GRID, GRID, THREE.RedFormat, THREE.FloatType);
     this.origin = vec2(Infinity, Infinity);
+    this.patches = Array.from({ length: 9 }, () => vec3());
     this.reach = uniform(REACH);
     this.group = new THREE.Mesh(g, new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, side: THREE.DoubleSide, vertexShader: VERTEX, fragmentShader: FRAGMENT,
-      uniforms: { ...shared, uFloor: uniform(this.floor), uOrigin: uniform(this.origin), uReach: this.reach },
+      uniforms: { ...shared, uFloor: uniform(this.floor), uOrigin: uniform(this.origin), uReach: this.reach, uPatches: uniform(this.patches) },
     }));
     this.group.frustumCulled = false;
     this.group.renderOrder = 3;
@@ -205,7 +221,11 @@ export class Litter {
     const reach = Math.min(this.radius, perRadian * 0.018, 2 * (this.radius - clearance));
     this.reach.value = reach;
     const { tile } = geometry.attributes;
-    const { nodes, object, dem } = this.terrain;
+    const { nodes, object, dem, stitch } = this.terrain;
+    // Even the longest strip fits within 8 m of the eye. Index that footprint
+    // by the finest patch size, matching the shader's single-precision camera.
+    const left = Math.floor(Math.fround(x) / 8) - 1, top = Math.floor(Math.fround(z) / 8) - 1;
+    for (const grid of this.patches) grid.x = 0;
     const m = view.elements;
     const padW = Math.abs(m[3]) + Math.abs(m[11]), padX = Math.abs(m[0]) + Math.abs(m[8]);
     let n = 0;
@@ -213,7 +233,13 @@ export class Litter {
     // the sides of the frustum by a tile, allowing for slope and pixel jitter.
     for (let i = 0; i < object.geometry.instanceCount * 4; i += 4) {
       const x0 = nodes.array[i], z0 = nodes.array[i + 1], size = nodes.array[i + 2];
-      if (x0 > x + reach || z0 > z + reach || x0 + size < x - reach || z0 + size < z - reach) continue;
+      if (x0 > x + 8 || z0 > z + 8 || x0 + size < x - 8 || z0 + size < z - 8) continue;
+      const edgeX = x0 + size * stitch.getX(i / 4), edgeZ = z0 + size * stitch.getY(i / 4);
+      for (let row = Math.max(top, z0 / 8); row < Math.min(top + 3, (z0 + size) / 8); row++) {
+        for (let col = Math.max(left, x0 / 8); col < Math.min(left + 3, (x0 + size) / 8); col++) {
+          this.patches[col - left + 3 * (row - top)].set(size / 32, edgeX, edgeZ);
+        }
+      }
       for (let b = Math.max(z0, Math.floor(z - reach)); b < Math.min(z0 + size, z + reach); b++) {
         for (let a = Math.max(x0, Math.floor(x - reach)); a < Math.min(x0 + size, x + reach); a++) {
           const dx = a + 0.5 - x, dz = b + 0.5 - z, d = Math.hypot(dx, dz);

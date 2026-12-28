@@ -98,3 +98,24 @@ test('heights are cached across steps, with quarter-metre sampling beside a cree
     assert.equal(data[(a - x) * 4 + (b - y) * 4 * width], terrain.dem.at(a, b));
   }
 });
+
+test('litter crossing a creek patch can sample the grid and stitched edges on either side', () => {
+  const { terrain, eye, tiles, litter } = scene();
+  const data = [];
+  for (const z of [6, 8]) for (const x of [6, 8]) data.push(x, 0, z, 0, 0, 0, 1);
+  terrain.setCreeks({ data, index: [0, 1, 2, 1, 3, 2] });
+  for (const edge of [0, 16, 32]) {
+    const step = edge === 32 ? 0.5 : 0.25;
+    const inside = edge === 0 ? 1 : -1;
+    for (const side of [-1, 1]) {
+      eye.set(edge + side * 0.1, 301.7, edge + side * 0.1);
+      tiles();
+      const grids = litter.group.material.uniforms.uPatches.value;
+      const at = (x, z) => grids[4 + Math.floor(x / 8) - Math.floor(eye.x / 8) + 3 * (Math.floor(z / 8) - Math.floor(eye.z / 8))];
+      const near = edge + inside * 0.1, far = edge - inside * 0.1;
+      assert.deepEqual(at(near, near).toArray(), [step, edge, edge]);
+      assert.equal(at(near, far).x, step * 2);
+      assert.equal(at(far, near).x, step * 2);
+    }
+  }
+});
