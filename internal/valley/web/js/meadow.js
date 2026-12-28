@@ -1,11 +1,12 @@
 // Grass, ferns and fallen wood around the eye. Ground cells and creek reaches
 // seed the growth, so it stays put as the eye moves over it.
 import { THREE, HEADER, unbounded, uniform } from './gpu.js';
-import { creekBanks, LIMB_RINGS, TWIG_REACH } from './creekbank.js';
+import { BROADLEAF, creekBanks, LIMB_RINGS, RUNNER_MAX, SHRUB, TWIG_REACH } from './creekbank.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { CAMERA_GLSL, LAMP_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
-import { BRACKEN_GLSL, PAINT_GLSL } from './ground.js';
+import { BRACKEN_GLSL, PAINT_GLSL, ROOT_GLSL } from './ground.js';
 import { FERN, TUSSOCK } from './leaves.js';
+import { Litter } from './litter.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 import { LEAF_LIGHT_GLSL, WIND_GLSL } from './trees.js';
 
@@ -13,11 +14,18 @@ const STRIP = 16; // cells drawn together in a row, preserving the original draw
 
 // Cover classes: 1 grass, 2 garden, 3 orchard, 4 vineyard, 5 soil, 6 clearfell, 7 pine,
 // 8 dry forest, 9 damp forest, 10 riparian, 11 exotic, 12 shrub, 13 water, 14 built.
-const SPOT_GLSL = /* glsl */ `
+const SPOT_GLSL = /* glsl */ `${ROOT_GLSL}
 in float stripStart;
 uniform sampler2D uGroundMap, uAlbedo, uNormalCore;
 uniform int uCount; uniform float uCell, uReach;
 struct Spot { vec3 at; vec3 r; vec3 tone; vec3 up; int kind; float canopy; float eye; float fade; };
+// Unlike the jittered sample for breaking up cell edges, keep substantial
+// new growth and fallen trunks strictly on wooded ground.
+bool wooded(vec2 xz) {
+  ivec2 cell = ivec2((xz - vec2(-5120.0, -7680.0)) / 10.0);
+  int kind = int(texelFetch(uGroundMap, cell, 0).r * 255.0 + 0.5);
+  return kind >= 6 && kind <= 12;
+}
 bool spot(out Spot s) {
   int index = int(stripStart) + gl_InstanceID % ${STRIP};
   ivec2 id = ivec2(index % uCount, index / uCount), cell = ivec2(floor(uCamera.xz / uCell)) + id - uCount / 2;
@@ -29,7 +37,12 @@ bool spot(out Spot s) {
   if (s.fade <= 0.0) return false;
   // Skip what is plainly behind the eye before the costly lookups.
   vec4 rough = uViewProj * vec4(xz.x - uCamera.x, -1.5, xz.y - uCamera.z, 1.0);
+  #ifdef LOGS
+  // An end may still be in view when the middle is well off screen.
+  if (flat_ > 7.0 && (rough.w < -3.0 || abs(rough.x) > rough.w * 1.35 + 9.0)) return false;
+  #else
   if (flat_ > 3.0 && (rough.w < 0.0 || abs(rough.x) > rough.w * 1.35 + 2.0)) return false;
+  #endif
   vec4 m = texelFetch(uGroundMap, ivec2(uv * vec2(1024.0, 1792.0) + (vec2(hash2(cell + 77), hash2(cell + 131)) - 0.5) * 0.9), 0) * 255.0;
   s.kind = int(m.r + 0.5); s.canopy = m.b / 255.0;
   float h = demHeight(xz), texel; vec2 p = paintUv(xz, texel);
@@ -52,7 +65,10 @@ float swardHeight(int kind, vec2 xz, float canopy) {
   float patchy = valueNoise(xz * 0.16) * 0.6 + valueNoise(xz * 0.7) * 0.4;
   float h = kind == 1 || kind == 0 ? 0.11 + 0.26 * patchy : kind == 2 ? 0.045 + 0.05 * patchy : kind == 3 || kind == 4 ? 0.10 + 0.12 * patchy
     : kind == 10 ? 0.20 + 0.40 * patchy : kind == 11 ? 0.12 + 0.30 * patchy : kind == 12 ? 0.16 + 0.24 * patchy : kind == 8 || kind == 9 ? 0.22 * smoothstep(0.45, 0.8, patchy) : kind == 5 || kind == 6 ? 0.28 * smoothstep(0.62, 0.85, patchy) : 0.0;
-  return h * (1.0 - (kind == 10 ? 0.15 : 0.45) * smoothstep(0.4, 0.9, canopy));
+  if (h <= 0.0) return 0.0;
+  float litter = rootCover(xz).r;
+  if (litter > 0.0) litter = smoothstep(0.18, 0.88, litter + 0.42 * (valueNoise(xz * 3.2) - 0.5));
+  return h * (1.0 - (kind == 10 ? 0.15 : 0.45) * smoothstep(0.4, 0.9, canopy)) * (1.0 - 0.95 * litter);
 }
 `;
 
@@ -124,7 +140,7 @@ void main() {
   if (vTone.r > vTone.g) c = vec3(dot(c, vec3(0.25, 0.65, 0.1))); // dead growth keeps the shape, not the green
   vec3 n = normalize(vNormal);
   float ao = vCoord.w;
-  if (vCoord.z != ${FERN}.0 && vCoord.z != ${TUSSOCK}.0) {
+  if (vCoord.z != ${TUSSOCK}.0) {
     // Each leaf catches its own light, even in a mass of overlapping sprays.
     vec3 tilt = texture(uLeafTilt, vCoord.xyz, -1.0).rgb;
     vec3 right = normalize(vec3(n.z, 0.0, -n.x) + 1e-4);
@@ -134,7 +150,7 @@ void main() {
   o = vec4(lit(vTone * c, n, ao, noise), 1.0);
 }`;
 
-const BANK_GLSL = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${HEIGHT_GLSL}${PAINT_GLSL}
+const BANK_GLSL = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${HEIGHT_GLSL}${PAINT_GLSL}${ROOT_GLSL}
 in vec3 position;
 #ifdef CAST
 ${CAST_GLSL}
@@ -182,25 +198,42 @@ void main() {
   vec3 at; float fade;
   if (!bankRoot(at, fade, false)) return;
   float k = position.z, t = position.y, seed = root.w;
+  fade *= 1.0 - smoothstep(0.55 + 0.29 * seed, 0.99, rootCover(at.xz).r);
+  if (fade <= 0.0) return;
   vec3 r = hash23(ivec2(int(seed * 65536.0), int(k)));
   bool fern = bank.w == ${FERN}.0, sedge = bank.w == ${TUSSOCK}.0;
+  bool runner = bank.z <= ${RUNNER_MAX};
+  if (runner) {
+    if (k > 3.0) return;
+    fade *= 1.0 - smoothstep(12.0, 23.0, distance(uCamera, at));
+    if (fade <= 0.0) return;
+  }
   // Outer stems bow towards the light over the channel. A few tips trail
   // down the bank. The short, upright shoots fill in beneath their arch.
   float a = 6.2832 * seed + 2.4 * k + 0.55 * r.x;
   vec2 dir = vec2(cos(a), sin(a)), side = vec2(-dir.y, dir.x);
-  float arch = fern ? 0.82 : sedge ? 0.23 : 0.04 + 0.89 * r.y;
+  float arch = fern ? 0.58 + 0.40 * r.y : sedge ? 0.09 + 0.23 * r.y : 0.04 + 0.89 * r.y;
   float size = bank.z * fade * (0.51 + 0.74 * r.x) * (fern ? 0.68 : sedge ? 0.63 : 1.0);
   float over = max(0.0, dot(dir, bank.xy));
   vec2 lean = dir * (0.17 + 0.77 * arch) + bank.xy * (0.17 + 0.51 * over);
   float drop = arch * (0.9 + 0.84 * over);
   float gust = min(0.32, windAt(at.xz) * 0.014) * (0.7 + 0.3 * sin(3.1 * uTime + k + seed * 40.0));
+  if (runner) {
+    // Half buried at the root, then scrambling sideways through the grass.
+    arch = 0.8;
+    lean = dir * 0.92 + bank.xy * 0.69;
+    drop = 0.93 + 0.35 * over;
+    gust *= 0.23;
+  }
   vec3 p = at;
   float twist = r.z - 0.5;
-  p.xz += size * (lean * t * (0.4 + 0.6 * t) + uWind.xy * gust * t * t + side * (position.x * (fern ? 0.32 : 0.48) + twist * t * t * 0.34));
-  p.y += size * (t * (1.0 + 0.58 * arch - drop * t) + 0.42 * twist * position.x * t) - 0.045;
+  float width = fern ? 0.32 : sedge ? 0.43 : 0.34 + 0.17 * r.x;
+  p.xz += size * (lean * t * (0.4 + 0.6 * t) + uWind.xy * gust * t * t + side * (position.x * width + twist * t * (0.87 - 1.28 * t)));
+  p.y += size * (t * (1.0 + 0.58 * arch - drop * t) + 0.42 * twist * position.x * t) - (runner ? 0.015 : 0.045);
   vWorld = p;
   vNormal = normalize(vec3(dir.x, 0.3 + t * arch * 2.0, dir.y) + 0.38 * position.x * vec3(side.x, 0.0, side.y));
   vTone = mix(vec3(0.016, 0.032, 0.015), vec3(0.073, 0.098, 0.029), sedge ? 0.85 : fract(seed * 23.0));
+  if (runner) vTone = mix(vec3(0.009, 0.036, 0.014), vec3(0.041, 0.087, 0.026), t * t);
   float openSky = smoothstep(0.04, 0.88, t);
   vTone *= (0.71 + 0.48 * r.z) * mix(0.24, 1.08, openSky);
   vCoord = vec4(0.5 + 0.5 * position.x, 1.0 - t, bank.w, mix(0.15, 1.0, openSky));
@@ -288,40 +321,68 @@ void main() {
   gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
   if (!spot(s)) return;
   float share = s.kind == 9 ? 0.95 : s.kind == 10 ? 0.22 : s.kind == 8 ? 0.4 : s.kind == 12 ? 0.35 : s.kind == 6 ? 0.25 : s.kind == 7 ? 0.12 : 0.0;
-  if (s.r.z > 1.25 * bracken(s.at.xz, share)) return;
+  if (share == 0.0) return;
+  bool damp = s.kind == 9 || s.kind == 10;
+  // A lower tangle of woody stems takes over in patches beside the bracken.
+  // Use the same cells and blades, keeping gaps between stands.
+  float bed = bracken(s.at.xz, share);
+  float scrub = s.kind < 8 ? 0.0 : smoothstep(0.36, 0.79, valueNoise(s.at.xz * 0.19 - 81.0)) * (damp ? 0.88 : 0.51);
+  if (s.r.z >= max(1.25 * bed, scrub) || !wooded(s.at.xz)) return;
+  s.fade *= 1.0 - smoothstep(0.43 + 0.39 * s.r.x, 0.99, rootCover(s.at.xz).r);
+  if (s.fade <= 0.0) return;
+  bool bush = scrub > 0.1 + 0.71 * bed && s.r.z < scrub;
   // Each frond stands on its own stalk, rises, and lies over towards the light.
   float k = position.z, own = fract(s.r.x * 9.0 + k * 0.618), a = (k + 0.7 * own) / 6.0 * 6.2832 + s.r.y * 6.0, t = position.y;
   float tall = (0.34 + 0.5 * hash2(ivec2(floor(s.at.xz * 7.0)))) * (0.6 + 0.6 * own) * s.fade;
+  if (bush) tall *= 0.68 + 0.9 * scrub;
   vec2 dir = vec2(cos(a), sin(a)), side = vec2(-dir.y, dir.x);
-  float w = windAt(s.at.xz), bob = sin(uTime * (1.7 + 0.2 * k) + s.r.x * 40.0 + k) * 0.012 * w * t * t;
-  float over = 0.5 + 0.35 * fract(own * 7.0), blade = smoothstep(0.2, 0.45, t);
-  vec3 p = s.at + vec3(dir.x, 0.0, dir.y) * (0.10 + 0.12 * own + tall * (0.16 * t + over * t * t)) + vec3(0.0, tall * (1.42 * t - 0.72 * t * t) + bob, 0.0);
-  p.y -= dot(p.xz - s.at.xz, s.up.xz) / s.up.y;
-  p.xz += side * position.x * tall * 0.36;
-  p.y -= abs(position.x) * abs(position.x) * 0.13 * tall * blade; // the arms hang from the rib
+  float wind = min(windAt(s.at.xz) * 0.017, 0.19) * t * t;
+  float bob = sin(uTime * (1.7 + 0.2 * k) + s.r.x * 40.0 + k) * wind;
+  float over = fract(own * 7.0), blade = smoothstep(0.2, 0.45, t);
+  float reach = bush ? 0.15 + 0.68 * over : 0.42 + 0.54 * over;
+  float droop = bush ? 0.28 + 0.45 * over : 0.56 + 0.39 * over;
+  float twist = fract(own * 15.0) - 0.5;
+  vec3 p = s.at;
+  p.xz += dir * (0.05 + 0.17 * own + tall * t * (0.16 + reach * t));
+  p.xz += tall * (side * twist * t * (1.0 - 1.42 * t) + uWind.xy * wind);
+  p.y += tall * (t * (1.42 - droop * t) + bob * 0.59) - 0.018;
+  p.y -= dot(p.xz - s.at.xz, s.up.xz) / s.up.y * (1.0 - 0.58 * t);
+  p.xz += side * position.x * tall * (bush ? 0.43 : 0.33);
+  // Leaflets hang off a twisting midrib. Upright tips can unfurl in a gust.
+  p.y += position.x * tall * blade * (twist * (0.42 * t + bob) - 0.13 * position.x);
   vWorld = p;
-  float slope = (1.42 - 1.44 * t) / (0.16 + 2.0 * over * t);
-  vNormal = normalize(vec3(-dir.x * slope, 1.0, -dir.y * slope) * vec3(0.6, 1.0, 0.6) + 0.45 * position.x * vec3(side.x, 0.0, side.y));
+  float slope = (1.42 - 2.0 * droop * t) / (0.16 + 2.0 * reach * t);
+  vec2 facing = -dir * slope * 0.6 + side * (0.45 * position.x - twist * t);
+  vNormal = normalize(vec3(facing.x, 1.0, facing.y));
   // Some have browned off, more of them on dry ground.
-  float brown = step(s.kind == 9 || s.kind == 10 ? 0.95 : 0.84, fract(own * 23.0));
-  vTone = mix(mix(vec3(0.026, 0.044, 0.013), vec3(0.044, 0.060, 0.018), fract(own * 5.0)), vec3(0.095, 0.058, 0.028), brown) * (0.8 + 0.4 * s.r.y);
-  vCoord = vec4(position.x * 0.5 + 0.5, 1.0 - t, ${FERN}.0, mix(0.3, 1.0, t) * (1.0 - 0.45 * s.canopy));
+  float brown = step(damp ? 0.95 : 0.84, fract(own * 23.0));
+  vec3 green = mix(vec3(0.014, 0.038, 0.012), vec3(0.056, 0.080, 0.019), fract(own * 5.0));
+  if (bush) green = mix(vec3(0.012, 0.028, 0.014), green, t * t);
+  vTone = mix(green, vec3(0.095, 0.058, 0.028), brown) * (0.8 + 0.4 * s.r.y);
+  float layer = bush ? (damp ? ${BROADLEAF}.0 : ${SHRUB}.0) : ${FERN}.0;
+  vCoord = vec4(position.x * 0.5 + 0.5, 1.0 - t, layer, mix(0.3, 1.0, t) * (1.0 - 0.45 * s.canopy));
   gl_Position = uViewProj * vec4(fromCamera(p), 1.0);
 }`;
 
-const WOOD_VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${HEIGHT_GLSL}${PAINT_GLSL}${WIND_GLSL}${SPOT_GLSL}
-in vec3 position; // round it, along it from -1 to 1, unused
+const WOOD_HEAD = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${HEIGHT_GLSL}${PAINT_GLSL}${SPOT_GLSL}
+in vec3 position; // round it, along it from -1 to 1, piece
 out vec3 vWorld, vNormal, vTone; out vec4 vCoord;
+float fallenWood(int kind) {
+  return kind == 8 ? 0.62 : kind == 9 ? 0.6 : kind == 10 ? 0.34 : kind == 6 ? 0.8 : kind == 7 ? 0.45 : kind == 11 ? 0.2 : 0.0;
+}`;
+
+const WOOD_VERTEX = /* glsl */ `${WOOD_HEAD}
 void main() {
   Spot s;
   gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
   if (!spot(s)) return;
-  // Twigs everywhere under gums, a branch here and there, and the odd whole log.
-  float share = s.kind == 8 ? 0.62 : s.kind == 9 ? 0.6 : s.kind == 10 ? 0.34 : s.kind == 6 ? 0.8 : s.kind == 7 ? 0.45 : s.kind == 11 ? 0.2 : 0.0;
-  if (s.r.z > share) return;
-  float size = s.r.z / share, own = hash2(ivec2(floor(s.at.xz * 11.0))), log_ = step(size, 0.02), branch = step(size, 0.2) * (1.0 - log_);
-  float long_ = mix(0.16 + 0.5 * own, mix(0.7 + 1.6 * own, 2.2 + 3.4 * own, log_), max(log_, branch)) * 0.5;
-  float thick = mix(0.007 + 0.006 * own, mix(0.018 + 0.026 * own, 0.08 + 0.12 * own, log_), max(log_, branch)) * smoothstep(0.0, 0.4, s.fade);
+  // Keep the twigs and branches in place. The largest pieces now grow
+  // separately, so the detail on a log never costs a vertex on a twig.
+  float share = fallenWood(s.kind);
+  if (s.r.z > share || s.r.z <= 0.02 * share) return;
+  float own = hash2(ivec2(floor(s.at.xz * 11.0))), branch = step(s.r.z, 0.2 * share);
+  float long_ = mix(0.16 + 0.5 * own, 0.7 + 1.6 * own, branch) * 0.5;
+  float thick = mix(0.007 + 0.006 * own, 0.018 + 0.026 * own, branch) * smoothstep(0.0, 0.4, s.fade);
   thick = max(thick, 0.0004 * s.eye * step(s.eye, 40.0));
   float a = s.r.x * 6.2832, t = position.y, around = position.x * 6.2832;
   vec2 dir = vec2(cos(a), sin(a)), side = vec2(-dir.y, dir.x);
@@ -341,22 +402,114 @@ void main() {
   gl_Position = uViewProj * vec4(fromCamera(p), 1.0);
 }`;
 
+const LOG_VERTEX = /* glsl */ `${WOOD_HEAD}
+out vec4 vDecay; // moss cover, broken end, trunk axis
+float bow(float t, float phase) { return (sin(t * 2.4 + phase) - sin(phase)) * 0.085; }
+void main() {
+  gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
+  Spot s;
+  if (!spot(s) || s.r.z >= fallenWood(s.kind)) return;
+  float k = position.z, own = hash2(ivec2(floor(s.at.xz * 11.0)));
+  float damp = s.kind == 9 || s.kind == 10 ? 1.0 : 0.22 * s.canopy;
+  float age = fract(own * 43.0), fade = s.fade * (1.0 - smoothstep(14.0, 20.0, abs(s.at.y - uCamera.y)));
+  if (fade <= 0.0 || (k > 0.0 && (s.eye >= 15.0 || age < 0.88 - 0.32 * damp))) return;
+  float a = s.r.x * 2.0 * PI, span = 1.1 + 1.7 * own, phase = s.r.y * 9.0;
+  vec2 dir = vec2(cos(a), sin(a)), side = vec2(-dir.y, dir.x);
+  // Reject the whole piece if the bent centreline crosses a track, a
+  // cleared patch, a standing trunk or a creek. All rings must agree.
+  float roots = 0.0;
+  for (int i = -2; i <= 2; i++) {
+    float t = 0.5 * float(i);
+    vec2 xz = s.at.xz + span * (dir * t + side * bow(t, phase));
+    if (!wooded(xz)) return;
+    roots = max(roots, rootCover(xz).r);
+    float texel; vec2 uv = paintUv(xz, texel);
+    if (uv.x >= 0.0 && (textureLod(uPaintKind, uv, 0.0).a > 0.05 || textureLod(uPaintShape, uv, 0.0).b > 0.0)) return;
+  }
+  fade *= 1.0 - smoothstep(0.59, 0.94, roots);
+  if (fade <= 0.0) return;
+  // Three overlapping brackets on one side of an older trunk. Their roots
+  // sit in the same bent, tapering wood regardless of the slope.
+  float y = position.y, angle = (position.x - 0.25) * 2.0 * PI;
+  float t = k == 0.0 ? y : (s.r.y - 0.5) + (k - 2.0) * 0.09 / span;
+  vec3 p = s.at;
+  p.xz += span * (dir * t + side * bow(t, phase));
+  float radius = fade * (0.10 + 0.14 * own) * (1.0 - 0.35 * smoothstep(-0.7, 1.0, t));
+  float texel; vec2 uv = paintUv(p.xz, texel);
+  p.y = demHeight(p.xz) + (uv.x < 0.0 ? 0.0 : textureLod(uPaintShape, uv, 0.0).r) + 0.4 * radius;
+  if (k == 0.0) {
+    float end = step(0.999, abs(t));
+    vec3 n = vec3(side.x * cos(angle), sin(angle), side.y * cos(angle));
+    float rib = 1.0 + 0.096 * sin(3.0 * angle + t + phase) + 0.064 * cos(5.0 * angle + t * 4.0);
+    p += n * (radius * rib * (1.0 - end));
+    // Splinters run past the rotten heartwood at either broken end.
+    float split = 0.23 + 0.71 * sin(angle * 3.0 + phase + t);
+    p.xz += dir * t * radius * step(0.95, abs(t)) * mix(split, -0.83, end);
+    vNormal = mix(n, vec3(dir.x, 0.0, dir.y) * t, end);
+    vTone = mix(vec3(0.16, 0.128, 0.093), vec3(0.057, 0.034, 0.022), age);
+    vCoord = vec4(position.x, t * span + own * 7.0, own, (0.68 + 0.31 * n.y) * (1.0 - 0.4 * s.canopy));
+    vDecay = vec4(0.4 * age + 0.25 * damp, end, dir);
+  } else {
+    float flank = s.r.x > 0.5 ? 1.0 : -1.0;
+    float cap = (1.0 - smoothstep(8.0, 15.0, s.eye)) * fade;
+    float width = cap * (0.045 + 0.039 * fract(own * 13.0 + k * 0.618) + 0.16 * radius);
+    float r = sqrt(max(0.0, 1.0 - y * y));
+    vec2 edge = dir * cos(angle) + side * sin(angle);
+    p.xz += side * flank * radius * 0.70 + width * r * edge * (1.0 + 0.11 * sin(3.0 * angle + k));
+    p.y += radius * (0.27 + 0.17 * (k - 2.0)) + width * (0.19 * y + 0.12 * r * sin(angle));
+    vNormal = normalize(vec3(edge.x * r, y * 4.0, edge.y * r));
+    vTone = mix(vec3(0.122, 0.044, 0.010), vec3(0.35, 0.155, 0.038), fract(phase + k * 0.3));
+    vCoord = vec4(r, y, -1.0, 0.56 + 0.35 * y);
+    vDecay = vec4(0.0);
+  }
+  vWorld = p;
+  gl_Position = uViewProj * vec4(fromCamera(p), 1.0);
+}`;
+
 const WOOD_FRAGMENT = `${PLANT_FRAGMENT_HEAD}
 uniform sampler2DArray uBarkA;
+#ifdef LOGS
+in vec4 vDecay;
+uniform sampler2DArray uBarkN;
+#endif
 void main() {
-  vec3 n = normalize(vNormal), scan = pow(texture(uBarkA, vec3(vCoord.xy, vCoord.z > 0.5 ? 0.0 : 1.0)).rgb, vec3(2.2));
+  vec3 uv = vec3(vCoord.xy, vCoord.z > 0.5 ? 0.0 : 1.0);
+  vec3 n = normalize(vNormal), scan = pow(texture(uBarkA, uv).rgb, vec3(2.2));
   // Grey where the bark has gone, and dark with damp underneath.
   float grain = dot(scan, vec3(0.3, 0.5, 0.2)), bare = smoothstep(0.45, 0.6, valueNoise(vCoord.xy * vec2(4.0, 1.3) + vCoord.z * 50.0));
   float crack = smoothstep(0.30, 0.48, valueNoise(vec2(vCoord.x * 11.0, vCoord.y * 1.4)) * 0.6 + valueNoise(vec2(vCoord.x * 29.0, vCoord.y * 3.7)) * 0.4);
   vec3 albedo = mix(vTone * (0.4 + 7.5 * grain), vec3(0.195, 0.172, 0.142) * (0.7 + 3.0 * grain), bare * 0.7) * (1.0 - 0.45 * uWet) * mix(0.55, 1.0, vCoord.w) * mix(0.42, 1.0, crack);
+  #ifdef LOGS
+    if (vCoord.z < 0.0) {
+      // Pale new growth along a scalloped lip, rust bands further in.
+      float r = vCoord.x;
+      albedo = mix(vTone * (0.79 + 0.21 * sin(31.0 * r)), vec3(0.57, 0.414, 0.225), smoothstep(0.86, 0.97, r));
+      albedo = mix(vec3(0.27, 0.185, 0.105), albedo, smoothstep(-0.48, -0.1, vCoord.y));
+    } else {
+      // Moss spreads in islands up the damp side. Fine tufts catch light
+      // against the dark bark where the colony breaks up.
+      float green = fbm(vCoord.xy * vec2(6.0, 3.7));
+      float moss = smoothstep(0.67, 0.83, green + vDecay.x + 0.17 * n.y - 0.16);
+      vec3 tuft = mix(vec3(0.026, 0.039, 0.007), vec3(0.092, 0.119, 0.026), smoothstep(0.18, 0.64, green));
+      albedo = mix(albedo, tuft * (0.65 + 4.0 * grain) * (1.0 - 0.33 * uWet), moss);
+      albedo = mix(albedo, vec3(0.135, 0.078, 0.039) * (1.0 - vDecay.y) * crack, smoothstep(0.0, 0.1, vDecay.y));
+      // Fibres run along the trunk, softened where the moss has grown in.
+      vec3 bump = texture(uBarkN, uv).rgb, axis = vec3(vDecay.z, 0.0, vDecay.w);
+      float relief = (1.0 - vDecay.y) * (0.86 - 0.56 * moss);
+      n = normalize(n + (cross(n, axis) * (2.0 * bump.x - 1.0) - axis * (2.0 * bump.y - 1.0)) * relief);
+      albedo *= 0.6 + 0.4 * bump.z;
+    }
+  #endif
   float sun = ridgeSun(vWorld.xz, 0.2) * cloudSun(vWorld);
   if (sun > 0.001) sun *= nearSun(vWorld, n, distance(uCamera, vWorld), dither(gl_FragCoord.xy, uFrame));
   // Skylight has come down through leaves, which keep the blue.
-  o = vec4(albedo * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n) * vCoord.w * vec3(1.0, 0.94, 0.76)), 1.0);
+  vec3 direct = albedo * uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun;
+  vec3 sky = albedo * skyLight(n) * vCoord.w * vec3(1.0, 0.94, 0.76);
+  o = contactLight(sky + direct, sky, direct);
 }`;
 
 export class Meadow {
-  constructor(shared, water) {
+  constructor(shared, water, terrain) {
     this.group = new THREE.Group();
     this.perRadian = uniform(1000);
     const common = { ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWind', 'uGusts', 'uTime', 'uFrame', 'uWet', 'uLeaf', 'uNightLights', 'uLamps'), uPerRadian: this.perRadian };
@@ -409,6 +562,8 @@ export class Meadow {
     };
     this.ferns = make(FERN_VERTEX, CARD_FRAGMENT, ...sheets(6, [-1, 0, 1], [0, 0.25, 0.45, 0.65, 0.83, 1]));
     this.wood = make(WOOD_VERTEX, WOOD_FRAGMENT, ...sheets(1, [0, 0.2, 0.4, 0.6, 0.8, 1], [-1, -0.99, -0.5, 0, 0.5, 0.99, 1]));
+    this.logs = make(LOG_VERTEX, WOOD_FRAGMENT, ...sheets(4, [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1], [-1, -0.97, -0.6, -0.3, 0, 0.3, 0.6, 0.97, 1]));
+    this.logs.mesh.material.defines = { LOGS: 1 };
     this.water = water;
     this.plants = make(BANK_VERTEX, CARD_FRAGMENT, ...sheets(7, [-1, 1], [0, 0.37, 0.72, 1]));
     this.limbs = make(LIMB_VERTEX, WOOD_FRAGMENT, ...sheets(5, [0, 0.167, 0.333, 0.5, 0.667, 0.833, 1], LIMB_RINGS));
@@ -430,11 +585,14 @@ void main() {
       caster.frustumCulled = false;
       this.casters.add(caster);
     }
+    this.litter = new Litter(common, terrain);
+    this.group.add(this.litter.group);
     this.setDetail(1);
   }
 
   // Detail 1 is some 20,000 clumps of blades; lower thins and draws in the grass.
   setDetail(detail) {
+    this.litter.setDetail(detail);
     const set = ({ mesh, uniforms }, cell, reach) => {
       const count = Math.ceil((2 * reach) / cell);
       uniforms.uCell.value = cell;
@@ -453,6 +611,7 @@ void main() {
     set(this.sward, 1.1 / Math.sqrt(detail), 130 * Math.sqrt(detail));
     set(this.ferns, 1.15, 50 * Math.sqrt(detail));
     set(this.wood, 0.75, 34 * Math.sqrt(detail));
+    set(this.logs, 5, 32 * Math.sqrt(detail));
     this.inner.value = 5.5 * Math.sqrt(detail);
     this.beyond.value = 24 * Math.sqrt(detail);
     this.plants.uniforms.uReach.value = this.limbs.uniforms.uReach.value = 52 * Math.sqrt(detail);
@@ -468,6 +627,7 @@ void main() {
   // Return whether the nearest shadow map needs a refresh, even when
   // only the camera height or the selected detail changes.
   select(clearance, perRadian, view, width) {
+    this.litter.select(clearance, perRadian, view, width);
     this.perRadian.value = perRadian;
     this.close.mesh.visible = clearance < 4;
     this.blades.mesh.visible = clearance < 9;
@@ -475,6 +635,7 @@ void main() {
     this.sward.mesh.visible = clearance < 60;
     this.ferns.mesh.visible = clearance < 30;
     this.wood.mesh.visible = clearance < 20;
+    this.logs.mesh.visible = clearance < 20;
     for (const mesh of this.group.children) {
       if (mesh.visible && mesh.geometry.hasAttribute('stripStart')) selectStrips(mesh, view.elements, width);
     }

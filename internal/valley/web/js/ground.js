@@ -291,6 +291,21 @@ float bracken(vec2 xz, float share) {
 }
 `;
 
+// Local litter drifts and contact shade under the roots. Sample at vertices
+// in all three layers (soil, plants, loose litter). The terrain's fragment
+// shader already uses all 16 texture units guaranteed by WebGL 2.
+export const ROOT_GLSL = /* glsl */ `
+uniform sampler2D uRoots;
+uniform vec3 uRootGrid;
+vec2 rootCover(vec2 xz) {
+  if (uRootGrid.z == 0.0) return vec2(0.0);
+  float eye = distance(uCamera.xz, xz);
+  if (eye >= 22.0) return vec2(0.0);
+  vec2 uv = (xz - uRootGrid.xy) * uRootGrid.z + 0.5;
+  return textureLod(uRoots, uv, 0.0).rg * (1.0 - smoothstep(14.0, 22.0, eye));
+}
+`;
+
 export const TREETOP_GLSL = /* glsl */ `
 uniform sampler2D uCanopy; // height of the treetops above the ground, 4 m texels, 0.2 m steps
 float treetop(vec2 xz, float lod) {
@@ -314,8 +329,9 @@ float canopySun(vec2 xz, float up, vec2 slope, float jitter) {
 }
 `;
 
-const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${HEIGHT_GLSL}${PATCH_GLSL}${PAINT_GLSL}${TREETOP_GLSL}
+const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${HEIGHT_GLSL}${PATCH_GLSL}${PAINT_GLSL}${TREETOP_GLSL}${ROOT_GLSL}
 uniform vec2 uShell;
+out vec2 vRoots;
 out vec3 vWorld; out vec2 vShell; // canopy height added, share of it that shows
 void main() {
   // Patches of two sizes meet only if both work out the same height there, so what is
@@ -327,12 +343,13 @@ void main() {
   float show = smoothstep(uShell.x, uShell.y, eye);
   float top = show > 0.0 ? treetop(xz, clamp(log2(eye / 500.0), 0.0, 5.0)) * show : 0.0;
   vShell = vec2(top, show);
+  vRoots = rootCover(xz);
   vWorld = vec3(xz.x, h + top * 0.92, xz.y);
   gl_Position = uViewProj * vec4(fromCamera(vWorld), 1.0);
 }`;
 
 const FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LAMP_GLSL}${MAP_GLSL}${COVER_GLSL}${PAINT_GLSL}${SURFACE_GLSL}${TREETOP_GLSL}${CANOPY_SUN_GLSL}${BRACKEN_GLSL}${SHADOW_GLSL}
-in vec3 vWorld; in vec2 vShell;
+in vec3 vWorld; in vec2 vShell, vRoots;
 uniform vec3 uCamera, uGroundMean[8];
 uniform sampler2DArray uGroundA, uGroundN;
 uniform float uWet, uFrame;
@@ -393,6 +410,11 @@ void main() {
       float lit = (0.35 * gum + other) * (1.0 - smoothstep(0.12, 0.6, canopy + 0.25 * (patchy - 0.5)));
       float litter = gum + other - lit;
       turf += lit;
+      // Dense drifts break into islands of decomposing leaves and damp
+      // moss between the roots. Keep bare ground and open pasture clear.
+      float drift = smoothstep(0.15, 0.92, vRoots.r + 0.45 * (patchy - 0.5)) * smoothstep(0.0, 0.2, vRoots.r);
+      litter += drift * turf;
+      turf *= 1.0 - drift;
       float needles = c.weight[7], soil = c.weight[5] + c.weight[13], rubble = c.weight[6] + 0.2 * c.weight[12];
       // Under trees the satellite saw leaves, so the floor takes the scan's own colour.
       vec3 floorTint = clamp(sat / max(dot(sat, vec3(0.333)), 0.004), 0.6, 1.5);
@@ -401,6 +423,14 @@ void main() {
       // Tussocks and hollows, finer than the satellite sees.
       grassColour *= 1.0 + 0.6 * (0.5 * valueNoise(xz * 0.55 + 4.0) + 0.3 * valueNoise(xz * 1.7 + 9.0) + 0.2 * valueNoise(xz * 4.1) - 0.5) * smoothstep(4.0, 0.6, footprint);
       vec3 litterColour = mix(vec3(0.062, 0.049, 0.040), vec3(0.084, 0.061, 0.045), patchy) * mix(vec3(1.0), floorTint, 0.12);
+      if (eye < 30.0 && litter > 0.0) {
+        float fines = 0.51 * patchy + 0.31 * valueNoise(xz * 1.45) + 0.18 * valueNoise(xz * 6.2);
+        float damp = clamp(0.7 * c.weight[9] + 0.82 * c.weight[10] + 0.3 * canopy + 0.2 * uWet, 0.0, 1.0);
+        vec3 duff = mix(vec3(0.018, 0.012, 0.009), vec3(0.085, 0.044, 0.021), smoothstep(0.34, 0.7, fines));
+        float moss = damp * smoothstep(0.58, 0.74, 1.0 - fines + vRoots.g * 0.13);
+        duff = mix(duff, vec3(0.047, 0.061, 0.017), moss);
+        litterColour = mix(litterColour, duff, 1.0 - smoothstep(14.0, 30.0, eye));
+      }
       Mix m = Mix(vec3(0.0), vec2(0.0), 0.0);
       if (footprint < 1.5) {
         float bare = smoothstep(0.66, 0.8, fbm(xz * 0.9 + 40.0)) * 0.5;
@@ -475,6 +505,7 @@ void main() {
           gloss = max(gloss, uWet * (0.55 * kind.r + 0.35 * kind.g + 0.4 * kind.b));
         }
       }
+      made *= 1.0 - 0.65 * vRoots.g;
       // Rain darkens and seals; hollows hold water, and dry from their edges in.
       float puddle = 0.0;
       if (uWet > 0.0 && kept < 1.0 && nGround.y > 0.985) {

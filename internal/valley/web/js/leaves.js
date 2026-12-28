@@ -45,7 +45,7 @@ class Card {
   }
 
   // depth 0 is the back of the spray, 1 the front.
-  leaf(x, y, angle, length, width, [r, g, b], depth, { sweep = 0, belly = 0.4, rib = 0.14, lobes = 0 } = {}) {
+  leaf(x, y, angle, length, width, [r, g, b], depth, { sweep = 0, belly = 0.4, rib = 0.14, lobes = 0, twist = 0 } = {}) {
     const { rnd } = this;
     const shade = 0.52 + 0.48 * depth;
     const v = shade * (0.74 + 0.52 * rnd());
@@ -66,7 +66,16 @@ class Card {
         ctx.closePath();
       } else outline(ctx, length, width, sweep, belly);
       if (tilt) {
-        ctx.fillStyle = css(tx, ty, 0.35 + 0.65 * depth);
+        // A twisting tip catches a different strip of sky. Keep tx constant:
+        // it's also how the renderer chooses whole leaves to fade at the eye.
+        const light = 0.35 + 0.65 * depth;
+        if (twist) {
+          const turn = ctx.createLinearGradient(0, 0, sweep, length);
+          turn.addColorStop(0, css(tx, ty - 0.5 * twist, light));
+          turn.addColorStop(0.6, css(tx, ty, light));
+          turn.addColorStop(1, css(tx, ty + twist, light));
+          ctx.fillStyle = turn;
+        } else ctx.fillStyle = css(tx, ty, light);
         ctx.fill();
         return;
       }
@@ -81,7 +90,8 @@ class Card {
       ctx.lineWidth = Math.max(0.8, width * 0.12);
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.quadraticCurveTo(0, length * 0.5, sweep, length * 0.96);
+      if (twist) ctx.bezierCurveTo(0, length * belly * 0.7, sweep, length * (belly + 0.35), sweep, length);
+      else ctx.quadraticCurveTo(0, length * 0.5, sweep, length * 0.96);
       ctx.stroke();
     });
   }
@@ -89,32 +99,42 @@ class Card {
 
 const TWIG = 'rgb(112,84,62)';
 
-function gum(c, { count, length, width, sweep, colour, young }) {
+export function gum(c, { count, length, width, sweep, colour, young }) {
   const { rnd } = c;
-  const sprigs = Array.from({ length: 9 }, (_, i) => {
-    const x = SIZE * (0.5 + (i / 8 - 0.5) * 0.72 + (rnd() - 0.5) * 0.08);
-    const drop = SIZE * (0.42 + 0.3 * rnd()) * (1 - 0.35 * Math.abs(i / 8 - 0.5) * 2);
-    return { x, y: SIZE * (0.10 + 0.12 * Math.abs(i / 8 - 0.5) * 2 + 0.05 * rnd()), drop, sway: (rnd() - 0.5) * SIZE * 0.14 };
+  const bough = Array.from({ length: 9 }, (_, i) => {
+    const t = (i - 4) * 0.09 + (rnd() - 0.5) * 0.047;
+    return [SIZE * (0.5 + t), SIZE * (0.056 + 0.92 * t * t + 0.016 * rnd())];
   });
-  // The twig they hang from bows down to each side, and carries leaves itself.
-  const over = [-1, 1].map((side) => [0, 0.36 + 0.06 * rnd()].map((t) => [SIZE * (0.5 + side * t), SIZE * (0.05 + 0.75 * t * t)]));
-  for (const [a, b] of over) {
-    c.twig([a, [(a[0] + b[0]) / 2, a[1] + (b[1] - a[1]) * 0.25], b], 3.4, TWIG);
-    sprigs.push({ x: a[0], y: a[1], drop: b[1] - a[1], sway: b[0] - a[0], bow: true });
-  }
-  for (const s of sprigs) if (!s.bow) c.twig([[s.x, s.y], [s.x + s.sway * 0.4, s.y + s.drop * 0.5], [s.x + s.sway, s.y + s.drop]], 2.2, TWIG);
+  c.twig(bough, 3.4, TWIG);
+  const sprigs = bough.map(([x, y]) => {
+    const drop = SIZE * (0.46 + 0.3 * rnd()) * (1 - 0.9 * Math.abs(x / SIZE - 0.5));
+    const bow = SIZE * (rnd() - 0.5) * 0.12;
+    const sway = SIZE * (rnd() - 0.5) * 0.15;
+    const line = Array.from({ length: 6 }, (_, i) => {
+      const t = i / 5;
+      return [x + t * sway + bow * Math.sin(t * Math.PI), y + t * drop];
+    });
+    c.twig(line, 2.1, TWIG);
+    return line;
+  });
+  // Carry some leaves along the bough itself.
+  sprigs.push(bough.slice(0, 5), bough.slice(4));
   for (let i = 0; i < count; i++) {
     const depth = i / count;
-    const s = sprigs[Math.floor(rnd() * sprigs.length)];
+    const k = Math.floor(rnd() * sprigs.length);
+    const s = sprigs[k];
     const t = rnd();
-    const x = s.x + s.sway * t + (rnd() - 0.5) * 16;
-    const y = s.y + s.drop * (s.bow ? t * t : t);
-    const l = length * (0.7 + 0.5 * rnd());
-    const angle = (rnd() - 0.5) * (s.bow ? 4.6 : 1.9 * (0.55 + 0.45 * (1 - t)));
-    const tip = x - Math.sin(angle) * l;
-    if (y + l > SIZE - 4 || tip < 4 || tip > SIZE - 4) continue;
-    const hue = rnd() < young ? [0.58, 0.44, 0.28] : colour;
-    c.leaf(x, y, angle, l, width * (0.8 + 0.4 * rnd()), hue, depth, { sweep: (rnd() - 0.5) * sweep, belly: 0.3 });
+    const step = t * (s.length - 1);
+    const j = Math.floor(step);
+    const [x, y] = s[j].map((v, axis) => v + (step - j) * (s[j + 1][axis] - v));
+    const l = length * (0.66 + 0.6 * rnd());
+    const angle = (rnd() - 0.5) * (k >= bough.length ? 4.2 : 2.35 - t);
+    const curve = sweep * (0.24 * Math.sign(angle) + (rnd() - 0.5) * 0.82);
+    const tip = x - Math.sin(angle) * l + Math.cos(angle) * curve;
+    const end = y + Math.cos(angle) * l + Math.sin(angle) * curve;
+    if (end < 4 || end > SIZE - 4 || tip < 4 || tip > SIZE - 4) continue;
+    const hue = rnd() < young ? [0.66, 0.415, 0.24] : colour;
+    c.leaf(x, y, angle, l, width * (0.65 + 0.6 * rnd()), hue, depth, { sweep: curve, belly: 0.31, twist: (rnd() - 0.5) * 0.64 });
   }
 }
 

@@ -6,7 +6,8 @@ import { FERN, TUSSOCK } from './leaves.js';
 import { lerp, smoothstep } from './maths.js';
 import { creekBed, creekDrift, creekLevel } from './ribbons.js';
 
-const BROADLEAF = 3, SHRUB = 6;
+export const BROADLEAF = 3, SHRUB = 6;
+export const RUNNER_MAX = 0.32; // metres, below the smallest upright shrub
 export const TWIG_REACH = 24;
 export const LIMB_RINGS = [0, 0.01, 0.18, 0.36, 0.53, 0.68, 0.85, 0.99, 1];
 
@@ -116,18 +117,22 @@ export function creekBanks({ data, index, bar }, eyeX, eyeZ, reach) {
       const rnd = random(a.seed), end = random(b.seed);
       const from = rnd(), to = end();
       const patches = [rnd(), rnd(), rnd(), end()];
+      const patchAt = (t) => {
+        const p = Math.min(2, Math.floor(3 * t));
+        return lerp(patches[p], patches[p + 1], smoothstep(p, p + 1, 3 * t));
+      };
+      const floodLine = (patch, bend) => (1.84 - 0.63 * patch) * smoothstep(0.15, 0.62, bend);
       const count = Math.ceil(length * 6);
       for (let k = 0; k < count; k++) {
         const t = (k + rnd()) / count;
         const u = lerp(a.x, b.x, t), v = lerp(a.z, b.z, t);
         const bend = gravel(t, u, v);
-        const p = Math.floor(3 * t);
-        const patch = lerp(patches[p], patches[p + 1], smoothstep(p, p + 1, 3 * t));
+        const patch = patchAt(t);
         const stand = lerp(from, to, smoothstep(0, 1, t));
         const seed = rnd(), back = 0.12 + 2.35 * rnd();
         // Leave bare gravel below the flood line. Higher up, a few
         // thickets reach back out over the ends of the bar.
-        const line = (1.84 - 0.63 * patch) * smoothstep(0.15, 0.62, bend);
+        const line = floodLine(patch, bend);
         if (back < line) continue;
         const exposed = Math.min(bend, 0.76) * (1 - smoothstep(0.05, 0.63, back - line));
         const cover = smoothstep(0.24, 0.66, stand + 0.62 * (patch - 0.5) - 0.86 * Math.min(bend, exposed));
@@ -139,6 +144,21 @@ export function creekBanks({ data, index, bar }, eyeX, eyeZ, reach) {
         const leaves = layer < FERN && size > 0.94 ? layer + CLUSTER : layer;
         // Cull only after consuming the random sequence for this plant.
         if (near(x, z)) plants.push(x, lerp(a.y, b.y, t), z, seed, nx, nz, size, leaves);
+        // Root a pair of low runners on the light side of some thickets.
+        // Sample them independently so moving the window across a parent
+        // never moves its shoots or changes the next plant in the sequence.
+        if (layer >= FERN || size < 0.8 || seed > 0.26 || back < line + 0.38) continue;
+        const runner = random(seed * 0x100000000);
+        for (const way of [-1, 1]) {
+          const along = t + way * (0.06 + 0.16 * runner()) / length;
+          const up = back - 0.1 - 0.15 * runner();
+          const edgeX = lerp(a.x, b.x, along), edgeZ = lerp(a.z, b.z, along);
+          const rx = edgeX - nx * up, rz = edgeZ - nz * up;
+          const turn = runner(), height = RUNNER_MAX * (0.48 + 0.52 * runner());
+          if (along < 0 || along > 1 || !near(rx, rz)) continue;
+          if (up < floodLine(patchAt(along), gravel(along, edgeX, edgeZ))) continue;
+          plants.push(rx, lerp(a.y, b.y, along), rz, turn, nx, nz, height, layer);
+        }
       }
       const depth = (x, z) => {
         const across = sign * (half - (x - a.x) * nx - (z - a.z) * nz);
