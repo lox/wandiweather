@@ -32,6 +32,30 @@ function sample(x, y, z, dem, air) {
   return { wind, up: lift({ x, y, z, height }, slope, air, dem, wind) };
 }
 
+// A sudden loss of upflow or headwind takes tension out of the lines.
+// Compare both winds along the *current* course, so a turn in steady
+// wind cannot unload the wing. Never mutate a previous sample — the
+// launch preview shares that history with the runner.
+function support(local, previous, blend, head) {
+  if (!previous) return { ...local, loss: 0 };
+  const loss = previous.up - local.up + 0.45 * (head(previous.wind) - head(local.wind));
+  return {
+    // Average the pressure deficit across this frame. A long frame
+    // otherwise amplifies the same gust compared with short frames.
+    loss: loss * (1 - 0.5 * blend),
+    up: lerp(previous.up, local.up, blend),
+    wind: [lerp(previous.wind[0], local.wind[0], blend), lerp(previous.wind[1], local.wind[1], blend)],
+  };
+}
+
+function fold(current, target, dt) {
+  // A gust reaching the other tip starts a new fold, even if weaker.
+  const entering = current * target < 0 || Math.abs(target) > Math.abs(current);
+  const rate = entering ? 15 : 1.85;
+  const value = lerp(current, target, 1 - Math.exp(-dt * rate));
+  return !target && Math.abs(value) < 0.001 ? 0 : value;
+}
+
 // Approximate polar for a recreational wing. Minimum sink is just below
 // trim. Deep brake adds drag much faster than the first few centimetres.
 function sink(speed, bank = 0) {
@@ -53,8 +77,12 @@ export class Paraglider {
     this.heading = this.course = heading; // nose and direction of travel through the air
     this.yawRate = 0;
     this.turnLoad = this.spiral = 0;
+    this.stall = this.stallDrop = 0;
+    this.frontal = 0;
+    this.tuck = 0; // negative on the left, positive on the right
     this.bank = this.airBank = 0;
-    this.speed = TRIM;
+    this.forwardSpeed = TRIM;
+    this.sink = TRIM_SINK; // down through the airmass, m/s
     this.climb = 0;
     this.lift = 0;
     this.result = null;
@@ -69,6 +97,16 @@ export class Paraglider {
     this.surge = this.surgeRate = 0;
     this.bodyRoll = this.bodyPitch = this.pitch = 0;
   }
+
+  // The seat can drift backwards through the air in a full stall.
+  // Instruments and line noise use the magnitude even then.
+  get speed() { return Math.abs(this.forwardSpeed); }
+
+  // A panel already folded under the nose cannot also tuck at the tip.
+  get frontFold() { return this.frontal * (1 - this.stall); }
+  get tipFold() { return this.tuck * (1 - this.frontal) * (1 - this.stall); }
+  get leftFold() { return Math.max(0, -this.tipFold); }
+  get rightFold() { return Math.max(0, this.tipFold); }
 
   // One input shifts weight and pulls the inside toggle. Pulling both
   // brakes uses up some of the available travel on the inside.
@@ -91,11 +129,34 @@ export class Paraglider {
     this.spiral = smoothstep(0.44, 0.94, Math.abs(this.turnLoad));
     const bank = BANK * (0.34 * this.weight + 0.66 * differential);
     const previousBank = this.bank;
-    this.bank = clamp(bank + this.airBank + 0.56 * Math.sign(this.turnLoad) * this.spiral, -1.14, 1.14);
+    const authority = 1 - this.stall - 0.8 * this.frontFold;
+    const spiralBank = 0.56 * Math.sign(this.turnLoad) * this.spiral;
+    this.bank = clamp(authority * (bank + this.airBank + spiralBank) + 0.52 * this.tipFold, -1.14, 1.14);
     // Tension on both sets of lines carries the seat through most of
     // the wing's roll. The remaining swing is free to lag and overshoot.
     this.swing += 0.7 * (this.bank - previousBank);
-    return (right - left) / INSIDE_BRAKE - differential;
+    return authority * ((right - left) / INSIDE_BRAKE - differential);
+  }
+
+  // Model loss of attached flow only after both toggles have travelled
+  // well past the slow-glide range and the wing has shed its speed. The
+  // canopy needs time to refill even if the pilot lets go immediately.
+  separate(dt) {
+    const pull = Math.min(this.leftBrake, this.rightBrake);
+    const deep = smoothstep(0.86, 0.99, pull);
+    const slow = smoothstep(6.85, 6.15, this.speed);
+    const target = deep * slow;
+    const before = this.stall;
+    this.stall = lerp(before, target, 1 - Math.exp(-dt * (target > before ? 1.45 : 2.9)));
+    if (!target && this.stall < 0.001) this.stall = 0;
+
+    // As the flow breaks away, the wing kicks back and the seat drops.
+    // Only newly lost support adds sink (m/s). Drag arrests the drop
+    // even if the pilot holds the brakes all the way down.
+    this.surgeRate -= Math.max(0, this.stall - before);
+    const loss = smoothstep(0.35, 0.92, this.stall) - smoothstep(0.35, 0.92, before);
+    this.stallDrop = Math.min(4, this.stallDrop * Math.exp(-1.9 * dt) + 8 * Math.max(0, loss));
+    if (!this.stall && this.stallDrop < 0.001) this.stallDrop = 0;
   }
 
   // Unequal brake drag yaws the nose ahead of the flight path on entry.
@@ -103,8 +164,9 @@ export class Paraglider {
   // them back into alignment, with opposite slip on rollout.
   turn(dt, brakeChange) {
     const slip = this.heading - this.course;
-    const rate = GRAVITY * Math.tan(this.bank) / this.speed;
-    const yaw = rate + 0.94 * brakeChange - 2.4 * slip;
+    const rate = GRAVITY * Math.tan(this.bank) / Math.max(5, this.speed);
+    // Drag on the folded tip pulls the nose towards the missing lift.
+    const yaw = rate + 0.94 * brakeChange + 0.8 * this.tipFold - 2.4 * slip;
     this.yawRate = lerp(this.yawRate, yaw, 1 - Math.exp(-9 * dt));
     this.heading += this.yawRate * dt;
     this.course += (rate + 0.45 * slip) * dt;
@@ -115,9 +177,14 @@ export class Paraglider {
   suspend(dt, acceleration) {
     const lateral = GRAVITY * Math.tan(this.bank);
     const roll = lateral * Math.cos(this.swing) - GRAVITY * Math.sin(this.swing);
-    const pitch = acceleration * Math.cos(this.surge) - GRAVITY * Math.sin(this.surge);
+    // In a vertical descent the canopy rocks about a point aft of the
+    // pilot. Flow from below drives small swings, while drag on a fast
+    // sweep limits their amplitude. Normal damping returns on recovery.
+    const restoring = GRAVITY * (1 + 2.25 * this.stall);
+    const pitch = acceleration * Math.cos(this.surge) - restoring * Math.sin(this.surge + 0.25 * this.stall);
+    const damping = lerp(1.55, 1.3 * this.surgeRate ** 2 - 0.28, this.stall);
     this.swingRate += dt * (roll / LINES - 1.65 * this.swingRate);
-    this.surgeRate += dt * (pitch / LINES - 1.55 * this.surgeRate);
+    this.surgeRate += dt * (pitch / LINES - damping * this.surgeRate);
     this.swing += this.swingRate * dt;
     this.surge += this.surgeRate * dt;
     const settle = 1 - Math.exp(-6 * dt);
@@ -134,7 +201,7 @@ export class Paraglider {
       this.y -= this.height;
       this.height = 0;
     }
-    this.speed = 0;
+    this.forwardSpeed = 0;
     this.standing = 1;
     this.inflation = 0;
     this.groundSpeed = this.running ? clamp(groundSpeed, 0, 7.5) : Math.max(0, groundSpeed);
@@ -145,7 +212,7 @@ export class Paraglider {
     const height = this.height + lerp(1, LINES, this.inflation);
     this.wind = windAt(this.x, this.z, height, air);
     const along = this.wind[0] * Math.sin(this.heading) - this.wind[1] * Math.cos(this.heading);
-    this.speed = Math.max(0, this.groundSpeed - along);
+    this.forwardSpeed = Math.max(0, this.groundSpeed - along);
     this.inflation = clamp(this.inflation + dt * clamp(this.speed - 3, -2, 7) / 6.6);
     return this.inflation === 1 && this.speed >= 6;
   }
@@ -239,7 +306,7 @@ export class Paraglider {
       this.running = true;
       this.runTime = 0;
       const [east, south] = this.wind ?? air.wind;
-      this.groundSpeed = clamp(this.speed * Math.cos(this.heading - this.course) + east * Math.sin(this.heading) - south * Math.cos(this.heading), 0, 7.5);
+      this.groundSpeed = clamp(this.forwardSpeed * Math.cos(this.heading - this.course) + east * Math.sin(this.heading) - south * Math.cos(this.heading), 0, 7.5);
       this.standing = 1;
       this.climb = this.bank = this.stride = 0;
     }
@@ -247,6 +314,8 @@ export class Paraglider {
     const settle = Math.exp(-dt * 6);
     this.swing *= settle;
     this.surge *= settle;
+    this.surgeRate *= settle;
+    this.stallDrop *= settle;
     this.pitch *= settle;
     this.bodyPitch *= settle;
     this.weight *= settle;
@@ -254,12 +323,40 @@ export class Paraglider {
     this.bodyRoll *= settle;
     this.groundSpeed = Math.max(0, this.groundSpeed - dt * 10);
     if (this.groundSpeed && !this.step(this.groundSpeed * dt)) this.groundSpeed = 0;
-    this.speed = this.groundSpeed;
+    this.forwardSpeed = this.groundSpeed;
     this.inflation = smoothstep(1.05, 0.24, this.runTime);
     return this.runTime >= 1.5;
   }
 
-  load(dem, air) {
+  // A jump in the weather timeline is not a gust passing the pilot.
+  resetAir() {
+    this.leftAir = this.centreAir = this.rightAir = null;
+    this.wind = this.loadedLift = null;
+  }
+
+  // Fast entry, slower refill. The bar reduces the margin in broken
+  // air. A constant downdraft by itself only changes the glide path.
+  unload(dt, bar, left, centre, right, head) {
+    const blend = 1 - Math.exp(-dt / 0.55);
+    this.leftAir = support(left, this.leftAir, blend, head);
+    this.centreAir = support(centre, this.centreAir, blend, head);
+    this.rightAir = support(right, this.rightAir, blend, head);
+    const difference = this.rightAir.loss - this.leftAir.loss;
+    const peak = Math.max(this.leftAir.loss, this.rightAir.loss);
+    const threshold = 2.1 - 0.95 * bar;
+    const strength = smoothstep(threshold, threshold + 1.45, peak);
+    const uneven = smoothstep(0.35, 1.25, Math.abs(difference));
+    const target = Math.sign(difference) * strength * uneven * (1 - this.stall);
+    this.tuck = fold(this.tuck, target, dt);
+
+    // Only a coherent loss across all three samples folds the nose.
+    const broad = Math.min(this.leftAir.loss, this.centreAir.loss, this.rightAir.loss);
+    const margin = 3.25 - 1.85 * bar;
+    const nose = smoothstep(margin, margin + 1.25, broad) * (1 - this.stall);
+    this.frontal = fold(this.frontal, nose, dt);
+  }
+
+  load(dem, air, dt, bar) {
     // Sample the actual span once per frame. Lift on the left pushes
     // that side up, banking right, even when both hands are raised.
     const dx = Math.cos(this.heading), dz = Math.sin(this.heading);
@@ -277,19 +374,33 @@ export class Paraglider {
     const difference = left.up - right.up;
     const tilt = 0.09 * difference * smoothstep(0.08, 0.32, Math.abs(difference));
     const roll = clamp(tilt + 0.025 * (head(left.wind) - head(right.wind)), -0.18, 0.18);
+    this.unload(dt, bar, left, centre, right, head);
     // A change of wind along the track changes airspeed immediately.
     // Turning through a steady wind must never create that impulse.
     const { wind } = centre;
-    if (this.wind) this.speed = clamp(this.speed + head(wind) - head(this.wind), 5, 17);
+    if (this.wind) {
+      // A rising gust limit during recovery cannot accelerate the wing.
+      const floor = Math.min(this.forwardSpeed, 5 - 6 * this.stall - 2 * this.frontFold);
+      this.forwardSpeed = clamp(this.forwardSpeed + head(wind) - head(this.wind), floor, 17);
+    }
     this.wind = wind;
     return { wind, rising, roll };
   }
 
-  descent(dt, initial, bar) {
+  descent(dt, initial, bar, approachSink) {
+    // The landing circuit predicts the descent of an open wing.
+    const foldSink = 2.85 * Math.abs(this.tipFold) + 4.6 * this.frontFold;
+    if (approachSink != null) return approachSink + foldSink;
+
     // Express kinetic energy per unit weight in metres. Diving to gain
     // speed costs that much height, on top of the aerodynamic losses.
     const spent = (this.speed ** 2 - initial ** 2) / (2 * GRAVITY);
-    const drag = sink(this.speed, this.bank);
+    // The normal glide polar ends at deep brake. Beyond it the pilot
+    // descends under the diminished area of the crumpled wing.
+    const glide = sink(this.stall || this.frontFold ? Math.max(6, this.speed) : this.speed, this.bank);
+    // The refilling wing checks the fall on each forward swing.
+    const stalled = 8.3 - 0.8 * this.surgeRate;
+    const drag = lerp(glide, stalled, this.stall) + this.stallDrop + foldSink;
     if (spent >= 0) return drag + spent / dt;
     // One flare per approach. Only a fresh brake pull converts lost
     // kinetic energy into metres of reduced sink. A long pull runs out.
@@ -305,7 +416,8 @@ export class Paraglider {
     }
     // A clean rollout turns some excess airspeed back into height.
     // Pulling both brakes dissipates more of it in drag.
-    const recovered = bar < 0 ? 0.15 : 0.78;
+    const intact = 1 - this.frontFold - Math.abs(this.tipFold);
+    const recovered = (bar < 0 ? 0.15 : 0.78) * intact ** 4;
     return drag + recovered * spent / dt;
   }
 
@@ -313,9 +425,9 @@ export class Paraglider {
     if (this.result || dt <= 0) return;
     const { explorer } = this;
     const { dem } = explorer.viewer;
-    const { wind, rising, roll } = this.load(dem, air);
+    const { wind, rising, roll } = this.load(dem, air, dt, bar);
     // Integrate the turn in small steps even when the renderer is busy.
-    const initial = this.speed;
+    const initial = this.forwardSpeed;
     if (this.height > 6) this.flare = null;
     if (this.flare && bar >= -0.55) this.flare.active = false;
     if (this.height > 2) this.departing = false;
@@ -324,20 +436,30 @@ export class Paraglider {
     const step = dt / steps;
     for (let i = 0; i < steps; i++) {
       const brakeChange = this.steer(step, turn, bar, roll);
-      const previous = this.speed;
-      const target = lerp(TRIM + 4 * bar, 14.5, this.spiral);
-      this.speed = lerp(previous, target, 1 - Math.exp(-1.8 * step));
+      const previous = this.forwardSpeed;
+      if (approachSink == null) this.separate(step);
+      const glide = lerp(TRIM + 4 * bar, 14.5, this.spiral);
+      const area = 1 - 0.28 * Math.abs(this.tipFold) - 0.72 * this.frontFold;
+      const drift = -0.32 - 0.5 * this.surgeRate;
+      const target = lerp(glide, drift, this.stall) * area;
+      const drag = 1.8 + 2.5 * this.frontFold;
+      this.forwardSpeed = lerp(previous, target, 1 - Math.exp(-drag * step));
       // Let the slope fall away before spending clearance to accelerate
       // from running speed. The wing has no energy reserve at liftoff.
-      if (this.departing && this.speed > previous) {
+      if (this.departing && this.forwardSpeed > previous) {
         const available = Math.max(0, this.height) * 1.6 * step;
-        this.speed = Math.min(this.speed, Math.sqrt(previous ** 2 + 2 * GRAVITY * available));
+        this.forwardSpeed = Math.min(this.forwardSpeed, Math.sqrt(previous ** 2 + 2 * GRAVITY * available));
       }
-      this.suspend(step, (this.speed - previous) / step);
+      this.suspend(step, (this.forwardSpeed - previous) / step);
       this.turn(step, brakeChange);
-      this.x += (Math.sin(this.course) * this.speed + wind[0]) * step;
-      this.z += (-Math.cos(this.course) * this.speed + wind[1]) * step;
-      lost += (approachSink ?? this.descent(step, previous, bar)) * step;
+      this.x += (Math.sin(this.course) * this.forwardSpeed + wind[0]) * step;
+      this.z += (-Math.cos(this.course) * this.forwardSpeed + wind[1]) * step;
+      // Loss of lift can unload the pilot only as far as free fall.
+      // Limit the acceleration through the air before applying lift.
+      const sink = this.descent(step, previous, bar, approachSink);
+      const unloaded = this.stall || this.tuck || this.frontal;
+      this.sink = unloaded ? Math.min(sink, this.sink + GRAVITY * step) : sink;
+      lost += this.sink * step;
     }
     if (Math.abs(this.x) > AIR || Math.abs(this.z) > AIR) {
       this.x = clamp(this.x, -AIR, AIR);
@@ -355,7 +477,8 @@ export class Paraglider {
     this.loadedLift ??= this.lift;
     const change = this.lift - this.loadedLift;
     this.loadedLift += change * (1 - Math.exp(-dt / 0.22));
-    const angle = 0.046 * change - 0.026 * (this.speed - initial) / dt - 0.25 * this.surge
+    const angle = 0.046 * change - 0.026 * (this.forwardSpeed - initial) / dt - 0.25 * this.surge
+      - 0.16 * this.stall * this.surgeRate
       - 0.05 * bar - 0.23 * this.spiral + (this.flare?.active ? 0.06 : 0);
     this.pitch = lerp(this.pitch, clamp(angle, -0.25, 0.25), 1 - Math.exp(-7 * dt));
     this.climb = approachSink == null ? this.loadedLift - descent : -descent;

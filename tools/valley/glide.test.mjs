@@ -337,7 +337,11 @@ test('Shift changes the strength of held Glide controls without a second keypres
   assert.ok(Math.abs(e.pilot.speed - 9.2) < 0.1);
   key(e, 'ShiftLeft');
   advance(e, 4);
-  assert.ok(Math.abs(e.pilot.speed - 6) < 0.1 && e.pilot.climb < -3);
+  assert.ok(e.pilot.stall > 0.95 && e.pilot.speed < 2 && e.pilot.climb < -7);
+  key(e, 'ShiftLeft', false);
+  advance(e, 5);
+  assert.equal(e.pilot.stall, 0);
+  assert.ok(Math.abs(e.pilot.speed - 9.2) < 0.1, 'still holding light brake');
 });
 
 test('the same slope launches into a headwind and stays grounded with a tailwind', () => {
@@ -490,6 +494,45 @@ test('the chase view follows a slip across north while the pilot still faces the
   assert.equal(viewer.camera.position.x, p.x);
 });
 
+test('the stall drop leaves the chase camera behind and dips the pilot view unless motion is reduced', () => {
+  for (const firstPerson of [false, true]) {
+    const e = visitor(200);
+    e.startGlide();
+    if (firstPerson) e.switchView();
+    advance(e, 2);
+    const { viewer, pilot, glideView } = e;
+    const offset = () => viewer.camera.position.y - pilot.y;
+    const height = offset(), pitch = viewer.pitch;
+    key(e, 'ShiftLeft');
+    key(e, 'KeyS');
+    advance(e, 2);
+    if (firstPerson) assert.equal(offset(), height, 'stay seated');
+    else assert.ok(offset() > height + 1.5, 'fall away from the camera');
+    assert.ok(viewer.pitch < pitch - 0.05, 'look down into the drop');
+    glideView.follow(pilot, 1 / 30, true, air);
+    assert.ok(Math.abs(offset() - height) < 1e-6 && Math.abs(viewer.pitch - pitch) < 1e-6);
+    advance(e, 4);
+    assert.ok(Math.abs(offset() - height) < 0.1, 'follow the steady descent again');
+  }
+});
+
+test('touching down in the first drop settles the chase camera without a jump', () => {
+  const e = visitor(8);
+  e.startGlide();
+  key(e, 'ShiftLeft');
+  key(e, 'KeyS');
+  advance(e, 1.8);
+  const { camera } = e.viewer;
+  for (let i = 0; i < 20 && !e.pilot.result; i++) {
+    const before = camera.position.y;
+    advance(e, 1 / 30);
+    assert.ok(Math.abs(camera.position.y - before) < 0.8);
+  }
+  assert.equal(e.pilot.result, 'landed');
+  advance(e, 2);
+  assert.equal(e.mode, 'walk');
+});
+
 test('in a tight spiral the chase view looks down and keeps the banked canopy on a phone', () => {
   const e = visitor();
   const { viewer } = e;
@@ -524,4 +567,14 @@ test('in a tight spiral the chase view looks down and keeps the banked canopy on
     e.glideView.follow(e.pilot, 1 / 30, true, air);
     assert.equal(viewer.pitch, straight);
   }
+});
+
+test('the Tour reaches the bridge without losing the camera on the last approach frame', () => {
+  const explorer = visitor(70);
+  explorer.tour([{ x: -112, z: -630, height: 1.8, seconds: 8 }]);
+  for (let i = 0; i < 8 * 60; i++) explorer.update(1 / 60, air);
+  const eye = explorer.viewer.camera.position;
+  assert.ok(Math.abs(eye.y - 401.8) < 1e-6, 'the eye stays 1.8 m above level ground');
+  assert.equal(eye.x, -112);
+  assert.equal(eye.z, -630);
 });

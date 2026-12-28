@@ -146,6 +146,13 @@ export class Soaring {
     this.departures = 0;
   }
 
+  // A change of weather or a scrub of the time strip is shared by
+  // every pilot, including flights that continue after a small jump.
+  resetAir() {
+    this.explorer.pilot?.resetAir();
+    for (const { p } of this.pilots) p?.resetAir();
+  }
+
   update(dt, air, time = 0) {
     this.eagles.update(dt, air);
     // A time jump (including Sunny practice) calls for a different day's

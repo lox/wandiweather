@@ -303,6 +303,7 @@ export class Built {
     const solid = material(SOLID_VERTEX, SOLID_FRAGMENT, {}, { uSigns: uniform(signs) });
     const cast = material(`${HEADER}${CAST_GLSL}\nin vec3 position; in vec4 tint; void main() { gl_Position = tint.a * 255.0 > 15.5 ? vec4(0.0, 0.0, -9.0, 1.0) : castPosition(position); }`, // all but chain mesh and windsocks
       `${HEADER}\nout vec4 o; void main() { o = vec4(1.0); }`);
+    cast.colorWrite = false;
     this.blocks = solids.map(({ reach, position, normal, uv, tint, info, index }) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(position, 3));

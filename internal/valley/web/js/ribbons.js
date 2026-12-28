@@ -405,10 +405,50 @@ export function buildRibbons(features) {
 
   quads.sort((a, b) => a.order - b.order);
   const data = new Float32Array(quads.length * 28);
-  const index = new Uint32Array(quads.length * 6);
-  quads.forEach(({ v, i }, k) => {
-    data.set(v.subarray(i * 14, i * 14 + 28), k * 28);
-    index.set([0, 1, 2, 1, 3, 2].map((e) => e + k * 4), k * 6);
-  });
-  return { data, index };
+  quads.forEach(({ v, i }, k) => data.set(v.subarray(i * 14, i * 14 + 28), k * 28));
+  return indexRibbons(data);
+}
+
+// The two finest paint windows move almost every frame on a fast flight.
+// Give each kilometre of the survey a static draw range with enough overlap
+// for either window, so moving the eye never overwrites a busy GPU buffer.
+const TILE = 1024, MARGIN = 256;
+const tile = (x, z) => Math.round(x / TILE) + ',' + Math.round(z / TILE);
+
+export function indexRibbons(data) {
+  const lists = new Map();
+  let total = data.length / 28;
+  for (let i = 0; i < data.length; i += 28) {
+    const x0 = Math.min(data[i], data[i + 7], data[i + 14], data[i + 21]);
+    const x1 = Math.max(data[i], data[i + 7], data[i + 14], data[i + 21]);
+    const z0 = Math.min(data[i + 1], data[i + 8], data[i + 15], data[i + 22]);
+    const z1 = Math.max(data[i + 1], data[i + 8], data[i + 15], data[i + 22]);
+    for (let x = Math.round((x0 - MARGIN) / TILE); x <= Math.round((x1 + MARGIN) / TILE); x++) {
+      for (let z = Math.round((z0 - MARGIN) / TILE); z <= Math.round((z1 + MARGIN) / TILE); z++) {
+        const key = x + ',' + z;
+        if (!lists.has(key)) lists.set(key, []);
+        lists.get(key).push(i / 7);
+        total++;
+      }
+    }
+  }
+  // Keep one copy of the vertices. Each list follows the original blend
+  // order, including quads that cross a tile without a corner inside it.
+  const index = new Uint32Array(total * 6), ranges = new Map();
+  let k = 0;
+  const quad = v => {
+    index[k++] = v; index[k++] = v + 1; index[k++] = v + 2;
+    index[k++] = v + 1; index[k++] = v + 3; index[k++] = v + 2;
+  };
+  for (let v = 0; v < data.length / 7; v += 4) quad(v);
+  ranges.set('all', [0, k]);
+  for (const [key, list] of lists) {
+    ranges.set(key, [k, list.length * 6]);
+    for (const v of list) quad(v);
+  }
+  return { data, index, ranges };
+}
+
+export function ribbonRange(ranges, x, z, half) {
+  return ranges.get(half > MARGIN ? 'all' : tile(x, z)) ?? [0, 0];
 }

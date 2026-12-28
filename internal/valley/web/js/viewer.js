@@ -159,7 +159,7 @@ export class Viewer {
     this.meadow = new Meadow({
       ...shared, ...this.near.mob.shared, ...this.wildlife.grazing, ...this.terrain.demUniforms, ...this.roots.shared, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow,
       uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt,
-    }, structures.water, this.terrain);
+    }, structures.water, this.terrain, { ...manifest.cover, map });
     this.scene.add(this.meadow.group);
     this.near.scene.add(this.meadow.casters);
     this.planted = this.ask('forest', { from: [eye.x, eye.z] }, (block) => {
@@ -169,6 +169,12 @@ export class Viewer {
       this.near.forget();
       this.selection = null;
     }).finally(() => this.worker.terminate());
+    // Link ground-level programs while the worker plants the forest. The
+    // first descent otherwise compiles the whole understory mid-flight.
+    this.renderer.compile(this.scene, this.camera);
+    this.ground.selectMaterial(0, 0);
+    this.renderer.compile(this.ground.surface, this.camera);
+    this.renderer.compile(this.near.scene, this.near.camera);
     this.resize();
     addEventListener('resize', () => this.resize());
     this.loaded = true;
@@ -180,15 +186,20 @@ export class Viewer {
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.post.resize(w, h);
     this.output = [w, h];
-    this.setScale(this.scale);
+    this.setScale(this.scale, this.resolveScale);
   }
 
   // Render resolution as a share of output resolution.
-  setScale(scale) {
+  setScale(scale, resolveScale = 1) {
     this.scale = scale;
+    this.resolveScale = resolveScale;
     const [w, h] = this.output;
+    // Keep at least a 1080p pixel budget for history and bloom. The final
+    // sharpening and tone mapping pass still draws at native resolution.
+    const resolve = Math.min(1, Math.max(resolveScale, Math.sqrt(1920 * 1080 / (w * h))));
+    const width = Math.round(w * resolve), height = Math.round(h * resolve);
+    if (width !== this.post.width || height !== this.post.height) this.post.resize(width, height);
     this.size = vec2(Math.max(2, Math.round(w * scale)), Math.max(2, Math.round(h * scale)));
     this.buffer?.dispose();
     this.buffer?.depthTexture.dispose();
@@ -266,7 +277,7 @@ export class Viewer {
 
   updateLight() {
     const { sky } = this;
-    sky.update(this.time, { mie: this.haze, cameraHeight: this.camera.position.y });
+    sky.update(this.time, { mie: this.haze, cameraHeight: this.camera.position.y, live: !this.post.reset });
     const lit = sky.useMoon ? sky.moon : sky.sun;
     frame.uSunDir.value.set(...lit.dir);
     frame.uSunLight.value.set(...(sky.useMoon ? sky.moonLight : sky.sunLight));
@@ -381,19 +392,21 @@ export class Viewer {
   selectScene() {
     const { camera, viewProj, clearance, selection } = this;
     const eye = camera.position;
-    if (selection && selection.eye.equals(eye) && selection.view.equals(viewProj)) return;
+    const wind = frame.uWind.value;
+    const gust = Math.ceil(Math.max(wind.z, wind.w));
+    if (selection && selection.gust >= gust && selection.eye.equals(eye) && selection.view.equals(viewProj)) return;
     const frustum = new THREE.Frustum().setFromProjectionMatrix(viewProj, THREE.WebGLCoordinateSystem, this.reversed);
     const perRadian = this.size.y / (2 * Math.tan((camera.fov * Math.PI) / 360));
     this.lightLamps();
     this.terrain.select(eye, clearance, frustum);
-    this.trees.select(eye, frustum);
+    this.trees.select(eye, frustum, this.terrain, clearance, gust);
     this.built.select(eye, frustum, clearance, perRadian);
     this.stones.select(eye, clearance, frustum, perRadian);
     const plantsChanged = this.meadow.select(clearance, perRadian, viewProj, this.size.x);
     if (this.roots.select(this.meadow.bankEye, this.meadow.water) || plantsChanged) this.near.forget(1);
     const reaches = this.current.update(this.roots.bank);
     if (reaches) this.water.refine(reaches);
-    this.selection = { eye: eye.clone(), view: viewProj };
+    this.selection = { eye: eye.clone(), view: viewProj, gust };
   }
 
   render(dt = 1 / 60) {
@@ -407,14 +420,20 @@ export class Viewer {
     const ridgesChanged = this.updateLight();
     this.bounce.update(ridgesChanged);
     this.air.castShadows(this.camera.position, dt);
+    this.ground.selectMaterial(frame.uWet.value, frame.uNightLights.value);
     this.ground.shared.uClearance.value = this.clearance;
     this.ground.paint.update(camera.position);
     if (this.clearance < 30) this.ground.paint.readLift(camera.position.x, camera.position.z);
     this.selectScene();
-    this.near.update(camera.position, camera.getWorldDirection(vec3()), (x, z) => this.dem.at(x, z), this.clearance, frame.uSunDir.value.toArray(), (c) => {
-      this.trees.cast(c); this.roots.cast(c); this.built.cast(c); this.meadow.cast(c); this.stones.cast(c);
-    }, 4);
-    this.near.mob.update(this.wildlife, camera.position, this.sky.useMoon ? null : frame.uSunDir.value);
+    // No surface or shaft of light samples a local shadow under solid cloud.
+    const direct = this.air.cloud.uDirect.value > 0;
+    if (direct) {
+      this.near.update(camera.position, camera.getWorldDirection(vec3()), (x, z) => this.dem.at(x, z), this.clearance, frame.uSunDir.value.toArray(), (c) => {
+        this.trees.cast(c); this.roots.cast(c); this.built.cast(c); this.meadow.cast(c); this.stones.cast(c);
+      }, 4);
+    }
+    // Clear the last pose even when the cloud cover stops the shadow pass.
+    this.near.mob.update(this.wildlife, camera.position, direct && !this.sky.useMoon ? frame.uSunDir.value : null);
     this.sky.uniforms.uPixel.value = Math.max(1, this.size.y / 1080);
     renderer.setRenderTarget(this.buffer);
     renderer.autoClear = false;

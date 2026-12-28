@@ -1,6 +1,6 @@
 // A ram-air wing, its lines and the pilot, all in metres from the seat.
 // The pilot looks down -Z. The mesh follows the suspension lines.
-import { HEADER, THREE, settled, uniform, vec2, vec4 } from './gpu.js';
+import { HEADER, THREE, settled, uniform, vec2, vec3, vec4 } from './gpu.js';
 import { CAMERA_GLSL, LIGHT_GLSL, pick } from './frame.js';
 import { lerp, smoothstep } from './maths.js';
 import { Place, cloth, paint as trim } from './joinery.js';
@@ -14,15 +14,68 @@ const paint = (r, g, b) => trim(r, g, b, { span: [0, 0] });
 const INK = paint(0.016, 0.024, 0.04);
 const CREAM = paint(0.86, 0.84, 0.75);
 
+const chord = s => 2.8 * Math.sqrt(1 - 0.97 * s * s);
+
 // s runs from tip to tip (-1 to 1), t from nose to trailing edge. Air
 // rounds the nose and pushes the two skins apart between stitched ribs.
 function section(s, t, side) {
   const angle = 0.96 * s;
-  const chord = 2.8 * Math.sqrt(1 - 0.97 * s * s);
+  const width = chord(s);
   const billow = Math.abs(Math.sin(Math.PI * CELLS * s));
   const half = (0.16 + 0.025 * billow) * Math.sqrt(t) * (1 - t) * Math.min(1, CELLS * (1 - Math.abs(s)));
-  const rise = chord * (0.047 * Math.sin(Math.PI * t) + 0.018 * t + side * half);
-  return [(6.7 + rise) * Math.sin(angle), 0.65 + (6.25 + rise) * Math.cos(angle), 0.4 * s * s + chord * (t - 0.4)];
+  const rise = width * (0.047 * Math.sin(Math.PI * t) + 0.018 * t + side * half);
+  return [(6.7 + rise) * Math.sin(angle), 0.65 + (6.25 + rise) * Math.cos(angle), 0.4 * s * s + width * (t - 0.4)];
+}
+
+// When the brakes hold the trailing edge down and the span loses
+// pressure, the tips sweep forward and the cloth puckers between lines.
+function stalled(s, t, side) {
+  const [x, y, z] = section(s, t, side * 0.18);
+  const tip = smoothstep(0.5, 1.08, Math.abs(s));
+  const ripple = Math.cos(22 * s + 2 * t) + 0.45 * Math.cos(49 * s - 3 * t);
+  return [
+    x * (0.94 - 0.2 * tip),
+    y - 0.16 - 0.48 * tip + 0.1 * ripple - 0.32 * t * t,
+    z * 0.76 - 1.5 * tip + 0.11 * ripple,
+  ];
+}
+
+// Fold the outer third under the pressurised cells. Curve the fabric
+// around the crease and let the nose tuck back towards the trailing edge.
+// Both folds share one shape. The shader chooses the side before it bends.
+const TIP_START = 0.34, TIP_END = 0.6;
+function tucked(s, t, side) {
+  const amount = smoothstep(TIP_START, TIP_END, Math.abs(s));
+  if (!amount) return section(s, t, side);
+  const [x, y, z] = section(s, t, side * (1 - 0.86 * amount));
+  const [cx, cy] = section(0.39, t, 0);
+  const dx = Math.abs(x) - cx, dy = y - cy;
+  const turn = 1.36 * amount, c = Math.cos(turn), sn = Math.sin(turn);
+  const wrinkle = 0.09 * Math.sin(34 * Math.abs(s) + 5 * t) * amount;
+  return [
+    Math.sign(s) * (cx + dx * c + dy * sn + wrinkle),
+    cy - dx * sn + dy * c - 0.24 * amount * (1 - t),
+    z + amount * 0.69 * (1 - t) + wrinkle,
+  ];
+}
+
+// Roll the leading edge around a rounded crease. Beyond the bend the
+// remaining nose folds back underneath, leaving the rear cells visible.
+function frontal(s, t, side) {
+  const [x, y, z] = section(s, t, side * 0.19);
+  const [, cy, cz] = section(s, 0.6, 0);
+  const radius = 0.11 * chord(s);
+  const travel = Math.max(0, cz - z);
+  const angle = Math.min(2.16 - 0.22 * s * s, travel / radius);
+  const loose = travel - angle * radius;
+  const c = Math.cos(angle), sn = Math.sin(angle);
+  const skin = radius + y - cy;
+  const wrinkle = 0.09 * Math.cos(28 * s + 1.6 * t) + 0.055 * Math.cos(51 * s);
+  return [
+    x * 0.965,
+    cy - radius + skin * c - loose * sn - 0.23 + wrinkle,
+    z + travel - skin * sn - loose * c + wrinkle * (1 - t),
+  ];
 }
 
 // Curve the cloth behind the last row of lines, blending through the
@@ -35,7 +88,7 @@ function brake(m, i, s, t) {
   m.uv[4 * i + 3] = drop * side;
 }
 
-function canopy(m, distant) {
+function canopy(m, distant, profile) {
   // Share normals inside a cell, but keep a crease at each rib and at
   // the trailing edge. Sample tightly around the curved leading edge.
   const steps = distant ? 4 : 12, slices = distant ? 1 : 4;
@@ -45,7 +98,7 @@ function canopy(m, distant) {
         const s = (cell + i / slices) / CELLS;
         for (let j = 0; j <= steps; j++) {
           const t = (j / steps) ** 2;
-          const k = m.vertex(section(s, t, side), [0, 0, 0], 1, [s, t], CORAL);
+          const k = m.vertex(profile(s, t, side), [0, 0, 0], 1, [s, t], CORAL);
           brake(m, k, s, t);
           if (!i || !j) continue;
           const a = k - steps - 2;
@@ -74,7 +127,7 @@ function leg(p, side) {
   p.bar([x, -0.451, -0.51], [x, -0.451, -0.74], 0.12, 0.025, sole);
 }
 
-function pilot(p) {
+function pilot(p, profile) {
   const jacket = paint(0.026, 0.33, 0.39);
   const pack = paint(0.036, 0.054, 0.093);
   const gold = paint(0.96, 0.46, 0.02);
@@ -90,7 +143,7 @@ function pilot(p) {
     p.tube([[d * 0.13, 0.44, 0.07, 0.1], [d * 0.39, 0.32, -0.03], hand], 0.07, jacket);
     p.tube([hand, [d * 0.44, 0.71, -0.19]], 0.063, INK);
     const span = d * 13 / CELLS;
-    p.tube([hand, section(span, 1, -1)], 0.011, gold, 4);
+    p.tube([hand, profile(span, 1, -1)], 0.011, gold, 4);
     for (let i = arm; i < p.m.n; i++) {
       const x = p.m.position[3 * i], y = p.m.position[3 * i + 1];
       if (y > 1.5) brake(p.m, i, span, 1); // same travel as the cloth at the knot
@@ -103,9 +156,15 @@ function pilot(p) {
     p.tube([[d * 0.21, 0, -0.18], riser], 0.023, INK);
     for (const t of [0.14, 0.63]) {
       for (const rib of [3, 9, 15]) {
-        const knot = section(d * rib / CELLS, t, -1).map((v, k) => 0.62 * v + 0.38 * riser[k]);
+        const s = d * rib / CELLS;
+        const ribPoint = profile(s, t, -1);
+        const knot = ribPoint.map((v, k) => lerp(riser[k], v, 0.62));
+        // A slack fork hangs below the direct path to the rib.
+        const slack = Math.max(0, section(s, t, -1)[1] - ribPoint[1]);
+        knot[1] -= 0.38 * slack;
+        knot[2] += 0.62 * slack;
         p.tube([riser, knot], 0.015, INK, 4);
-        for (const j of [rib - 2, rib, rib + 2]) p.tube([knot, section(d * j / CELLS, t, -1)], 0.011, INK, 4);
+        for (const j of [rib - 2, rib, rib + 2]) p.tube([knot, profile(d * j / CELLS, t, -1)], 0.011, INK, 4);
       }
     }
   }
@@ -116,13 +175,17 @@ uniform mat4 modelMatrix, uFoil, uHarness;
 uniform mat3 uFoilNormal;
 uniform vec4 uLegs[2];
 uniform vec2 uBrakes, uBootTilt;
-in vec3 position, normal; in vec4 tint, uv;
-out vec3 vNormal; out vec4 vTint; out vec2 vUv;
+uniform vec3 uFolds;
+uniform float uStall;
+in vec3 position, normal, stalled, tucked, frontal; in vec4 tint, uv;
+out vec3 vNormal, vPoint; out vec4 vTint; out vec2 vUv;
 void main() {
   vec3 p = position, n = normal;
   float pull = dot(uv.zw, uBrakes);
   if (position.y > 1.5) {
     // Includes the upper line forks. The risers stay at the harness.
+    float tip = position.x < 0.0 ? uFolds.x : uFolds.y;
+    p += (stalled - position) * uStall + (tucked - position) * tip + (frontal - position) * uFolds.z;
     p.yz -= vec2(1.0, 0.28) * pull;
     n.z += 2.1 * pull * n.y;
     p = (uFoil * vec4(p, 1.0)).xyz;
@@ -152,21 +215,31 @@ void main() {
     n = mat3(uHarness) * n;
   }
   vNormal = mat3(modelMatrix) * n;
+  vPoint = mat3(modelMatrix) * p;
   vTint = vec4(tint.rgb * tint.rgb, tint.a * 255.0);
   vUv = uv.xy;
   gl_Position = uViewProj * vec4(fromCamera((modelMatrix * vec4(p, 1.0)).xyz), 1.0);
 }`;
 
 const FRAGMENT = /* glsl */ `${HEADER}${LIGHT_GLSL}
-in vec3 vNormal; in vec4 vTint; in vec2 vUv;
+in vec3 vNormal, vPoint; in vec4 vTint; in vec2 vUv;
 uniform vec3 uCanopyColour;
-uniform float uTag;
+uniform float uTag, uStall;
+uniform vec3 uFolds;
 out vec4 o;
 void main() {
   vec3 n = normalize(vNormal), albedo = vTint.rgb;
+  bool fabric = abs(vTint.a - ${MATERIAL.cloth}.0) < 0.5;
+  // Follow the new creases as the cloth folds back on itself. Keep
+  // derivatives in metres relative to the seat, even far from the origin.
+  if (uStall + uFolds.x + uFolds.y + uFolds.z > 0.0) {
+    vec3 face = normalize(cross(dFdx(vPoint), dFdy(vPoint)));
+    float tip = vUv.x < 0.0 ? uFolds.x : uFolds.y;
+    float crease = uStall + uFolds.z + tip * smoothstep(${TIP_START}, ${TIP_END}, abs(vUv.x));
+    if (fabric) n = normalize(mix(n, gl_FrontFacing ? face : -face, smoothstep(0.0, 0.6, crease)));
+  }
   float sun = dot(n, uSunDir);
   vec3 sky = skyLight(n), direct = uSunLight * max(sun, 0.0) / PI;
-  bool fabric = abs(vTint.a - ${MATERIAL.cloth}.0) < 0.5;
   if (fabric) {
     float span = abs(vUv.x), sweep = vUv.y - 0.97 * (1.0 - span * span);
     float edge = max(0.008, fwidth(sweep) * 0.5);
@@ -182,13 +255,22 @@ void main() {
   o = vec4(albedo * (sky + direct), fabric ? uTag : 3.0);
 }`;
 
-function geometry(distant) {
+// Build the cloth and its lines from the same profile. Bake the poses
+// once, then pilots sharing a mesh can move independently on the GPU.
+function shape(distant, profile) {
   const m = new Solid();
-  canopy(m, distant);
-  pilot(new Place({ coarse: m }, [0, 0, 0], Math.PI));
-  const { position, uv, tint, index } = m.arrays();
+  canopy(m, distant, profile);
+  pilot(new Place({ coarse: m }, [0, 0, 0], Math.PI), profile);
+  return m;
+}
+
+function geometry(distant) {
+  const { position, uv, tint, index } = shape(distant, section).arrays();
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  for (const [name, profile] of Object.entries({ stalled, tucked, frontal })) {
+    g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(shape(distant, profile).position), 3));
+  }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 4));
   g.setAttribute('tint', new THREE.BufferAttribute(tint, 4, true));
   g.setIndex(new THREE.BufferAttribute(index, 1));
@@ -205,6 +287,7 @@ export function wing(colour, shape = geometry(Boolean(colour))) {
     glslVersion: THREE.GLSL3, side: THREE.DoubleSide, vertexShader: VERTEX, fragmentShader: FRAGMENT,
     uniforms: {
       ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH'),
+      uStall: uniform(0), uFolds: uniform(vec3()),
       uFoil: uniform(new THREE.Matrix4()), uFoilNormal: uniform(new THREE.Matrix3()),
       uHarness: uniform(new THREE.Matrix4()), uLegs: uniform([vec4(), vec4()]), uBootTilt: uniform(vec2()), uBrakes: uniform(vec2()),
       uCanopyColour: uniform(colour ?? CORAL.colour), uTag: uniform(colour ? 3 : 2),
@@ -242,16 +325,26 @@ const unswing = new THREE.Matrix4(), turn = new THREE.Matrix4();
 const crown = section(0, 0, 1)[1];
 
 export function poseWing(mesh, p) {
-  const { uFoil, uFoilNormal, uHarness, uLegs, uBootTilt, uBrakes } = mesh.material.uniforms;
+  const { uStall, uFolds, uFoil, uFoilNormal, uHarness, uLegs, uBootTilt, uBrakes } = mesh.material.uniforms;
   const foil = uFoil.value, harness = uHarness.value;
+  // Carry a fold into touchdown until the fabric settles on the ground.
+  // A new launch always starts with an uncreased sail.
+  const shape = p.inflation < 1 ? (p.result === 'landed' ? p.inflation : 0) : 1;
+  // As the stalled canopy falls back, both shoulders curl under. Forward
+  // motion refills the cells. Share the stall weight between these poses
+  // so the line knots follow the cloth through each swing and its decay.
+  const stall = shape * (p.stall ?? 0);
+  const surge = stall * Math.tanh(2.4 * (p.surgeRate ?? 0));
+  const curl = 0.39 * Math.max(0, -surge);
+  uStall.value = stall - curl - 0.42 * Math.max(0, surge);
+  uFolds.value.set(shape * (p.leftFold ?? 0) + curl, shape * (p.rightFold ?? 0) + curl, shape * (p.frontFold ?? 0));
+  uBrakes.value.set(p.leftBrake ?? 0, p.rightBrake ?? 0).multiplyScalar(shape);
   if (p.inflation < 1) {
     inflate(foil, p, p.inflation);
     harness.identity();
-    uBrakes.value.set(0, 0);
   } else {
     unswing.makeRotationZ(p.swing ?? 0).multiply(turn.makeRotationX(p.surge ?? 0));
     harness.makeRotationX(p.bodyPitch ?? 0).multiply(turn.makeRotationZ(-(p.bodyRoll ?? 0))).premultiply(unswing);
-    uBrakes.value.set(p.leftBrake ?? 0, p.rightBrake ?? 0);
     // Shift across the seat in the harness frame, even in a bank.
     const shift = 0.14 * (p.weight ?? 0), axis = harness.elements;
     harness.setPosition(shift * axis[0], shift * axis[1], shift * axis[2]);

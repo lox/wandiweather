@@ -416,3 +416,84 @@ test('a missed refresh warms shaded ground gradually and the retry restores it i
   await air.readingShade;
   assert.equal(tick(false), shaded);
 });
+
+test('the shadow map travels with the cloud and refreshes when the light, weather or projected area changes', () => {
+  const air = atmosphere();
+  const eye = vec3(0, 400, 0);
+  const sun = frame.uSunDir.value.set(0, 1, 0);
+  const state = { ...weather({ altitude: 45 }), cover: 0.4, base: 1400 };
+  air.setWeather(state);
+  let draws = 0;
+  air.renderer.render = () => draws++;
+  air.castShadows(eye);
+  const sheet = air.shared.uCloudSheet.value;
+  const { x, y } = sheet;
+  air.cloud.uCloudDrift.value.x += 2;
+  air.cloud.uCloudDrift.value.y -= 1;
+  air.castShadows(eye);
+  assert.equal(draws, 1);
+  assert.equal(sheet.x, x + 2);
+  assert.equal(sheet.y, y - 1);
+  sun.set(0.1, 1, 0).normalize();
+  air.castShadows(eye);
+  assert.equal(draws, 2);
+  for (const patch of [{ cover: 0.6 }, { thick: 600 }, { density: 0.08 }, { high: 0.8 }, { cover: 1 }]) {
+    Object.assign(state, patch);
+    air.setWeather(state);
+    const before = draws;
+    air.castShadows(eye);
+    assert.equal(draws, before + 1);
+  }
+  air.setWeather({ ...state, cover: 0.4 });
+  air.castShadows(eye);
+  const before = draws;
+  eye.x += 1000;
+  air.castShadows(eye);
+  assert.equal(draws, before + 1);
+});
+
+test('interpolated weather reuses shadow rays until the differences add up', () => {
+  const air = atmosphere();
+  const eye = vec3(0, 400, 0);
+  frame.uSunDir.value.set(0, 1, 0);
+  const time = Date.UTC(2026, 0, 1, 1);
+  const hours = [30, 40].map((cloud_cover, i) => ({ time: new Date(time + i * 3600000).toISOString(), cloud_cover }));
+  const forecast = new Weather({ readings: [], past: [], hours, rain_rate: 0 });
+  let draws = 0;
+  air.renderer.render = () => draws++;
+  for (let i = 0; i < 60; i++) {
+    air.setWeather(forecast.at(time + 1000 * i / 60, 45));
+    air.castShadows(eye);
+  }
+  assert.ok(draws < 10, `drew ${draws} sheets in one second`);
+  const last = draws;
+  air.setWeather(forecast.at(time + 60000, 45));
+  air.castShadows(eye);
+  assert.equal(draws, last + 1);
+  for (const cover of [1, 0.99999, 1]) {
+    air.setWeather({ ...weather(), cover });
+    air.castShadows(eye);
+  }
+  assert.equal(draws, last + 4, 'always refresh when the last gap in the cloud opens or closes');
+});
+
+test('dry air keeps the full sample grid and the first drop or mist restores wet scattering', () => {
+  const air = atmosphere();
+  air.resize({ x: 2642, y: 1739 });
+  const draws = [];
+  air.renderer.render = scene => draws.push(scene.children[0].material);
+  const render = patch => {
+    air.setWeather({ ...weather({ altitude: 45 }), fog: 0, rain: 0, ...patch });
+    air.run(null, null, 3);
+    return draws.at(-2);
+  };
+  const dry = render({});
+  const wet = render({ rain: 0.001 });
+  assert.notEqual(dry, wet, 'the dry shader drops the fog and rain paths');
+  assert.equal(wet, render({ fog: 0.0001 }));
+  assert.equal(dry, render({}));
+  assert.equal(dry.defines.STEPS, wet.defines.STEPS);
+  assert.equal(dry.uniforms.uPick, wet.uniforms.uPick);
+  assert.deepEqual(dry.uniforms.uFull.value.toArray(), [2642, 1739]);
+  assert.equal(draws.length, 8, 'one march and one reconstruction per frame');
+});

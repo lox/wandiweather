@@ -98,7 +98,7 @@ const smooth = (a, b, v) => {
   return t * t * (3 - 2 * t);
 };
 
-const BLEND_CORE = 300;
+export const BLEND_CORE = 300;
 const BLEND_MID = 2500;
 
 export class Dem {

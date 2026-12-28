@@ -136,7 +136,33 @@ vec3 sway(vec3 p, vec2 xz, float tall, vec4 bend, float h) {
 }
 `;
 
-const CARD_NUMBER_GLSL = 'float cardNumber(vec4 bend) { return bend.z * 2.008 - 1.008; }\n'; // see grow.js
+// grow.js stores a leaf card number in the upper half of a normalised byte.
+const CARD_SCALE = 2.008, CARD_OFFSET = 1.008;
+const CARD_NUMBER_GLSL = `float cardNumber(vec4 bend) { return bend.z * ${CARD_SCALE} - ${CARD_OFFSET}; }\n`;
+const CAST_COVER = 0.7;
+
+// Pine branches and leaf sprays can be interleaved. Give each its own
+// draw range while leaving the original order for the picture atlas.
+function visibleIndex({ attributes: { bend }, index }) {
+  const wood = [], leaves = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const first = index.getX(i);
+    const part = bend.getZ(first) > 0.5 ? leaves : wood;
+    part.push(first, index.getX(i + 1), index.getX(i + 2));
+  }
+  return { index: new THREE.BufferAttribute(new Uint16Array(wood.concat(leaves)), 1), split: wood.length };
+}
+
+// Each leaf triangle has one card number. Keep the vertex buffers shared
+// with the visible mesh, but omit sprays that never cast, even in summer.
+function shadowIndex({ attributes: { bend }, index }) {
+  const kept = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const first = index.getX(i);
+    if (bend.getZ(first) * CARD_SCALE - CARD_OFFSET <= CAST_COVER) kept.push(first, index.getX(i + 1), index.getX(i + 2));
+  }
+  return new THREE.BufferAttribute(new Uint16Array(kept), 1);
+}
 
 const INSTANCE = /* glsl */ `${CARD_NUMBER_GLSL}
 in vec4 place; // x, y, z, height
@@ -544,12 +570,17 @@ export class Trees {
     this.cardRange = uniform(vec2());
     this.shell = shared.uShell.value;
     this.setDetail(this.detail);
-    const mesh = (shape, lod) => {
+    const visible = (shape, lod) => {
       const uniforms = { ...common, uNominal: uniform(shape.height), uRange: this.ranges[lod] };
       const step = (mask, more) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, side: THREE.DoubleSide, vertexShader: MESH_VERTEX, fragmentShader: MESH_FRAGMENT, uniforms: { ...uniforms, uMask: uniform(mask) }, ...more });
-      return [step(true, { colorWrite: false }), step(false, { depthFunc: THREE.EqualDepth, depthWrite: false })];
+      return {
+        mask: step(true, { colorWrite: false }),
+        wood: step(false),
+        leaves: step(false, { depthFunc: THREE.EqualDepth, depthWrite: false }),
+      };
     };
-    const castMesh = (shape) => [new THREE.RawShaderMaterial({
+    const castMesh = (shape) => new THREE.RawShaderMaterial({
+      colorWrite: false,
       glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: { ...common, uNominal: uniform(shape.height) },
       vertexShader: `${HEADER}${NOISE_GLSL}${TREE_GLSL}${CAST_GLSL}
 in vec3 position; in vec4 normal; in vec3 coord; in vec4 bend;
@@ -560,30 +591,51 @@ void main() {
   p.xz = spin(p.xz, build.y);
   vCoord = coord; vLeaf = bend.z > 0.5 ? 1 : 0;
   // Leaving some leaves out lets through the light that finds its way between them.
-  if (vLeaf == 1 && cardNumber(bend) > (sheds(int(build.w + 0.5)) ? uLeaf.x : 1.0) * 0.7) p = vec3(0.0);
+  if (vLeaf == 1 && sheds(int(build.w + 0.5)) && cardNumber(bend) > uLeaf.x * ${CAST_COVER}) p = vec3(0.0);
   gl_Position = castPosition(place.xyz + p);
 }`,
       fragmentShader: `${HEADER}
 in vec3 vCoord; flat in int vLeaf; uniform sampler2DArray uLeafShape; out vec4 o;
 void main() { if (vLeaf == 1 && texture(uLeafShape, vCoord).r < 0.4) discard; o = vec4(1.0); }`,
-    })];
+    });
     this.near = this.shapes.map((shape) => {
-      const make = (lod, materials) => {
-        const geometry = unbounded(new THREE.InstancedBufferGeometry());
-        for (const [name, a] of Object.entries(shape.lods[lod].attributes)) geometry.setAttribute(name, a);
-        geometry.setIndex(shape.lods[lod].index);
+      const make = (lod, casting = false) => {
+        const source = shape.lods[lod];
         const object = new THREE.Group();
-        materials.forEach((material, i) => {
+        const parts = [];
+        const part = (index, start, count) => {
+          const g = unbounded(new THREE.InstancedBufferGeometry());
+          for (const [name, a] of Object.entries(source.attributes)) g.setAttribute(name, a);
+          g.setIndex(index);
+          g.setDrawRange(start, count);
+          parts.push(g);
+          return g;
+        };
+        const draw = (geometry, material, order) => {
           const mesh = new THREE.Mesh(geometry, material);
           mesh.frustumCulled = false;
-          mesh.renderOrder = i - 2; // before the ground, which they hide
+          mesh.renderOrder = order;
           object.add(mesh);
-        });
-        const list = { object, geometry, count: 0, capacity: 0 };
+        };
+        if (casting) {
+          const index = shadowIndex(source);
+          draw(part(index, 0, index.count), castMesh(shape), -2);
+        } else {
+          // Mask the leaves, draw opaque wood once into both colour and depth,
+          // then light just the leaves that are still nearest.
+          const { index, split } = visibleIndex(source);
+          const leaves = part(index, split, index.count - split);
+          const wood = part(index, 0, split);
+          const materials = visible(shape, lod);
+          draw(leaves, materials.mask, -3);
+          draw(wood, materials.wood, -2);
+          draw(leaves, materials.leaves, -1);
+        }
+        const list = { object, parts, count: 0, capacity: 0 };
         this.grow(list, 64);
         return list;
       };
-      const lists = { full: make(0, mesh(shape, 0)), light: make(1, mesh(shape, 1)), cast: make(1, castMesh(shape)) };
+      const lists = { full: make(0), light: make(1), cast: make(1, true) };
       this.group.add(lists.full.object, lists.light.object);
       this.casters.add(lists.cast.object);
       return lists;
@@ -591,6 +643,7 @@ void main() { if (vLeaf == 1 && texture(uLeafShape, vCoord).r < 0.4) discard; o 
     const cards = { ...common, ...this.pictureUniforms, uCardRange: this.cardRange };
     this.cardMaterial = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, side: THREE.DoubleSide, vertexShader: CARD_VERTEX, fragmentShader: CARD_FRAGMENT, uniforms: cards });
     this.cardCaster = new THREE.RawShaderMaterial({
+      colorWrite: false,
       glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: cards,
       vertexShader: `${HEADER}${LIGHT_GLSL}${TREE_GLSL}${CAST_GLSL}${CARD_VERTEX_COMMON}
 out vec2 vUv; out vec4 vView; flat out float vShape;
@@ -620,25 +673,41 @@ void main() { vec2 size; if (textureLod(uPictureA, pictureUv(vUv, vView.xy, vSha
     }
     list.place = new THREE.InstancedBufferAttribute(place, 4).setUsage(THREE.DynamicDrawUsage);
     list.build = new THREE.InstancedBufferAttribute(build, 4).setUsage(THREE.DynamicDrawUsage);
-    list.geometry.setAttribute('place', list.place);
-    list.geometry.setAttribute('build', list.build);
-    delete list.geometry._maxInstanceCount; // or three draws no more than the first size it saw
+    for (const part of list.parts) {
+      part.setAttribute('place', list.place);
+      part.setAttribute('build', list.build);
+      delete part._maxInstanceCount; // or three draws no more than the first size it saw
+    }
   }
 
   addBlock({ x0, z0, data, starts, tall }) {
     const buffer = new THREE.InstancedInterleavedBuffer(data, 4);
+    // Bound the whole picture, even for a tilted view, using the largest
+    // atlas frame of each species. See pictureCorner and the 4% atlas rim.
+    this.cardBounds ??= this.forms?.map(({ first, full, slim }) => {
+      const shapes = this.shapes.slice(first, first + full + slim);
+      return { high: Math.max(...shapes.map(s => s.high)) / 0.96, wide: Math.max(...shapes.map(s => s.wide / s.radius)) / 0.96 };
+    });
     for (let t = 0; t < 16; t++) {
       const start = starts[t];
       const count = starts[t + 1] - start;
       if (!count) continue;
       let lo = 65535;
-      let hi = 0;
+      let hi = 0, top = 0, radius = 0, height = 0;
       for (let i = start; i < start + count; i++) {
         const y = data[i * 4 + 2];
         if (y < lo) lo = y;
         if (y > hi) hi = y;
+        if (i >= start + tall[t] || !this.cardBounds) continue;
+        const packed = data[i * 4 + 3], h = (packed & 255) * 0.25;
+        const shape = this.cardBounds[(packed >> 8) & 15];
+        const w = shape.wide * (1 + (packed >> 12)) * 0.05 * h;
+        // sin(elevation) * cos(elevation) never exceeds 1/2.
+        top = Math.max(top, PACK.y0 + y / PACK.ys + h * (0.5 + shape.high) + 0.5 * w);
+        radius = Math.max(radius, 2 * w + 0.5 * h * shape.high);
+        height = Math.max(height, h);
       }
-      this.tiles.push({ x: x0 + (t & 3) * 256, z: z0 + (t >> 2) * 256, lo: PACK.y0 + lo / PACK.ys, hi: PACK.y0 + hi / PACK.ys + 45, data, start, count, tall: tall[t], buffer });
+      this.tiles.push({ x: x0 + (t & 3) * 256, z: z0 + (t >> 2) * 256, lo: PACK.y0 + lo / PACK.ys, hi: PACK.y0 + hi / PACK.ys + 45, data, start, count, tall: tall[t], buffer, top, radius, height });
     }
   }
 
@@ -718,7 +787,7 @@ void main() { vec2 size; if (textureLod(uPictureA, pictureUv(vUv, vView.xy, vSha
 
   finish(list) {
     list.object.visible = list.count > 0;
-    list.geometry.instanceCount = list.count;
+    for (const part of list.parts) part.instanceCount = list.count;
     for (const a of [list.place, list.build]) {
       a.clearUpdateRanges();
       a.addUpdateRange(0, list.count * 4);
@@ -726,7 +795,7 @@ void main() { vec2 size; if (textureLod(uPictureA, pictureUv(vUv, vView.xy, vSha
     }
   }
 
-  select(eye, frustum) {
+  select(eye, frustum, terrain, clearance, gust = 0) {
     const box = new THREE.Box3();
     const ball = new THREE.Sphere();
     const t = {};
@@ -745,6 +814,12 @@ void main() { vec2 size; if (textureLod(uPictureA, pictureUv(vUv, vView.xy, vSha
       box.min.set(tile.x - 8 - eye.x, tile.lo - 2 - eye.y, tile.z - 8 - eye.z);
       box.max.set(tile.x + 264 - eye.x, tile.hi - eye.y, tile.z + 264 - eye.z);
       if (!frustum.intersectsBox(box)) continue;
+      if (terrain && tile.top) {
+        // Include outlying undergrowth, survey rounding and the strongest
+        // sway in this wind. Shadow maps still use the complete tile.
+        const radius = 134 + tile.radius + 0.00032 * gust * gust * tile.height;
+        if (terrain.hides(eye, clearance, tile.x + 128, tile.z + 128, radius, tile.top)) continue;
+      }
       const card = this.tileObject(tile, 'card', this.cardMaterial);
       if (!card.parent) this.group.add(card);
       card.visible = true;

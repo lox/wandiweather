@@ -118,7 +118,13 @@ Watch the wing in chase view. The trailing edge curls down on the side you brake
 
 To turn, the pilot shifts weight and pulls the inside brake. For a hard turn, hold **Shift + A** or **Shift + D**, or drag all the way to one side. After a few seconds the wing spirals down, trading height for speed. Release to level out. The wing can surge and regain some height as it slows.
 
-Hold **S** or drag down a little to slow your descent. Deep braking makes the wing sink faster. Just before touchdown, press **Shift + S** or drag all the way down to flare. The wing trades speed for a softer landing. Brake too early and the effect wears off before touchdown. The pilot runs a few steps as the wing settles, then you’re back in **Walk**.
+Hold **S** or drag down a little to slow your descent. Deep braking makes the wing sink faster. Hold **Shift + S** in the air to stall. The wing falls behind you and the seat drops sharply. Keep holding and the tips curl in, then billow out as the canopy rocks back and forth. You drift slightly backwards through the air. Listen for the fabric on each swing. Release and the wing surges forwards, losing more height as it recovers.
+
+To try it above Bright, open `/valley?paraglide=practice#-155,3872,450,330,-7`. In still air the simulated drop peaks around 11 m/s, then averages 8.3 m/s. In a thermal, the climb gauge shows a slower descent because the air is rising.
+
+Just before touchdown, press **Shift + S** or drag all the way down to flare. The wing trades speed for a softer landing. Brake too early and the effect wears off before touchdown. The pilot runs a few steps as the wing settles, then you’re back in **Walk**.
+
+A sudden loss of airflow under one tip can fold it under. The pilot rolls and turns towards that side, and the lines go slack. When the centre and both tips unload together, the leading edge can fold across the span. The wing slows, then surges as it fills. Using the speed bar makes a collapse more likely in rough air. Listen for the fabric rustling and the snap as it reopens.
 
 Beyond the detailed walking map you return to **Fly**. Saved views open hovering. The old `/valley?paraglide` shortcut opens a wing at the starting view.
 
@@ -129,6 +135,13 @@ For a listening flight, turn on the top speaker, choose **Glide** and press **V*
 Wind and sunlight follow the valley’s time strip. **Sunny practice** temporarily sets a sunny summer afternoon with a light northerly. Choose **Valley weather** or leave Glide to return to the previous time and season.
 
 To try a short approach near Mystic, open `/valley?paraglide=practice#-1456,2640,160,325,-7`. In practice, the orange arrow gives the heading to a nearby thermal, allowing for drift. Let go of W and S. At **Gentle right**, hold **D** or drag partway right to circle in the thermal. The practice strip shows how much height you’ve gained since entering the turn.
+
+Two **Gusty practice** links use a simulated northwesterly at 36 km/h gusting to 63 km/h. Leave the controls centred to fly through the same patch of broken air from different angles. The wing responds to the terrain and moving wind, so steering or changing speed can change the outcome.
+
+- Open `/valley?paraglide=gusts#-1915,1265,103,166,-7` for a left tip fold after about five seconds.
+- Open `/valley?paraglide=gusts#-1953,1283,131,132,-7` for a frontal collapse after about nine seconds.
+
+Choose **Valley weather** to return to the time strip. The usual practice button still starts the sunny afternoon.
 
 **Follow lift** lets you watch the approach and circle. The [practice guide](../internal/valley/web/js/guidance.js) steers using the same wind and flight physics you do. Steer, brake, use the speed bar or select **Take over** to resume manual flight. The guide lets go if the climb fades. If there’s no thermal in reach, try starting higher.
 
@@ -142,7 +155,7 @@ In Walk, Fly and Glide, [eagles](../internal/valley/web/js/eagles.js) patrol the
 
 The three windsocks on Mystic and the one at the landing paddock point downwind. The same gusts that fill the windsocks move the trees and grass and carry your wing across the valley. The position of the landing windsock is approximate.
 
-The wind aloft, birds, pilots and lift are simulated. The model omits stalls, spins and collapses and cannot assess real flying conditions.
+The wind aloft, birds, pilots and lift are simulated. The stall and collapse responses are approximations for the game. The model omits spins, tangled lines and reserve deployments. Do not use it to learn recovery manoeuvres or assess real flying conditions.
 
 ## Rebuilding the model
 
@@ -166,6 +179,10 @@ The page needs WebGL2 with float render targets, and a real GPU. It picks its ow
 Under **Places → Secret place**, choose **Save this view** to remember one camera position, direction and walking or flying mode. **Visit** returns to it in the current weather. The bookmark stays in this browser for this site, including the port. If two tabs try to change it at once, the first save wins and the other tab shows the updated bookmark. Clearing site data removes it. The address still includes the current viewpoint, so take care when sharing a link.
 
 Open **? → Help & settings** for the controls for your current mode. Switching guide tabs leaves your movement mode unchanged. Choose **Graphics detail** below the guide, or leave it on **Auto**. The **About** tab lists the data sources.
+
+**Auto** starts at Medium. While the model loads, it measures how often the browser can deliver a frame. It aims for that rate between 30 and 60 FPS. It can recognise a switch to a slower screen after 60 regular intervals, provided the gaps cannot be explained by missed refreshes on the original screen. Every 20 frames, it steps down if the average frame time exceeds the target interval by more than 20%. A single pause counts for at most 60 ms. After a sustained run within 8% of the target or faster, it tries a higher setting. Repeated slowdowns at the same setting lengthen the wait before the next try.
+
+On large displays, Auto at Low and Medium also reduces the size of the images used for temporal antialiasing and bloom. It keeps at least a 1920×1080 pixel budget when the display has that many pixels, then sharpens and draws at the full display size. Manual settings keep full-size filtering.
 
 Press **F** to toggle the performance panel, or open `/valley?debug` to start with it visible. It averages FPS, time between frames and draw calls per frame over half a second, and resets when you switch tabs.
 
@@ -191,7 +208,15 @@ Choose **Test weather** in the panel to jump to a viewpoint with simulated condi
 
 **Window** is the view in CSS pixels. **Render** is the scene in actual pixels, after applying the screen's pixel ratio (up to 2×) and the detail setting. At Full, a 1280×800 view on a 2× screen renders at 2560×1600.
 
-For repeatable comparisons, use the same view, time, window size and fixed detail level. At every level, individual trees fade into the continuous canopy between 3.9 and 4.8 km. Run `node --test tools/valley/*.test.mjs` with Node 22.7+ to check the renderer and performance counters without a GPU.
+For repeatable comparisons, use the same view, time, window size and fixed detail level. To check motion, start **Tour** after a fresh load and watch the eight-second descent to the Chinese Swing Bridge. Compare the first approach with a later one to catch shaders that only compile on the first visit. Repeat with Auto and watch **Render** to see when it changes detail.
+
+At every level, individual trees fade into the continuous canopy between 3.9 and 4.8 km. The viewer skips a group of distant trees only when the terrain hides the entire group, including the tallest crown and its motion in the wind. Hidden trees can still cast shadows. Nearby branches draw once, between the depth and colour passes for leaves.
+
+To compare fixed High, keep both the window size and screen pixel ratio constant. A 1554×1023 window at 2× draws the scene at 2642×1739 and resolves it at 3108×2046 throughout the Tour. Check the approach to the bridge, the nine seconds from the bridge to Wandi Pub and the eleven seconds from the pub to the orchards separately. Run `node --test tools/valley/*.test.mjs` with Node 22.7+ to check the renderer and performance counters without a GPU.
+
+For a repeatable GPU profile, use the **Clouds** test weather at 1 pm on 27 December and start each leg at the previous Tour stop. Warm up for twelve frames. Advance the Tour at 1/60 second per frame and alternate builds every twenty frames, reversing the order each time. Wait for GPU completion once per batch. This compares the same 540 and 660 camera positions even when one build is slower. Measure live FPS separately with animation frame timestamps and check how busy the GPU is between runs.
+
+At the bridge, profile nearby trees and contact shadows. Over open ground, check terrain shading and the atmosphere separately. The ground shader skips the outer maps where the fine survey has full weight. Dry daylight also skips puddles and lamps. A one-bit land cover map lets the viewer skip whole strips of ferns and fallen wood where the shader would reject every plant. The margins account for how the shader scatters plants across cell boundaries.
 
 On a clear day, start at `/valley#3800,-6700,2600,245,-54` and climb to 3400 m above ground. The forest below should stay continuous as the last individual trees fade. Both use the distance to the slope where the trees grow. When a pixel spans 9 m or more, the shader uses the average crown height from the terrain vertices. Try the climb at Low and Full to check the transition at different resolutions.
 
