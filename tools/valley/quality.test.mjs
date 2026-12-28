@@ -67,8 +67,34 @@ test('Auto can reach Full at a steady 48 Hz and still notices missed refreshes',
   assert.equal(viewer.scale, 1);
 });
 
-test('Auto remembers the browser cadence when every other refresh is missed from the first draw', (t) => {
+test('Auto recovers after moving from a 60 Hz display to a steady 48 Hz display', (t) => {
   const { quality, viewer, frames } = scene(t);
+  quality.start();
+  frames(60 * 10, 1000 / 60);
+  assert.equal(viewer.scale, 1);
+  frames(48 * 30, 20.8, 20.9, 20.8);
+  assert.equal(viewer.scale, 1);
+  frames(48 * 10, 1000 / 48, 1000 / 48, 2000 / 48);
+  assert.equal(viewer.scale, 0.5);
+});
+
+for (const [refresh, delivered] of [[90, 45], [120, 40]]) {
+  test(`Auto detects missed refreshes at ${delivered} FPS on a ${refresh} Hz screen`, (t) => {
+    const { viewer, frames } = load(t, 20, refresh);
+    frames(60 * 10, 1000 / 60);
+    frames(delivered * 30, 1000 / delivered);
+    assert.equal(viewer.scale, 0.5);
+  });
+}
+
+test('a move to a steady 50 Hz screen also allows an upgrade from Medium', (t) => {
+  const { viewer, frames } = load(t, 20);
+  frames(50 * 30, 20);
+  assert.equal(viewer.scale, 1);
+});
+
+function load(t, intervals, hz = 60) {
+  const state = scene(t);
   const callbacks = [];
   const original = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   globalThis.requestAnimationFrame = (fn) => callbacks.push(fn);
@@ -76,9 +102,22 @@ test('Auto remembers the browser cadence when every other refresh is missed from
     if (original) Object.defineProperty(globalThis, 'requestAnimationFrame', original);
     else delete globalThis.requestAnimationFrame;
   });
-  quality.measureRefresh();
-  for (let i = 0; callbacks.length && i < 40; i++) callbacks.shift()(i * 1000 / 60);
-  quality.start();
+  state.quality.measureRefresh();
+  for (let i = 0; callbacks.length && i <= intervals; i++) callbacks.shift()(i * 1000 / hz);
+  state.quality.start();
+  // A pending measurement must not pick up the first rendered frame.
+  callbacks.shift()?.(1000);
+  return state;
+}
+
+test('Auto keeps the refresh estimate when drawing starts one interval before sampling finishes', (t) => {
+  const { viewer, frames } = load(t, 19);
+  frames(30 * 30, 1000 / 30);
+  assert.equal(viewer.scale, 0.5);
+});
+
+test('Auto remembers the browser cadence when every other refresh is missed from the first draw', (t) => {
+  const { viewer, frames } = load(t, 20);
   frames(40, 1000 / 30);
   assert.equal(viewer.scale, 0.5);
   frames(60 * 12, 1000 / 60);

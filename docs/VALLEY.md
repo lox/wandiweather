@@ -144,7 +144,7 @@ Under **Places → Secret place**, choose **Save this view** to remember one cam
 
 Open **? → Help & settings** for the controls for your current mode. Switching guide tabs leaves your movement mode unchanged. Choose **Graphics detail** below the guide, or leave it on **Auto**. The **About** tab lists the data sources.
 
-**Auto** starts at Medium. While the model loads, it measures how often the browser can deliver a frame. It aims for that rate between 30 and 60 FPS and adjusts the target if the browser later delivers frames faster. Every 20 frames, it steps down if the average frame time exceeds the target interval by more than 20%. A single pause counts for at most 60 ms. After a sustained run within 8% of the target or faster, it tries a higher setting. Repeated slowdowns at the same setting lengthen the wait before the next try.
+**Auto** starts at Medium. While the model loads, it measures how often the browser can deliver a frame. It aims for that rate between 30 and 60 FPS. It can recognise a switch to a slower screen after 60 regular intervals, provided the gaps cannot be explained by missed refreshes on the original screen. Every 20 frames, it steps down if the average frame time exceeds the target interval by more than 20%. A single pause counts for at most 60 ms. After a sustained run within 8% of the target or faster, it tries a higher setting. Repeated slowdowns at the same setting lengthen the wait before the next try.
 
 On large displays, Auto at Low and Medium also reduces the size of the images used for temporal antialiasing and bloom. It keeps at least a 1920×1080 pixel budget when the display has that many pixels, then sharpens and draws at the full display size. Manual settings keep full-size filtering.
 

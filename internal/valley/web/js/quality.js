@@ -6,13 +6,15 @@ const TIERS = [
   { scale: 1, trees: 1, grass: 1, air: 2 },
 ];
 const KEY = 'valley-detail';
+const TARGET = 1 / 60;
 const WINDOW = 20;
+const MIN_SAMPLES = 5;
 
-// The fifth quickest callback ignores a few short or late intervals.
-// Aim for up to 60 FPS, even on high-refresh screens.
+// Ignore a few short or late intervals. Keep the native rate here so
+// we can recognise missed refreshes even on screens faster than 60 Hz.
 function cadence(frames) {
   frames.sort((a, b) => a - b);
-  return Math.max(1 / 60, Math.min(1 / 30, frames[4]));
+  return Math.min(1 / 30, frames[MIN_SAMPLES - 1]);
 }
 
 // Browsers can forbid storage; then a choice lasts as long as the page.
@@ -41,19 +43,20 @@ export class Quality {
   // Sample while the model loads. Once drawing starts, a missed refresh
   // on every frame looks just like a slower display.
   measureRefresh() {
-    const frames = [];
+    const { frames } = this;
     let last;
     const tick = (now) => {
       if (this.tier !== undefined || document.hidden) return;
       if (last !== undefined) frames.push((now - last) / 1000);
       last = now;
       if (frames.length < WINDOW) requestAnimationFrame(tick);
-      else this.interval = cadence(frames);
     };
     requestAnimationFrame(tick);
   }
 
   set(tier) {
+    // Loading can finish before the last measurement callback.
+    if (this.tier === undefined && this.frames.length >= MIN_SAMPLES) this.interval = cadence(this.frames);
     this.tier = tier;
     const { scale, trees, grass, air } = TIERS[tier];
     const { viewer } = this;
@@ -66,6 +69,7 @@ export class Quality {
     this.frames.length = 0;
     this.elapsed = 0;
     this.steady = 0;
+    this.regular = 0;
     this.settling = 4; // let frames submitted at the previous size drain
   }
 
@@ -80,6 +84,27 @@ export class Quality {
     this.set(this.choice === 'auto' ? 1 : Number(this.choice));
   }
 
+  // A missed frame takes a whole number of display ticks. To recognise
+  // a slower display without pausing the renderer, require a different
+  // cadence for three windows, allowing 1 ms of timestamp jitter.
+  trackRefresh() {
+    const observed = cadence(this.frames);
+    this.interval = Math.min(this.interval, observed);
+    const ticks = observed / this.interval;
+    const wholeTicks = Math.abs(ticks - Math.round(ticks)) <= 0.05 * ticks;
+    if (!this.regular) this.candidate = observed;
+    // Hitting the 60 FPS target tells us nothing about a faster screen.
+    if (observed <= TARGET + 0.001 || wholeTicks || this.frames.some(dt => Math.abs(dt - this.candidate) > 0.001)) {
+      this.regular = 0;
+      return;
+    }
+    if (++this.regular === 3) {
+      this.interval = this.candidate;
+      this.retry.fill(2);
+      this.regular = 0;
+    }
+  }
+
   // The browser can deliver several short intervals followed by a
   // long wait for the GPU. Count that wait even when the median is 16 ms,
   // but don't drop detail for one shader compilation or tab switch.
@@ -92,10 +117,8 @@ export class Quality {
     this.frames.push(dt);
     this.elapsed += Math.min(dt, 0.06);
     if (this.frames.length < WINDOW) return;
-    // A faster window can correct a busy startup. A slow pan must never
-    // teach Auto that missing every other refresh is the new normal.
-    this.interval = Math.min(this.interval, cadence(this.frames));
-    const pace = this.elapsed / WINDOW / this.interval;
+    this.trackRefresh();
+    const pace = this.elapsed / WINDOW / Math.max(TARGET, this.interval);
     this.steady = pace < 1.08 ? this.steady + this.elapsed : 0;
     this.frames.length = 0;
     this.elapsed = 0;
