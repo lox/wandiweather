@@ -38,14 +38,14 @@ function validPlace(place) {
   return mode === 'fly' || mode === 'walk' ? { view, mode } : null;
 }
 
-export function samePlace(a, b) {
+function samePlace(a, b) {
   if (!a || !b) return a === b;
   return a.mode === b.mode && a.view.every((value, i) => value === b.view[i]);
 }
 
 // Import the preview's bookmark once. Remove the old copy only after the
 // upgrade has committed, so a failed open can't lose the saved view.
-export function openPlaces() {
+function openPlaces() {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open(KEY, 1);
     let imported = false;
@@ -97,3 +97,53 @@ function transaction(db, edit) {
 
 export const readPlace = db => transaction(db);
 export const storePlace = (db, place, shown = null) => transaction(db, { place, shown });
+
+// Opening Places (no button) always starts a fresh session. A delayed read
+// from an earlier opening must never move the camera or change this dialog.
+export function placeActions({ dialog, save, remove, go, status }, current, visit, connect = openPlaces) {
+  let saved, session = 0;
+  const show = (place, changed = false) => {
+    saved = place;
+    go.hidden = remove.hidden = !saved;
+    save.textContent = saved ? 'Replace' : 'Save this view';
+    status.textContent = changed ? 'Place changed in another tab' : saved ? 'Saved in this browser' : 'Only in this browser';
+  };
+  return async (button) => {
+    if (button?.disabled) return;
+    if (!button) session++;
+    const opening = session;
+    const active = () => opening === session && dialog.open;
+    // A tour keeps moving while IndexedDB opens and the user confirms.
+    const next = button === save ? current() : null;
+    save.disabled = remove.disabled = go.disabled = true;
+    let db;
+    try {
+      db = await connect();
+      if (!active()) return;
+      const place = await readPlace(db);
+      if (!active()) return;
+      if (!button) return show(place);
+      if (!samePlace(place, saved)) return show(place, true);
+      if (button === go) {
+        dialog.close();
+        visit(place);
+        return;
+      }
+      if (saved && !confirm(button === save ? 'Replace your secret place with this view?' : 'Remove your secret place from this browser?')) return;
+      const written = await storePlace(db, next, saved);
+      const latest = written ? next : await readPlace(db);
+      if (active()) show(latest, !written);
+    } catch (error) {
+      console.warn('Secret place storage unavailable', error);
+      if (!active()) return;
+      if (!button) show(null);
+      status.textContent = 'Browser storage unavailable';
+    } finally {
+      db?.close();
+      if (active()) {
+        save.disabled = remove.disabled = go.disabled = false;
+        if (button) (saved ? go : save).focus();
+      }
+    }
+  };
+}

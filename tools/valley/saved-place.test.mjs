@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { address, cameraPlace, legacyPlace, readPlace, storePlace } from '../../internal/valley/web/js/saved-place.js';
+import { address, cameraPlace, legacyPlace, placeActions, readPlace, storePlace } from '../../internal/valley/web/js/saved-place.js';
 
 // A readwrite transaction owns its snapshot until completion. Queue two
 // contenders so the test fails if either reads before starting its write.
 function database() {
   let value, tail = Promise.resolve();
   return {
+    close() {},
     transaction(name, mode) {
       const request = {}, tx = {
         objectStore: () => ({
@@ -97,4 +98,46 @@ test('damaged bookmarks cannot move the camera to an invalid view', () => {
   for (const data of ['{', 'null', '{}', '{"view":[1,2,3,4,null],"mode":"walk"}', '{"view":[1,2],"mode":"fly"}']) {
     assert.equal(legacyPlace({ getItem: () => data }), null);
   }
+});
+
+function placeDialog() {
+  const db = database();
+  const button = () => ({ focus() {} });
+  const ui = { dialog: { open: true, close() { this.open = false; } }, save: button(), remove: button(), go: button(), status: {} };
+  const camera = { x: 10, mode: 'walk' };
+  const current = () => ({ view: [camera.x, 0, 1.7, 0, 0], mode: camera.mode });
+  const visits = [];
+  const act = placeActions(ui, current, place => visits.push(place), () => db);
+  return { ...ui, act, camera, visits, db };
+}
+
+test('Save captures the view and mode before the tour advances during the read', async () => {
+  const { act, save, camera, db } = placeDialog();
+  await act();
+  const saving = act(save);
+  camera.x = 40;
+  camera.mode = 'fly';
+  await saving;
+  assert.deepEqual(await readPlace(db), { view: [10, 0, 1.7, 0, 0], mode: 'walk' });
+});
+
+test('reopening Places refreshes the slot and cancels a delayed Visit', async () => {
+  const { act, save, go, dialog, visits, db } = placeDialog();
+  await act();
+  await act(save);
+  const shown = await readPlace(db);
+  const visiting = act(go);
+  dialog.close();
+  dialog.open = true;
+  const reopened = act();
+  await Promise.all([visiting, reopened]);
+  assert.equal(dialog.open, true);
+  assert.deepEqual(visits, []);
+  assert.equal(go.disabled, false);
+  dialog.close();
+  const changing = storePlace(db, null, shown);
+  dialog.open = true;
+  await Promise.all([changing, act()]);
+  assert.equal(go.hidden, true);
+  assert.equal(save.textContent, 'Save this view');
 });
