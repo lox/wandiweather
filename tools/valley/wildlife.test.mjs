@@ -164,19 +164,25 @@ test('a kangaroo turning to flee does not swing over a fence', () => {
   assert.ok(z - roo.z > 20, `it went ${(z - roo.z).toFixed(1)} m`);
 });
 
-test('one long step does not cut the corner of closed ground', () => {
-  const { viewer, wildlife, all } = scene();
-  viewer.camera.position.x += 100;
-  const roo = all('kangaroo')[0];
-  const { data, width, cell, x0, z0 } = wildlife.open;
-  const [i, j] = [Math.floor((roo.x - x0) / cell), Math.floor((roo.z - z0) / cell)];
-  data[j * width + i] = 0;
-  // From just west of the closed square's north-west corner to just north of it.
-  const from = { x: x0 + i * cell - 0.1, z: z0 + j * cell + 0.2 };
-  Object.assign(roo, from, { heading: 0.75 * Math.PI, speed: 6 });
-  roo.goTo({ x: from.x + 20, z: from.z - 20 }, 8);
-  wildlife.update(0.1, fair); // a slow frame
-  for (let t = 0; t <= 1; t += 0.02) assert.ok(wildlife.isOpen(from.x + (roo.x - from.x) * t, from.z + (roo.z - from.z) * t));
+test('one long step stops at a closed corner it would cut, not at one it passes', () => {
+  // From the square west of a closed one to the square north of it, either
+  // clipping its corner or passing just outside.
+  const step = (west, south) => {
+    const { viewer, wildlife, all } = scene();
+    viewer.camera.position.x += 100;
+    const roo = all('kangaroo')[0];
+    const { data, width, cell, x0, z0 } = wildlife.open;
+    const [i, j] = [Math.floor((roo.x - x0) / cell), Math.floor((roo.z - z0) / cell)];
+    data[j * width + i] = 0;
+    const from = { x: x0 + i * cell - west, z: z0 + j * cell + south };
+    Object.assign(roo, from, { heading: 0.75 * Math.PI, speed: 6 });
+    roo.goTo({ x: from.x + 20, z: from.z - 20 }, 8);
+    wildlife.update(0.1, fair); // a slow frame
+    for (let t = 0; t <= 1; t += 0.02) assert.ok(wildlife.isOpen(from.x + (roo.x - from.x) * t, from.z + (roo.z - from.z) * t));
+    return Math.hypot(roo.x - from.x, roo.z - from.z);
+  };
+  assert.equal(step(0.1, 0.2), 0);
+  assert.ok(step(0.2, 0.1) > 0.4);
 });
 
 test('a landed bird casts its folded shape, not its last wingbeat', () => {

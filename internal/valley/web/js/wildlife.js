@@ -293,8 +293,7 @@ class Kangaroo extends Animal {
     const [x, z] = [this.x + step * Math.sin(this.heading), this.z + step * Math.cos(this.heading)];
     // Turning towards the goal can swing it wide, over a fence it set out clear
     // of. Then it turns on the spot, or gives up if it already faces the way.
-    // The other two corners of a step catch closed ground that it only clips.
-    const open = [[x, z], [x, this.z], [this.x, z]].every((p) => this.wildlife.isOpen(...p));
+    const open = this.wildlife.stepOpen(this.x, this.z, x, z);
     if (open) Object.assign(this, { x, z });
     const stuck = !open && Math.abs(angleTo(this.heading, Math.atan2(dx, dz))) < 0.01;
     hopStance(this.phase, this.goal);
@@ -554,6 +553,15 @@ export class Wildlife {
     const [i, j] = [Math.floor((x - x0) / cell), Math.floor((z - z0) / cell)];
     const here = i >= 0 && j >= 0 && i < width && j < height ? data[j * width + i] : 0;
     return kind ? here === kind : here > 0;
+  }
+
+  // Whether a step shorter than a square, from open grass, stays on it. One that
+  // goes both across and down passes through a third square between the two lines.
+  stepOpen(ax, az, bx, bz) {
+    const { cell, x0, z0 } = this.open;
+    const line = (a, b, o) => (o + cell * Math.max(Math.floor((a - o) / cell), Math.floor((b - o) / cell)) - a) / (b - a);
+    const t = (line(ax, bx, x0) + line(az, bz, z0)) / 2;
+    return this.isOpen(bx, bz) && (!(t > 0 && t < 1) || this.isOpen(lerp(ax, bx, t), lerp(az, bz, t)));
   }
 
   height(x, z, slope) {
