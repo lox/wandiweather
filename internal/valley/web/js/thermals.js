@@ -71,8 +71,10 @@ export class Thermals {
     // Rebuild at equilibrium on a jump. Otherwise update once a second.
     this.elapsed += dt;
     const passed = Math.abs(time - (this.time ?? time)) / 1000;
-    // Rebuild on recovery too, so fallback sunlight never lingers in shade.
-    const reset = this.time == null || passed > 15 * 60 || this.practice !== practice || this.shade !== shade;
+    // Ease into fallback sunlight after a missed refresh, then use the
+    // measured shadows immediately when the GPU recovers.
+    const recovered = this.shade === 'unavailable' && shade === 'ready';
+    const reset = this.time == null || passed > 15 * 60 || this.practice !== practice || recovered;
     this.shade = shade;
     this.practice = practice;
     if (!reset && this.elapsed < 1) return;

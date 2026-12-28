@@ -360,3 +360,25 @@ test('a failed sheet uses the fallback until a retry supplies shadows', async t 
   await air.readingShade;
   assert.equal(tick(true), 3.8 * (80 / 255));
 });
+
+test('a missed refresh warms shaded ground gradually and the retry restores it immediately', async t => {
+  const { air, tick } = heating();
+  const warning = t.mock.method(console, 'warn', () => {});
+  let reads = 0;
+  air.renderer.readRenderTargetPixelsAsync = async (...args) => {
+    if (++reads === 2) throw new Error('missed refresh');
+    args[5].fill(80);
+  };
+  tick(false);
+  await air.readingShade;
+  const shaded = 3.8 * (80 / 255);
+  assert.equal(tick(false), shaded);
+  assert.equal(tick(false, 1), shaded);
+  await air.readingShade;
+  assert.equal(warning.mock.callCount(), 1);
+  assert.equal(tick(false), shaded, 'a missed read is not a change of sky');
+  const warming = tick(false, 0.99);
+  assert.ok(warming > shaded && warming < 1.41, 'one second of ordinary heating');
+  await air.readingShade;
+  assert.equal(tick(false), shaded);
+});
