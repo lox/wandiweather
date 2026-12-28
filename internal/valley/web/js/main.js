@@ -102,7 +102,8 @@ function debugPanel(viewer, enabled, onHide) {
 
 async function boot() {
   const touch = matchMedia('(pointer: coarse)').matches;
-  const viewer = new Viewer(canvas, new URL('../model', import.meta.url).href, touch);
+  const manifest = JSON.parse($('manifest').textContent); // model/manifest.json, with the address of each file
+  const viewer = new Viewer(canvas, manifest, touch);
   window.valley = viewer; // for the console and for automated captures
   canvas.addEventListener('webglcontextlost', () => fail('The drawing stopped. Reload the page to carry on.'));
   // Browsers keep a page you leave, and all its graphics memory, for the back

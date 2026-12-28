@@ -11,7 +11,6 @@ import { buildStructures } from './structures.js';
 
 let dem;
 let manifest;
-let base;
 let features;
 let landCover;
 
@@ -31,12 +30,12 @@ const toHalf = (() => {
 
 const tasks = {
   async terrain(args) {
-    ({ manifest, base } = args);
+    ({ manifest } = args);
     const grids = {};
     const half = {};
     await Promise.all(['core', 'mid', 'far'].map(async (name) => {
       const meta = manifest.terrain[name];
-      const grid = new HeightGrid(meta, decodeHeights(await gunzip(`${base}/${meta.file}`), meta));
+      const grid = new HeightGrid(meta, decodeHeights(await gunzip(manifest.files[meta.file]), meta));
       grids[name] = grid;
       half[name] = encodeHalf(grid.coef, toHalf);
     }));
@@ -50,9 +49,9 @@ const tasks = {
 
   // Class, canopy top, canopy cover and sky view, one texel per 10 m.
   async ground() {
-    const { cover, skyview } = manifest;
+    const { cover, skyview, files } = manifest;
     const n = cover.width * cover.height;
-    const [a, b] = await Promise.all([gunzip(`${base}/${cover.file}`), gunzip(`${base}/${skyview.file}`)]);
+    const [a, b] = await Promise.all([gunzip(files[cover.file]), gunzip(files[skyview.file])]);
     const [kind, top, share] = decodePlanes(a, cover.width, cover.height, 3);
     landCover = { kind, width: cover.width };
     const [open] = decodePlanes(b, skyview.width, skyview.height, 1);
@@ -65,7 +64,7 @@ const tasks = {
   },
 
   async features() {
-    features = JSON.parse(new TextDecoder().decode(await gunzip(`${base}/${manifest.features}`)));
+    features = JSON.parse(new TextDecoder().decode(await gunzip(manifest.files[manifest.features])));
     features.landmarks = buildLandmarks(features, dem, manifest.signs);
     return { places: features.places };
   },
@@ -76,7 +75,7 @@ const tasks = {
 
   trees: ({ leafSize }) => ({ shapes: growTrees(), leaves: paintLeaves(leafSize) }),
 
-  forest: ({ from }, part) => unpackForest({ base, manifest, features, cover: landCover, from }, part),
+  forest: ({ from }, part) => unpackForest({ manifest, features, cover: landCover, from }, part),
 };
 
 function buffers(value, out = []) {
