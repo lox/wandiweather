@@ -153,6 +153,8 @@ Run one build at a time: the steps share `manifest.json`. Downloads and slow ste
 
 The page needs WebGL2 with float render targets, and a real GPU. It picks its own detail level and keeps adjusting, and touch screens get smaller textures. The address keeps your place in the form `#east,north,height,bearing,tilt`. At 4 m or lower, links start on foot unless they end in `,fly`. Glide and Fly add this suffix automatically at low altitude so you reopen the view hovering. Add `?still` to stop the frame loop for screenshots. The viewer is available as `window.valley`.
 
+**Tour** leaves the opening view above Mystic straight away. If you start within 10 m of a stop, the flight heads for the next one and returns to your starting stop on the next lap. From elsewhere, it heads for the first stop. The route skips viewpoints hidden in cloud. Press **Tour** again to stop.
+
 Under **Places → Secret place**, choose **Save this view** to remember one camera position, direction and walking or flying mode. **Visit** returns to it in the current weather. The bookmark stays in this browser for this site, including the port. If two tabs try to change it at once, the first save wins and the other tab shows the updated bookmark. Clearing site data removes it. The address still includes the current viewpoint, so take care when sharing a link.
 
 Open **? → Help & settings** for the controls for your current mode. Switching guide tabs leaves your movement mode unchanged. Choose **Graphics detail** below the guide, or leave it on **Auto**. The **About** tab lists the data sources.

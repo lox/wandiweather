@@ -402,7 +402,13 @@ export class Explorer extends EventTarget {
   // Visits places one after another until the visitor takes over.
   tour(stops) {
     if (this.pilot) this.setMode('fly');
-    this.stops = { list: stops, next: 0, wait: 0 };
+    // The opening view is itself a stop. Leave from the current stop
+    // even after a few steps or a turn, and keep it for the next lap.
+    const { camera, dem } = this.viewer;
+    const eye = camera.position;
+    const here = stops.findIndex(({ x, z, height = EYE }) =>
+      Math.hypot(x - eye.x, dem.at(x, z) + height - eye.y, z - eye.z) < 10);
+    this.stops = { list: stops, next: here + 1, wait: 0 };
     this.route = null;
   }
 
