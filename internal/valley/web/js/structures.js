@@ -333,7 +333,8 @@ export function buildStructures(features, dem) {
       const riffle = rnd() < 0.64, side = rnd() < 0.5 ? -1 : 1;
       const span = 4 + 6 * rnd(), groups = 6 + Math.floor(7 * rnd());
       const slope = (rnd() < 0.5 ? -1 : 1) * (0.48 + 0.48 * rnd());
-      const placed = [];
+      const placed = [], bars = [];
+      const occupied = (x, z, size) => placed.some(([u, v, r]) => (u - x) ** 2 + (v - z) ** 2 < (0.78 * (r + size)) ** 2);
       for (let k = 0; k < groups; k++) {
         const f = (k + rnd()) / groups, at = start + f * span;
         if (at >= length) break;
@@ -351,13 +352,14 @@ export function buildStructures(features, dem) {
         // actual shallows. Leave some groups where they first landed.
         const d = side * half * ((riffle ? 0.46 + slope * (f - 0.5) : 0.78) + 0.38 * (rnd() - 0.5));
         const first = sample(d);
+        if (first.depth < -0.04 && first.depth > -0.34) bars.push(first);
         let centre = first;
         if (k % 3 && (first.depth < 0.02 || first.depth > 0.32)) {
           const other = sample(d + side * half * (first.depth < 0.02 ? -0.44 : 0.20));
           if (Math.abs(other.depth - 0.15) < Math.abs(first.depth - 0.15)) centre = other;
         }
         const settle = (x, z, size, seed, bed) => {
-          if (placed.some(([u, v, r]) => (u - x) ** 2 + (v - z) ** 2 < (0.78 * (r + size)) ** 2)) return;
+          if (occupied(x, z, size)) return;
           // In a steep riffle even neighbouring cobbles have different waterlines.
           const { y, road, yard, level: water = level } = bed || bank(x, z);
           if (road < 1 + size || yard || water - y > 1 || y - water > 0.36) return;
@@ -384,6 +386,20 @@ export function buildStructures(features, dem) {
             const t = 0.65 * fine();
             settle(first.x + (x - first.x) * t + fine() - 0.5, first.z + (z - first.z) * t + fine() - 0.5, 0.05 + 0.09 * fine() ** 2, fine());
           }
+        }
+      }
+      // Fill dry pockets last. Neither the random sequence nor the space
+      // available to the larger rocks disturbing the current should change.
+      for (const { x, z } of bars) {
+        const fine = random(Math.round(x * 10) * 7919 + Math.round(z * 10) + 17);
+        for (let j = 0; j < 10; j++) {
+          const u = x + 0.76 * (fine() - 0.5), v = z + 0.76 * (fine() - 0.5);
+          const r = 0.025 + 0.024 * fine(), seed = fine();
+          if (occupied(u, v, r)) continue;
+          const { y, level, off, road, yard } = bank(u, v);
+          if (level == null || off >= 0 || road < 1 + r || yard || y < level + 0.04 || y > level + 0.34) continue;
+          placed.push([u, v, r]);
+          tile(u, v).stones.push(u, y - 0.14 * r, v, r, level, seed);
         }
       }
       start += span + 3 + 14 * rnd();

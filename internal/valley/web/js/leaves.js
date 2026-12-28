@@ -45,7 +45,7 @@ class Card {
   }
 
   // depth 0 is the back of the spray, 1 the front.
-  leaf(x, y, angle, length, width, [r, g, b], depth, { sweep = 0, belly = 0.4, rib = 0.14, lobes = 0, twist = 0 } = {}) {
+  leaf(x, y, angle, length, width, [r, g, b], depth, { sweep = 0, belly = 0.4, rib = 0.14, lobes = 0, twist = 0, teeth = false } = {}) {
     const { rnd } = this;
     const shade = 0.52 + 0.48 * depth;
     const v = shade * (0.74 + 0.52 * rnd());
@@ -56,7 +56,17 @@ class Card {
     this.both((ctx, tilt) => {
       ctx.translate(x, y);
       ctx.rotate(angle);
-      if (lobes) {
+      if (teeth) {
+        ctx.beginPath();
+        for (const side of [-1, 1]) {
+          for (let j = 0; j <= 22; j++) {
+            const t = side < 0 ? j / 22 : 1 - j / 22;
+            const edge = Math.sin(t * Math.PI) ** 0.77 * (1.18 - 0.37 * t);
+            ctx.lineTo(side * width * edge * (j % 2 ? 0.85 : 1), length * t);
+          }
+        }
+        ctx.closePath();
+      } else if (lobes) {
         ctx.beginPath();
         for (let i = 0; i <= 28; i++) {
           const t = (i / 28) * Math.PI * 2 - Math.PI / 2;
@@ -300,6 +310,34 @@ function fern(c) {
   }
 }
 
+// Alternating compound leaves on a long cane. The spray is bent out over
+// the water by the bank shader, so keep the stem centred at its foot.
+export function bramble(c) {
+  const { rnd } = c;
+  const stalk = [[SIZE / 2, SIZE]];
+  const fans = [];
+  for (let i = 1; i <= 22; i++) {
+    const x = SIZE / 2 + 18 * Math.sin(i * 0.43), y = SIZE - 21 * i;
+    stalk.push([x, y]);
+    const sign = i % 2 ? 1 : -1;
+    const reach = (92 + 84 * rnd()) * Math.sin(Math.PI * i / 24);
+    const u = x + sign * reach, v = y - 26 * rnd();
+    const fork = [x + sign * reach * 0.48, y - 9 + 26 * rnd()];
+    c.twig([[x, y], fork, [u, v]], 2.1, TWIG);
+    fans.push([u, v, Math.PI + sign * (0.4 + 1.5 * rnd()), i / 22]);
+    if (reach > 56) fans.push([...fork, Math.PI + sign * (rnd() - 0.42), i / 22]);
+  }
+  c.twig(stalk, 3.5, TWIG);
+  for (const [x, y, a, t] of fans) {
+    const n = t > 0.8 || rnd() < 0.35 ? 1 : 2;
+    const length = (34 + 24 * rnd()) * (1 - 0.26 * t);
+    for (let j = -n; j <= n; j++) {
+      const l = length * (1 - 0.21 * Math.abs(j));
+      c.leaf(x, y, a + j * (n === 1 ? 1.23 : 0.94), l, 0.33 * l, [0.42, 0.55, 0.36], 0.28 + 0.72 * rnd(), { teeth: true });
+    }
+  }
+}
+
 function tussock(c) {
   const { rnd } = c;
   const blades = 330;
@@ -345,6 +383,8 @@ const LAYERS = [
 ];
 export const FERN = 9;
 export const TUSSOCK = 10;
+export const BRAMBLE = CLUSTER + 9; // after the nine tree clusters
+export const LEAF_LAYERS = BRAMBLE + 1;
 const HANGS = [0, 1];
 
 // Colour and tilt layers of size x size, with colour bled into the clear parts so
@@ -354,7 +394,7 @@ const HANGS = [0, 1];
 // side, which differs from leaf to leaf and blends smoothly where two meet.
 export function paintLeaves(size) {
   const n = size * size * 4;
-  const layers = CLUSTER + 9;
+  const layers = LEAF_LAYERS;
   const ink = new Uint8Array(n * layers);
   const tilt = new Uint8Array(n * layers);
   const shape = new Uint8Array((n / 2) * layers);
@@ -372,6 +412,7 @@ export function paintLeaves(size) {
   const means = Array.from({ length: layers }, (_, k) => {
     const card = (cards[k] = new Card(500 + k));
     if (k < CLUSTER) LAYERS[k](card, 1);
+    else if (k === BRAMBLE) bramble(card);
     else {
       // Fewer leaves, so the dark of the crown shows between them.
       const spray = new Card(600 + k);

@@ -250,7 +250,9 @@ void main() {
   vec2 bedAt = xz + into.xz / max(-into.y, 0.3) * travel;
   vec3 scan = pow(textureGrad(uGroundA, vec3(bedAt / 0.78, 6.0), dx / 0.78, dy / 0.78).rgb, vec3(2.2)) / uGroundMean[6];
   float silt = valueNoise(bedAt * 0.67);
-  vec3 stones = mix(vec3(0.158, 0.087, 0.029), vec3(0.055, 0.048, 0.029), smoothstep(0.22, 0.85, silt)) * scan;
+  float sediment = smoothstep(0.22, 0.85, silt);
+  vec3 stones = (still ? mix(vec3(0.158, 0.087, 0.029), vec3(0.055, 0.048, 0.029), sediment)
+                       : mix(vec3(0.088, 0.071, 0.049), vec3(0.044, 0.042, 0.035), sediment)) * scan;
   // Long paths through a pool lose the reds in the gravel. Tea-coloured
   // shallows stay warm in direct light, and the deeper runs turn olive.
   vec3 murk = pool ? vec3(0.35, 0.06, 0.035) : still ? vec3(1.9, 1.35, 1.9) : vec3(1.46, 1.12, 1.47);

@@ -436,7 +436,12 @@ ${MARCH}`,
     this.distanceGrid = vec4();
   }
 
-  resize({ x, y }) {
+  resize(size, keepDistance = false) {
+    // Water still needs the previous distance map and its sample grid
+    // until the scene has drawn at the new detail level.
+    this.pendingSize = keepDistance ? size : null;
+    if (keepDistance) return;
+    const { x, y } = size;
     this.out?.dispose();
     this.half?.dispose();
     this.out = target(x, y);
@@ -554,6 +559,7 @@ ${MARCH}`,
   }
 
   run(colour, depth, frameIndex, jitter = { x: 0, y: 0 }) {
+    if (this.pendingSize) this.resize(this.pendingSize);
     const m = this.march.uniforms;
     m.uDepth.value = depth;
     m.uDivide.value = this.divide;

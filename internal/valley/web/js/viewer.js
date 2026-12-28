@@ -18,6 +18,7 @@ import { Wildlife } from './wildlife.js';
 import { waterMesh } from './water.js';
 import { Rain } from './rain.js';
 import { Meadow } from './meadow.js';
+import { bankHabitat } from './creekbank.js';
 import { Roots } from './roots.js';
 import { NearShadows, TerrainShadow, noClouds } from './shadows.js';
 import { Sky } from './sky.js';
@@ -153,13 +154,14 @@ export class Viewer {
     }, this.post, this.air);
     this.scene.add(this.built.group, this.water);
     this.near.scene.add(this.built.casters);
-    this.stones = new Stones(structures.tiles, { ...shared, uCanopy });
+    const bank = { ...shared, ...this.terrain.demUniforms, uPaintKind, uPaintShape, uPaintWindow };
+    this.stones = new Stones(structures.tiles, { ...bank, uCanopy });
     this.scene.add(this.stones.group);
     this.near.scene.add(this.stones.casters);
     this.meadow = new Meadow({
-      ...shared, ...this.near.mob.shared, ...this.wildlife.grazing, ...this.terrain.demUniforms, ...this.roots.shared, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow,
+      ...bank, ...this.near.mob.shared, ...this.wildlife.grazing, ...this.roots.shared, uAlbedo, uNormalCore,
       uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt,
-    }, structures.water, this.terrain, { ...manifest.cover, map });
+    }, structures.water, this.terrain, { ...manifest.cover, map }, bankHabitat(this.dem, manifest.cover, map));
     this.scene.add(this.meadow.group);
     this.near.scene.add(this.meadow.casters);
     this.planted = this.ask('forest', { from: [eye.x, eye.z] }, (block) => {
@@ -187,6 +189,8 @@ export class Viewer {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.output = [w, h];
+    // A window resize can change the projection. Detail changes alone keep it.
+    this.post.reset = true;
     this.setScale(this.scale, this.resolveScale);
   }
 
@@ -208,9 +212,8 @@ export class Viewer {
     depth.format = THREE.DepthFormat;
     depth.minFilter = depth.magFilter = THREE.NearestFilter;
     this.buffer.depthTexture = depth;
-    this.air.resize(this.size);
+    this.air.resize(this.size, !this.post.reset);
     this.selection = null;
-    this.post.reset = true;
   }
 
   // Latitude and longitude to scene metres, to within a few metres in the valley.

@@ -179,6 +179,8 @@ Run one build at a time: the steps share `manifest.json`. Downloads and slow ste
 
 The page needs WebGL2 with float render targets, and a real GPU. It picks its own detail level and keeps adjusting, and touch screens get smaller textures. The address keeps your place in the form `#east,north,height,bearing,tilt`. At 4 m or lower, links start on foot unless they end in `,fly`. Glide and Fly add this suffix automatically at low altitude so you reopen the view hovering. Add `?still` to stop the frame loop for screenshots. The viewer is available as `window.valley`.
 
+**Tour** leaves the opening view above Mystic straight away. If you start within 10 m of a stop, the flight heads for the next one and returns to your starting stop on the next lap. From elsewhere, it heads for the first stop. The route skips viewpoints hidden in cloud. Press **Tour** again to stop.
+
 Under **Places → Secret place**, choose **Save this view** to remember one camera position, direction and walking or flying mode. **Visit** returns to it in the current weather. The bookmark stays in this browser for this site, including the port. If two tabs try to change it at once, the first save wins and the other tab shows the updated bookmark. Clearing site data removes it. The address still includes the current viewpoint, so take care when sharing a link.
 
 Open **? → Help & settings** for the controls for your current mode. Switching guide tabs leaves your movement mode unchanged. Choose **Graphics detail** below the guide, or leave it on **Auto**. The **About** tab lists the data sources.
@@ -201,9 +203,13 @@ The model grows the limbs and bark of each gum from a small set of tree shapes. 
 
 [`meadow.js`](../internal/valley/web/js/meadow.js) grows bracken, low shrubs and creekside runners among the grass. Moss and shelf fungi grow on some fallen logs. Underfoot, [`litter.js`](../internal/valley/web/js/litter.js) fits loose leaves, bark, twigs and small plants to the triangles of the ground. These details are generated from land cover and terrain. The viewer stops drawing the loose litter by 7 metres above ground, the logs by 20 and the roots by 30.
 
+[`creekbank.js`](../internal/valley/web/js/creekbank.js) samples the land cover, canopy and slope behind each bank independently. Along flowing streams, these samples and the width and fall of the channel guide the mix of sedges, ferns and blackberry thickets. On sunny lowland banks the canes can spread uphill through scrub. Some broadleaf trees by the water grow weeping crowns. These species are visual estimates. The trees keep their mapped positions and heights.
+
+Up close, [`sedge.js`](../internal/valley/web/js/sedge.js) builds individual arching blades. Small pebbles collect on exposed gravel without affecting the current. Grass grows finer and shorter at the margins of both flowing streams and mapped dry gullies. Dry gullies stay dry.
+
 [`current.js`](../internal/valley/web/js/current.js) maps the waterline of rocks, roots and fallen timber in a 64-metre square around the camera. As the patch moves, it reuses rock wakes in the overlap and paints the timber from the new bank geometry. The current splits around each rock and the wet parts of roots and main stems. Water can pass under a dry arch. Faster runs break into flecks of whitewater on the upstream face, with smaller ripples trailing downstream. Within 18 metres, a finer water mesh raises the crests. These effects approximate the current for display.
 
-[`water.js`](../internal/valley/web/js/water.js) traces nearby reflections on the previous frame’s air sampling grid, then reads the colour from the full resolved image. Outside the frame, after a camera jump and at a distance, the water uses the sky, canopy heights and terrain instead. Falling rain adds rings at close range.
+[`water.js`](../internal/valley/web/js/water.js) traces nearby reflections on the previous frame’s air sampling grid, then reads the colour from the resolved image. When Auto changes detail, it keeps the previous colour and distance images until the creek has drawn, so reflections continue across the switch. Outside the frame, after a camera jump and at a distance, the water uses the sky, canopy heights and terrain instead. Falling rain adds rings at close range.
 
 Choose **Test weather** in the panel to jump to a viewpoint with simulated conditions. Click the effect at the bottom to switch it on and off at the same time of day. **Reset view** brings you back to the starting point. **Exit** or **F** restores your previous view and timeline. To open a scene directly, use `/valley?debug=rays` for sunbeams, or replace `rays` with `mist`, `fog`, `clouds`, `gold` or `rain`.
 

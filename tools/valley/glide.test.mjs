@@ -5,6 +5,7 @@ import { Thermals } from '../../internal/valley/web/js/thermals.js';
 import { Explorer } from '../../internal/valley/web/js/explore.js';
 import { FlightSound } from '../../internal/valley/web/js/flight-sound.js';
 import { Paraglider } from '../../internal/valley/web/js/paraglider.js';
+import { START, TOUR, view } from '../../internal/valley/web/js/places.js';
 import { THREE } from '../../internal/valley/web/js/gpu.js';
 
 const air = { wind: [0, 0], heap: 0, wet: 0, base: 1500 };
@@ -567,6 +568,61 @@ test('in a tight spiral the chase view looks down and keeps the banked canopy on
     e.glideView.follow(e.pilot, 1 / 30, true, air);
     assert.equal(viewer.pitch, straight);
   }
+});
+
+test('Tour leaves the opening view immediately', () => {
+  const explorer = visitor(START.height);
+  const { position } = explorer.viewer.camera;
+  position.set(START.x, 400 + START.height, -START.north);
+  const stops = TOUR.map(view);
+  explorer.viewer.yaw = stops[0].bearing;
+  explorer.viewer.pitch = stops[0].tilt;
+  explorer.tour(stops);
+  advance(explorer, 0.5);
+  assert.ok(Math.hypot(position.x - START.x, position.z + START.north) > 1, 'already flying towards the valley');
+  advance(explorer, stops[1].seconds);
+  assert.equal(position.x, stops[1].x);
+  assert.equal(position.z, stops[1].z);
+});
+
+test('Tour continues from the current stop and loops back through the visible stops', () => {
+  const explorer = visitor(1.7);
+  const [valley, bridge, pub] = TOUR.slice(1, 4).map(view);
+  const { position } = explorer.viewer.camera;
+  position.set(bridge.x + 2, 401.7, bridge.z); // a few steps from the stop, facing another way
+  explorer.calm.matches = true;
+  explorer.tour([valley, bridge, pub]);
+  advance(explorer, 1 / 30);
+  assert.equal(position.x, pub.x);
+  advance(explorer, pub.stay + 0.1);
+  assert.equal(position.x, valley.x);
+  advance(explorer, valley.stay + 0.1);
+  assert.equal(position.x, bridge.x);
+});
+
+test('Tour can restart above a stop raised to clear the orchard trees', () => {
+  const explorer = visitor();
+  const stops = TOUR.map(view);
+  const { position } = explorer.viewer.camera;
+  explorer.viewer.trees.top = () => 405;
+  explorer.calm.matches = true;
+  explorer.goTo(stops[4]);
+  advance(explorer, 1 / 30);
+  assert.ok(Math.abs(position.y - 410) < 1e-6, 'the camera clears the treetops by five metres');
+  position.y += 8;
+  explorer.tour(stops);
+  advance(explorer, 1 / 30);
+  assert.equal(position.x, stops[5].x);
+  assert.equal(position.z, stops[5].z);
+});
+
+test('Tour still visits the first viewpoint when starting far below it', () => {
+  const explorer = visitor(1.7);
+  const { position } = explorer.viewer.camera;
+  position.set(START.x, 401.7, -START.north);
+  explorer.tour(TOUR.map(view));
+  advance(explorer, TOUR[0].seconds + 0.1);
+  assert.deepEqual(position.toArray(), [START.x, 400 + START.height, -START.north]);
 });
 
 test('the Tour reaches the bridge without losing the camera on the last approach frame', () => {

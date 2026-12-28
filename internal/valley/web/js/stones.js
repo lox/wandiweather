@@ -1,11 +1,14 @@
 // Boulders and cobbles in and beside the creeks. The worker says where they lie;
 // each is the same rough ball, knocked about by its own seed.
 import { THREE, HEADER, unbounded } from './gpu.js';
+import { HEIGHT_GLSL } from './dem.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
-import { SURFACE_GLSL, TREETOP_GLSL } from './ground.js';
+import { PAINT_GLSL, SURFACE_GLSL, TREETOP_GLSL } from './ground.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
 
 const REACH = 120;
+const PEBBLE = 0.05, CLOSE = 24;
+const reach = (radius) => radius < PEBBLE ? CLOSE : REACH;
 const TURN = 6.2832;
 const BUMPS = [ // direction, amplitude and phase multiplier
   [1.9, 1.1, -0.7, 0.17, 40],
@@ -106,7 +109,7 @@ export function stoneWaterline(radius, submerged, seed) {
   return line;
 }
 
-const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${TREETOP_GLSL}${CAST_GLSL}
+const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${TREETOP_GLSL}${CAST_GLSL}${HEIGHT_GLSL}${PAINT_GLSL}
 in vec3 position; // on the unit ball
 in vec4 stone; // x, y, z, size
 in vec2 more; // height of the water, seed
@@ -119,7 +122,22 @@ void main() {
   p *= r * size; n = normalize(n / size);
   float a = seed * ${TURN}, c = cos(a), s = sin(a); mat2 turn = mat2(c, s, -s, c);
   p.xz = turn * p.xz; n.xz = turn * n.xz;
-  vWorld = stone.xyz + p * stone.w * (1.0 - smoothstep(${(REACH * 0.8).toFixed(1)}, ${REACH.toFixed(1)}, distance(stone.xyz, uCamera)));
+  vec3 centre = stone.xyz;
+  float reach = ${REACH.toFixed(1)};
+  // A pebble is smaller than the relief added when the bed is painted.
+  // Seat its centre in that surface and leave the wet channel clear.
+  if (stone.w < ${PEBBLE}) {
+    float texel;
+    vec2 uv = paintUv(stone.xz, texel);
+    vec4 kind = textureLod(uPaintKind, uv, 0.0), shape = textureLod(uPaintShape, uv, 0.0);
+    if (uv.x < 0.0 || kind.a - dot(kind.rgb, vec3(1.0)) < 0.28 || shape.b > -0.025) {
+      gl_Position = vec4(0.0, 0.0, -9.0, 1.0);
+      return;
+    }
+    centre.y = demHeight(stone.xz) + shape.r - stone.w * 0.14;
+    reach = ${CLOSE.toFixed(1)};
+  }
+  vWorld = centre + p * stone.w * (1.0 - smoothstep(reach * 0.8, reach, distance(stone.xyz, uCamera)));
   #ifdef CAST
   gl_Position = castPosition(vWorld);
   #else
@@ -152,6 +170,9 @@ void main() {
   vec3 albedo = mix(vec3(0.040, 0.048, 0.057), vec3(0.178, 0.095, 0.047), warm);
   albedo = mix(albedo, vec3(0.245, 0.221, 0.18), smoothstep(0.72, 1.0, fract(vSeed * 23.0)));
   albedo *= (0.47 + 0.89 * mottle) * (0.68 + 0.64 * grain);
+  // Water-worn stones tend towards grey slate, with the quartz standing out.
+  vec3 slate = mix(vec3(0.044, 0.046, 0.049), vec3(0.19, 0.178, 0.159), fract(19.0 * vSeed));
+  albedo = mix(albedo, slate * (0.36 + 1.13 * mottle) * (0.73 + 0.54 * grain), 0.67 * (1.0 - smoothstep(0.38, 0.9, vWater)));
   // Thin mineral seams follow the strata through the stone. Let the
   // same flecks that colour it also break up the light on wet faces.
   float layer = dot(at, vec3(0.42, 0.92, 0.26)) + 0.21 * mottle + 0.04 * grain;
@@ -234,7 +255,7 @@ export class Stones {
       let used = 0;
       for (let i = 0; i < stones.length; i += 6) {
         ball.center.fromArray(stones, i).sub(eye);
-        if (ball.center.lengthSq() > (REACH + 0.01) ** 2) continue;
+        if (ball.center.lengthSq() > (reach(stones[i + 3]) + 0.01) ** 2) continue;
         ball.radius = stones[i + 3] * MAX_RADIUS + margin;
         if (!frustum.intersectsSphere(ball)) continue;
         for (let j = 0; j < 6; j++) buffer.array[used++] = stones[i + j];
@@ -257,7 +278,7 @@ export class Stones {
       for (let i = 0; i < stones.length; i += 6) {
         p.fromArray(stones, i);
         const edge = radius + MAX_RADIUS * stones[i + 3];
-        if (p.distanceToSquared(eye) >= REACH * REACH || Math.abs(p.dot(right) - a) > edge || Math.abs(p.dot(up) - b) > edge) continue;
+        if (p.distanceToSquared(eye) >= reach(stones[i + 3]) ** 2 || Math.abs(p.dot(right) - a) > edge || Math.abs(p.dot(up) - b) > edge) continue;
         for (let j = 0; j < 6; j++) array[used++] = stones[i + j];
       }
     }

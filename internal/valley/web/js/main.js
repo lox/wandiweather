@@ -446,6 +446,7 @@ async function boot() {
   await viewer.sky.ready;
   await Promise.race([viewer.planted, new Promise((done) => setTimeout(done, 6000))]);
   $('progress').value = 1;
+  viewer.post.reset = true; // The warm-up frame predates the first sky reading and nearby trees.
   quality.start();
   detail();
 
