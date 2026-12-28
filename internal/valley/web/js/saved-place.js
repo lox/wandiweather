@@ -18,7 +18,7 @@ export function address({ view }) {
   return '#' + [x, -z, height, bearing, tilt].map((v, i) => Number(v.toFixed(i === 2 ? 1 : 0))).join(',');
 }
 
-export function loadPlace(storage) {
+export function legacyPlace(storage) {
   const raw = storage.getItem(KEY);
   if (raw === null) return null;
   let place;
@@ -29,6 +29,10 @@ export function loadPlace(storage) {
     console.warn('The saved valley place is unreadable.');
     return null;
   }
+  return validPlace(place);
+}
+
+function validPlace(place) {
   const { view, mode } = place ?? {};
   if (!Array.isArray(view) || view.length !== 5 || !view.every(Number.isFinite)) return null;
   return mode === 'fly' || mode === 'walk' ? { view, mode } : null;
@@ -39,10 +43,57 @@ export function samePlace(a, b) {
   return a.mode === b.mode && a.view.every((value, i) => value === b.view[i]);
 }
 
-export function storePlace(storage, place, shown = null) {
-  // Another tab can change the bookmark even while a confirmation is open.
-  if (!samePlace(loadPlace(storage), shown)) return false;
-  if (place) storage.setItem(KEY, JSON.stringify(place));
-  else storage.removeItem(KEY);
-  return true;
+// Import the preview's bookmark once. Remove the old copy only after the
+// upgrade has committed, so a failed open can't lose the saved view.
+export function openPlaces() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(KEY, 1);
+    let imported = false;
+    open.onupgradeneeded = () => {
+      const store = open.result.createObjectStore('places');
+      const old = legacyPlace(localStorage);
+      if (old) {
+        store.put(old, KEY);
+        imported = true;
+      }
+    };
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      if (imported) {
+        try {
+          localStorage.removeItem(KEY);
+        } catch (error) {
+          console.warn('Could not remove the previous valley bookmark', error);
+        }
+      }
+      resolve(open.result);
+    };
+  });
 }
+
+// Read and compare inside the write transaction. Even a lock around two
+// localStorage calls can leave the next tab looking at an old copy.
+function transaction(db, edit) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('places', edit ? 'readwrite' : 'readonly');
+    const store = tx.objectStore('places');
+    const read = store.get(KEY);
+    let result;
+    read.onsuccess = () => {
+      const place = validPlace(read.result);
+      if (!edit) {
+        result = place;
+        return;
+      }
+      result = samePlace(place, edit.shown);
+      if (!result) return;
+      if (edit.place) store.put(edit.place, KEY);
+      else store.delete(KEY);
+    };
+    tx.onabort = () => reject(tx.error ?? new Error('Bookmark transaction aborted'));
+    tx.oncomplete = () => resolve(result);
+  });
+}
+
+export const readPlace = db => transaction(db);
+export const storePlace = (db, place, shown = null) => transaction(db, { place, shown });

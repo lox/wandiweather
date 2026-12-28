@@ -7,7 +7,7 @@ import { Labels } from './labels.js';
 import { Quality } from './quality.js';
 import { FrameStats, WEATHER_SCENES, WeatherPreview } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
-import { address, cameraPlace, loadPlace, samePlace, storePlace } from './saved-place.js';
+import { address, cameraPlace, openPlaces, readPlace, samePlace, storePlace } from './saved-place.js';
 
 const MINUTE = 60e3;
 const REFRESH = 5 * MINUTE; // the station reports every five minutes
@@ -48,61 +48,46 @@ function choices(list, items, choose) {
 
 function secretPlace(current, visit) {
   const save = $('save-place'), remove = $('remove-place'), go = $('visit-place');
-  let saved;
-  const show = (place) => {
+  const status = $('secret-status');
+  let saved, pending = false;
+  const show = (place, changed = false) => {
     saved = place;
     go.hidden = remove.hidden = !saved;
     say(save, saved ? 'Replace' : 'Save this view');
-    say($('secret-status'), saved ? 'Saved in this browser' : 'Only in this browser');
+    say(status, changed ? 'Place changed in another tab' : saved ? 'Saved in this browser' : 'Only in this browser');
   };
-  const failed = (error) => {
-    console.warn('Secret place storage unavailable', error);
-    say($('secret-status'), 'Browser storage unavailable');
-  };
-  $('open-places').addEventListener('click', () => {
+  const act = async (button) => {
+    if (pending) return;
+    pending = save.disabled = remove.disabled = go.disabled = true;
+    let db;
     try {
-      show(loadPlace(localStorage));
+      db = await openPlaces();
+      const place = await readPlace(db);
+      if (!button) return show(place);
+      if (!samePlace(place, saved)) return show(place, true);
+      if (!$('places').open) return;
+      if (button === go) {
+        $('places').close();
+        visit(place);
+        canvas.focus();
+        return;
+      }
+      if (saved && !confirm(button === save ? 'Replace your secret place with this view?' : 'Remove your secret place from this browser?')) return;
+      const next = button === save ? current() : null;
+      if (await storePlace(db, next, saved)) show(next);
+      else show(await readPlace(db), true);
     } catch (error) {
-      show(null);
-      failed(error);
+      console.warn('Secret place storage unavailable', error);
+      if (!button) show(null);
+      say(status, 'Browser storage unavailable');
+    } finally {
+      db?.close();
+      pending = save.disabled = remove.disabled = go.disabled = false;
+      if (button && $('places').open) (saved ? go : save).focus();
     }
-  });
-  const changed = (place) => {
-    show(place);
-    say($('secret-status'), 'Place changed in another tab');
-    (saved ? go : save).focus();
   };
-  const stillCurrent = () => {
-    try {
-      const place = loadPlace(localStorage);
-      if (samePlace(place, saved)) return true;
-      changed(place);
-    } catch (error) {
-      failed(error);
-    }
-    return false;
-  };
-  const update = (place) => {
-    try {
-      if (!storePlace(localStorage, place, saved)) return changed(loadPlace(localStorage));
-    } catch (error) {
-      return failed(error);
-    }
-    show(place);
-    (place ? go : save).focus();
-  };
-  save.addEventListener('click', () => {
-    if (!saved || (stillCurrent() && confirm('Replace your secret place with this view?'))) update(current());
-  });
-  remove.addEventListener('click', () => {
-    if (stillCurrent() && confirm('Remove your secret place from this browser?')) update(null);
-  });
-  go.addEventListener('click', () => {
-    if (!stillCurrent()) return;
-    $('places').close();
-    visit(saved);
-    canvas.focus();
-  });
+  $('open-places').addEventListener('click', () => act());
+  for (const button of [save, remove, go]) button.addEventListener('click', () => act(button));
 }
 
 function debugPanel(viewer, enabled, onHide) {
