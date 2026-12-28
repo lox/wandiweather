@@ -25,10 +25,12 @@ async function forest(t, { kind = 1, trees = [], plants = [], yards = [], ...cha
   const features = { creeks: [line(70)], bridges: [], roads: [], buildings: [], fences: [], power: [], orchards: [], kinds: ['path'], ...changes };
   features.landmarks = { plants, footprints: [], ground: banks(features, yards, { at: () => 302 }) };
   const cover = { width: 103, kind: new Uint8Array(103 * 103).fill(kind) };
-  const manifest = { trees: { cols: 1, rows: 1 }, files: {} };
-  t.mock.method(globalThis, 'fetch', async () => new Response(survey(trees)));
+  // The visitor stands in the empty tile, so the creek's comes last and brings the raster.
+  const manifest = { trees: { cols: 2, rows: 1 }, files: { 'trees/0-0.bin.gz': '/creek', 'trees/0-1.bin.gz': '/east' } };
+  const served = { '/creek': survey(trees), '/east': survey([]) };
+  t.mock.method(globalThis, 'fetch', async (address) => new Response(served[address], { status: served[address] ? 200 : 404 }));
   const gums = [];
-  await unpackForest({ manifest, features, cover, from: [x, z] }, ({ data, starts, tall, raster }) => {
+  await unpackForest({ manifest, features, cover, from: [x + 1024, z] }, ({ data, starts, tall, raster }) => {
     for (let tile = 0; tile < 16; tile++) {
       for (let i = starts[tile]; i < starts[tile] + tall[tile]; i++) {
         const [px, pz, py, bits] = data.subarray(i * 4, i * 4 + 4);
