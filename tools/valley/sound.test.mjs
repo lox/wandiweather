@@ -46,6 +46,75 @@ test('cancelling during browser resume cannot start a stale mixer or fetch sound
   assert.equal(sound.enabled, false);
 });
 
+// The download path needs the output channels but never renders a frame.
+function loadingSound(t, stalls) {
+  class Context {
+    resume() {}
+    close() { return Promise.resolve(); }
+    createDynamicsCompressor() { return { threshold: {}, knee: {}, ratio: {}, connect() {} }; }
+    createGain() { return { gain: {}, connect() {} }; }
+    decodeAudioData() {
+      return { length: 1000, sampleRate: 100, numberOfChannels: 1, getChannelData: () => new Float32Array(1000) };
+    }
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const signals = [];
+  t.mock.method(globalThis, 'fetch', async (name, { signal }) => {
+    signals.push(signal);
+    if (stalls(name)) return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    return { ok: true, arrayBuffer() { return new ArrayBuffer(0); } };
+  });
+  const audio = Object.fromEntries(clips.map(name => [name + '.mp3', name]));
+  const viewer = { manifest: { audio }, current: { water: { index: [] } }, roofs: [], verandas: [], footprints: [] };
+  return { sound: new ValleySound(viewer, Context), signals };
+}
+
+test('all clips load without AbortSignal.any and the deadline is cleared on success', async t => {
+  t.mock.method(AbortSignal, 'any', () => { throw new TypeError('AbortSignal.any is unavailable'); });
+  const { sound, signals } = loadingSound(t, () => false);
+  await sound.enable();
+  assert.equal(signals.length, clips.length);
+  assert.equal(sound.session.mix.recordings.size, clips.length);
+  t.mock.timers.tick(30000);
+  assert.ok(signals.every(signal => !signal.aborted));
+  sound.disable();
+});
+
+test('one download deadline cancels stalled clips and keeps the rest of the mix', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { sound, signals } = loadingSound(t, name => name === 'roof');
+  sound.onStatus = t.mock.fn();
+  const started = sound.enable();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sound.session.mix.recordings.size, clips.length - 1);
+  t.mock.timers.tick(30000);
+  assert.ok(signals.every(signal => signal.aborted));
+  await started;
+  assert.equal(sound.enabled, true);
+  assert.equal(sound.session.mix.recordings.size, clips.length - 1);
+  assert.equal(sound.onStatus.mock.callCount(), 1);
+  assert.equal(warn.mock.callCount(), 1);
+  sound.disable();
+});
+
+test('timing out every recording fails startup, but an explicit mute cancels it quietly', async t => {
+  const { sound, signals } = loadingSound(t, () => true);
+  const started = sound.enable();
+  await Promise.resolve();
+  t.mock.timers.tick(30000);
+  assert.ok(signals.every(signal => signal.aborted));
+  await assert.rejects(started, { name: 'TimeoutError' });
+  assert.equal(sound.enabled, false);
+  const retry = sound.enable();
+  await Promise.resolve();
+  sound.disable();
+  assert.ok(signals.every(signal => signal.aborted));
+  await retry;
+  assert.equal(sound.enabled, false);
+});
+
 test('an audio permission failure closes the context and allows a fresh attempt', async () => {
   let closed = 0;
   class Denied {

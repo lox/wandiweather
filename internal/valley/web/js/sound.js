@@ -93,10 +93,10 @@ class Mix {
 
   async load(name, url, signal) {
     if (!url) throw Error('Missing audio address for ' + name);
-    const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) });
+    const response = await fetch(url, { signal });
     if (!response.ok) throw Error('Failed to fetch ' + name + ' (' + response.status + ')');
     const buffer = await this.ctx.decodeAudioData(await response.arrayBuffer());
-    if (!signal.aborted) this.recordings.set(name, { buffer, loop: beds[name] && crossfade(buffer) });
+    this.recordings.set(name, { buffer, loop: beds[name] && crossfade(buffer) });
   }
 
   sample(viewer, weather, habitat, time) {
@@ -199,14 +199,20 @@ export class ValleySound {
     const ctx = new this.Context();
     const session = this.session = { ctx, controller: new AbortController() };
     const { signal } = session.controller;
+    let deadline;
     try {
       await ctx.resume();
       if (signal.aborted) return;
       this.habitat ??= new Habitat(this.viewer);
       const mix = session.mix = new Mix(ctx, this.levels);
       const files = this.viewer.manifest.audio;
+      // Time out only outstanding downloads. A mute retires the entire session,
+      // whereas a deadline leaves the clips that made it through playing.
+      deadline = setTimeout(() => {
+        session.controller.abort(new DOMException('Valley sound downloads timed out', 'TimeoutError'));
+      }, 30000);
       const results = await Promise.allSettled(clips.map(name => mix.load(name, files[name + '.mp3'], signal)));
-      if (signal.aborted) return;
+      if (this.session !== session) return;
       const missing = results.filter(r => r.status === 'rejected');
       if (missing.length === clips.length) throw missing[0].reason;
       if (missing.length) {
@@ -214,9 +220,11 @@ export class ValleySound {
         this.onStatus?.('Some recordings couldn’t load. Turn sound off and on to retry.');
       }
     } catch (error) {
-      if (signal.aborted) return;
+      if (this.session !== session) return;
       this.disable();
       throw error;
+    } finally {
+      clearTimeout(deadline);
     }
   }
 
