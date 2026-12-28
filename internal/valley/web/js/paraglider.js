@@ -63,6 +63,7 @@ export class Paraglider {
     this.standing = 0;
     this.inflation = 1;
     this.running = this.departing = false;
+    this.fallSpeed = 0;
     this.stride = this.gait = 0;
     this.swing = this.swingRate = 0;
     this.surge = this.surgeRate = 0;
@@ -124,42 +125,78 @@ export class Paraglider {
     this.bodyPitch = lerp(this.bodyPitch, -0.55 * this.surge, settle);
   }
 
-  // The running pilot is on the ground, not at the height of the walking
-  // camera. Keep momentum, limiting the world's fast sprint under the wing.
-  startRun(groundSpeed) {
-    this.y -= this.height;
-    this.height = 0;
+  // Cap sprint speed on foot. Once over a lip, keep the velocity and
+  // height from Walk until the wing can support the pilot.
+  startRun(groundSpeed, fallSpeed = 0) {
+    this.fallSpeed = this.height > 0 ? fallSpeed : 0;
+    this.running = !this.fallSpeed;
+    if (this.running) {
+      this.y -= this.height;
+      this.height = 0;
+    }
     this.speed = 0;
-    this.running = true;
     this.standing = 1;
     this.inflation = 0;
-    this.groundSpeed = clamp(groundSpeed, 0, 7.5);
+    this.groundSpeed = this.running ? clamp(groundSpeed, 0, 7.5) : Math.max(0, groundSpeed);
     this.runTime = 0;
   }
 
+  inflate(dt, air) {
+    const height = this.height + lerp(1, LINES, this.inflation);
+    this.wind = windAt(this.x, this.z, height, air);
+    const along = this.wind[0] * Math.sin(this.heading) - this.wind[1] * Math.cos(this.heading);
+    this.speed = Math.max(0, this.groundSpeed - along);
+    this.inflation = clamp(this.inflation + dt * clamp(this.speed - 3, -2, 7) / 6.6);
+    return this.inflation === 1 && this.speed >= 6;
+  }
+
+  // A late deployment has no footing to push against. The opening
+  // canopy adds drag, but the pilot keeps falling until it fills.
+  drop(dt, air) {
+    const steps = Math.ceil(dt * 60);
+    const step = dt / steps;
+    for (let i = 0; i < steps && this.fallSpeed && !this.result; i++) {
+      const ready = this.inflate(step, air);
+      this.fallSpeed = Math.min(40, this.fallSpeed + step * (GRAVITY - 0.6 * this.inflation * this.fallSpeed ** 2));
+      this.climb = -this.fallSpeed;
+      this.x += step * this.groundSpeed * Math.sin(this.heading);
+      this.z -= step * this.groundSpeed * Math.cos(this.heading);
+      this.y += step * this.climb;
+      this.contact(this.explorer.floor(this.x, this.z, this.y));
+      if (this.result === 'landed') this.result = 'aborted';
+      if (ready) {
+        this.fallSpeed = 0;
+        this.departing = true;
+      }
+    }
+  }
+
   // Advance on foot, stopping short of walls, sharp drops and trees.
-  step(distance, launching = false) {
+  step(distance, air) {
     const x = this.x + Math.sin(this.heading) * distance;
     const z = this.z - Math.cos(this.heading) * distance;
     const y = this.explorer.floor(x, z, this.y);
-    // Only separate when this footfall would clear the slope. Looking
-    // farther ahead can put the pilot back on the flat before a lip.
-    const ready = launching && this.inflation === 1 && this.speed >= 6 && this.groundSpeed > 0;
-    const glide = ready ? this.y - distance * sink(this.speed) / this.groundSpeed : y;
-    const departing = glide > y;
-    // Check the first airborne step at flight height. A wall at the lip
-    // blocks launch, but a tree below a drop can pass under the pilot.
-    if (!departing && Math.abs(y - this.y) > 0.6) return false;
-    if (this.explorer.viewer.trees.top(x, z, 2) > (departing ? glide : y + 1)) return false;
-    const point = { x, y: departing ? glide + 1 : y + 1.7, z };
-    this.explorer.bump(point, !departing);
-    if (point.x !== x || point.z !== z) return false;
-    if (departing) {
-      this.departing = true;
-      this.gait = 1;
-      this.running = false;
-      return true;
+    if (air && y < this.y) {
+      // Try exactly one airborne step without moving the runner. This
+      // includes crosswind drift, downdrafts, obstacles and the cost of
+      // accelerating. Keep running if the ground would catch us.
+      const trial = new Paraglider(this.explorer, this);
+      trial.departing = true;
+      trial.speed = this.speed;
+      trial.wind = this.wind;
+      trial.fly(distance / this.groundSpeed, 0, 0, air);
+      if (!trial.result) {
+        this.departing = true;
+        this.gait = 1;
+        this.running = false;
+        return true;
+      }
+      if (trial.result !== 'landed') return false;
     }
+    if (Math.abs(y - this.y) > 0.6 || this.explorer.viewer.trees.top(x, z, 2) > y + 1) return false;
+    const point = { x, y: y + 1.7, z };
+    this.explorer.bump(point, true);
+    if (point.x !== x || point.z !== z) return false;
     this.x = x;
     this.y = y;
     this.z = z;
@@ -175,12 +212,9 @@ export class Paraglider {
       this.runTime += step;
       this.heading += turn * step * 0.85;
       this.course = this.heading;
-      this.wind = windAt(this.x, this.z, 1 + LINES * this.inflation, air);
-      const along = this.wind[0] * Math.sin(this.heading) - this.wind[1] * Math.cos(this.heading);
       this.groundSpeed = lerp(this.groundSpeed, 7.5, 1 - Math.exp(-1.6 * step));
-      this.speed = Math.max(0, this.groundSpeed - along);
-      this.inflation = clamp(this.inflation + step * clamp(this.speed - 3, -2, 7) / 6.6);
-      if (this.runTime >= 6 || !this.step(step * this.groundSpeed, true)) this.result = 'aborted';
+      const ready = this.inflate(step, air);
+      if (this.runTime >= 6 || !this.step(step * this.groundSpeed, ready ? air : null)) this.result = 'aborted';
     }
   }
 
@@ -267,7 +301,7 @@ export class Paraglider {
   fly(dt, turn, bar, air, approachSink) {
     if (this.result || dt <= 0) return;
     const { explorer } = this;
-    const { dem, trees } = explorer.viewer;
+    const { dem } = explorer.viewer;
     const { wind, rising, roll } = this.load(dem, air);
     // Integrate the turn in small steps even when the renderer is busy.
     const initial = this.speed;
@@ -303,7 +337,6 @@ export class Paraglider {
     const { x, z } = this;
     let ground = dem.at(x, z);
     if (this.y - ground < 40) ground = explorer.floor(x, z, this.y);
-    this.height = this.y - ground;
     const descent = lost / dt;
     // A change in lift loads the canopy first. Let the harness follow
     // over a fraction of a second, without adding energy in steady air.
@@ -316,12 +349,16 @@ export class Paraglider {
     this.pitch = lerp(this.pitch, clamp(angle, -0.25, 0.25), 1 - Math.exp(-7 * dt));
     this.climb = approachSink == null ? this.loadedLift - descent : -descent;
     this.y += this.climb * dt;
-    this.height = this.y - ground;
-
+    this.contact(ground);
     // Let the last stride finish as the lines take the pilot's weight.
     this.gait = Math.max(0, this.gait - 3 * dt);
     this.standing = smoothstep(5, 1, this.height);
-    if (this.height < 70 && trees.top(x, z, 2) > this.y) this.result = 'trees';
+  }
+
+  contact(ground) {
+    const { x, z, explorer } = this;
+    this.height = this.y - ground;
+    if (this.height < 70 && explorer.viewer.trees.top(x, z, 2) > this.y) this.result = 'trees';
     else if (this.height < 40) {
       const point = { x, y: this.y + 1, z };
       explorer.bump(point);

@@ -218,7 +218,7 @@ export function wing(colour, shape = geometry(Boolean(colour))) {
 function inflate(m, p, inflation) {
   const angle = Math.PI * 0.5 * (1 - inflation);
   const c = Math.cos(angle), s = Math.sin(angle);
-  const flat = 0.9 * smoothstep(0.55, 0, inflation);
+  const flat = p.fallSpeed ? 0 : 0.9 * smoothstep(0.55, 0, inflation);
   const dem = p.explorer?.viewer.dem;
   let across = 0, behind = 0;
   if (flat && dem) {

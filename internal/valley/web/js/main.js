@@ -238,6 +238,7 @@ async function boot() {
         say($('lift-action'), p.result ? 'Wing settling' : 'Running downhill');
         return;
       }
+      if (p.fallSpeed) return say($('lift-action'), 'Inflating');
       say($('lift-action'), spiral ? 'Ease out of turn' : explorer.launch ? 'Launching' : 'No thermal in reach');
       return;
     }

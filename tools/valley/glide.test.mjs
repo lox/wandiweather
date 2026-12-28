@@ -385,21 +385,50 @@ test('touchdown extends the legs, runs out and gathers the wing before Walk', ()
   assert.deepEqual(e.viewer.camera.position.toArray(), [p.x, 401.7, p.z]);
 });
 
-test('running off a ledge before Space keeps the pilot at their actual height', () => {
+function overLedge(drop = 20) {
   const e = visitor(1.7);
   e.velocity.fill(0);
-  e.viewer.dem.at = x => x > 495 ? 380 : 400;
+  e.viewer.dem.at = x => x > 495 ? 400 - drop : 400;
   key(e, 'ShiftLeft');
   key(e, 'KeyW');
   advance(e, 0.6);
   assert.ok(e.fall > 0);
+  return e;
+}
+
+test('a late Space press carries the sprint and fall while the wing inflates', () => {
+  const e = overLedge();
   const eye = e.viewer.camera.position.y;
+  const forward = e.velocity[0];
   key(e, 'Space');
   assert.equal(e.mode, 'glide');
   assert.ok(!e.launch && !e.pilot.running);
   assert.ok(Math.abs(e.pilot.y - (eye - 1.7)) < 0.001);
-  advance(e, 1);
+  assert.equal(e.pilot.inflation, 0);
+  advance(e, 0.3);
+  assert.ok(e.pilot.inflation > 0 && e.pilot.inflation < 1);
+  assert.ok(e.pilot.climb < 0 && Math.abs(e.pilot.speed - forward) < 0.01);
+  advance(e, 0.7);
+  assert.equal(e.pilot.inflation, 1);
   assert.ok(e.pilot.height > 15 && e.pilot.y < eye);
+});
+
+test('a late launch cannot bypass a tailwind or a short drop', () => {
+  const e = overLedge();
+  key(e, 'Space');
+  const tailwind = { ...air, wind: [8, 0] };
+  advance(e, 1, tailwind);
+  assert.ok(e.pilot.speed < 3 && e.pilot.inflation === 0);
+  assert.ok(e.pilot.height < 15 && e.pilot.climb < -9);
+  advance(e, 1.5, tailwind);
+  assert.equal(e.mode, 'walk');
+  assert.ok(Math.abs(e.viewer.camera.position.y - 381.7) < 0.03);
+
+  const short = overLedge(2);
+  key(short, 'Space');
+  advance(short, 1);
+  assert.equal(short.mode, 'walk');
+  assert.ok(Math.abs(short.viewer.camera.position.y - 399.7) < 0.03);
 });
 
 test('temporal tracking follows the fabric through inflation and banking', () => {

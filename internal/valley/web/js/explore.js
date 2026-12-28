@@ -199,7 +199,7 @@ export class Explorer extends EventTarget {
     if (this.pilot) return;
     const { camera, yaw, trees } = this.viewer;
     const forward = this.velocity[0] * Math.sin(yaw) - this.velocity[2] * Math.cos(yaw);
-    const falling = running && this.fall > 0;
+    const fallSpeed = this.fall ?? 0;
     // Drop movement keys on launch, keeping Shift for the next input.
     const shift = this.held.has('fast');
     this.leave();
@@ -213,12 +213,11 @@ export class Explorer extends EventTarget {
     this.pilot = new Paraglider(this, { x, y, z, heading: yaw });
     // Reduced motion can finish the rise before the first audio sample.
     const { height } = this.pilot;
-    this.pilot.groundStart = height < 3 ? { x, y, z, height } : null;
+    this.pilot.groundStart = !fallSpeed && height < 3 ? { x, y, z, height } : null;
     this.glideView ??= new GlideView(this.viewer);
     this.launch = null;
     if (running) {
-      // A late tap just beyond the lip deploys at the falling pilot's feet.
-      if (!falling) this.pilot.startRun(forward);
+      this.pilot.startRun(forward, fallSpeed);
     } else {
       // The Glide button assists a start from the ground or among trees.
       const top = trees.top(x, z, 9);
@@ -236,7 +235,9 @@ export class Explorer extends EventTarget {
 
   soar(dt, air) {
     const { pilot: p, launch } = this;
-    if (p.running && !p.result) {
+    if (p.fallSpeed && !p.result) {
+      p.drop(dt, air);
+    } else if (p.running && !p.result) {
       const { aside, ahead } = this.controls();
       if (ahead < 0) p.result = 'aborted';
       else p.run(dt, aside, air);

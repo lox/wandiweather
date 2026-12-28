@@ -349,6 +349,23 @@ test('the Mystic run lifts off the mapped slope without a jump at 15 and 60 FPS'
   }
 });
 
+test('a tailwind at Mystic keeps the pilot running when the first glide would hit the slope', () => {
+  const site = PLACES.find(p => p.name === 'Mystic launch');
+  const heading = site.bearing * Math.PI / 180;
+  // About half a second of sprinting before pressing Space.
+  const x = site.x + 4.4 * Math.sin(heading), z = -site.north - 4.4 * Math.cos(heading);
+  const air = { ...still, wind: [0, -1.5] };
+  for (const hz of [15, 60]) {
+    const p = pilot({ x, z, heading, height: 1.7 }, dem);
+    p.startRun(11);
+    for (let i = 0; i < 6.1 * hz && p.running && !p.result; i++) p.run(1 / hz, 0, air);
+    assert.equal(p.inflation, 1);
+    assert.ok(p.speed >= 6);
+    assert.equal(p.result, 'aborted', 'no separation into the downdraft before the run ends');
+    assert.equal(p.height, 0);
+  }
+});
+
 test('the harness lags the canopy, swings through centre and damps at different frame rates', () => {
   for (const hz of [15, 60]) {
     const p = pilot({ height: 100 });
