@@ -1,0 +1,10 @@
+{
+  "name": "wandiweather-valley",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "html_handling": "none"
+  }
+}

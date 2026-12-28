@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -186,6 +187,26 @@ func TestRelease(t *testing.T) {
 		}
 		if slices.Sort(fetched); !slices.Equal(fetched, tt.fetched) {
 			t.Errorf("a release that changes %s sends %v again, want %v", tt.changed, fetched, tt.fetched)
+		}
+	}
+}
+
+func TestExport(t *testing.T) {
+	dir := t.TempDir() + "/dist"
+	if err := Export(dir); err != nil {
+		t.Fatal(err)
+	}
+	page := get(t, "/valley").Body.Bytes()
+	if got, err := os.ReadFile(dir + "/index.html"); err != nil || !bytes.Equal(got, page) {
+		t.Fatalf("exported page differs from /valley: %v", err)
+	}
+	urls := regexp.MustCompile(`/valley/[0-9a-f]+/[\w./-]+`).FindAllString(strings.ReplaceAll(string(page), `\/`, "/"), -1)
+	if len(urls) == 0 {
+		t.Fatal("no assets in page")
+	}
+	for _, url := range urls {
+		if got, err := os.ReadFile(dir + url); err != nil || !bytes.Equal(got, kept(t, url).Body.Bytes()) {
+			t.Errorf("export differs from %s: %v", url, err)
 		}
 	}
 }

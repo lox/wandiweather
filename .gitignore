@@ -2,6 +2,7 @@ data/
 .mise.local.toml
 mise.local.toml
 /wandiweather
+/.wrangler/
 .amp/portals/*
 xcuserdata/
 DerivedData/
