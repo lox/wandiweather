@@ -388,7 +388,7 @@ export class Explorer extends EventTarget {
   }
 
   // Keeps a body out of walls and, on foot, out of tree trunks.
-  bump(p) {
+  bump(p, walking = false) {
     const { footprints, trees } = this.viewer;
     for (let i = 0; i < footprints.length; i += 6) {
       const ox = p.x - footprints[i];
@@ -408,7 +408,7 @@ export class Explorer extends EventTarget {
       p.x += mu * c - mv * s;
       p.z += -mu * s - mv * c;
     }
-    if (this.mode !== 'walk') return;
+    if (!walking) return;
     trees.around(p.x, p.z, 1.6, (t) => {
       if (t.height < 3) return;
       const r = BODY + 0.0095 * t.height;
@@ -463,7 +463,7 @@ export class Explorer extends EventTarget {
     this.velocity = this.velocity.map((v, i) => lerp(v, (wish[i] / size) * pace, quick));
 
     const p = { x: position.x + this.velocity[0] * dt, y: position.y + this.velocity[1] * dt, z: position.z + this.velocity[2] * dt };
-    if (viewer.clearance < 40) this.bump(p);
+    if (viewer.clearance < 40) this.bump(p, walking);
     if (walking) {
       p.x = clamp(p.x, LAND.x0, LAND.x1);
       p.z = clamp(p.z, LAND.z0, LAND.z1);
@@ -482,7 +482,7 @@ export class Explorer extends EventTarget {
         p.y = floor + EYE;
         this.velocity[1] = Math.max(0, this.velocity[1]);
         // Coming down to the ground is landing.
-        if (held.has('down')) this.setMode('walk');
+        if (held.has('down') && canWalk(p.x, p.z)) this.setMode('walk');
       }
       p.y = Math.min(p.y, CEILING);
     }

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { LiftGuide } from '../../internal/valley/web/js/guidance.js';
 import { Thermals } from '../../internal/valley/web/js/thermals.js';
 import { Explorer } from '../../internal/valley/web/js/explore.js';
+import { Paraglider } from '../../internal/valley/web/js/paraglider.js';
 import { THREE } from '../../internal/valley/web/js/gpu.js';
 
 const air = { wind: [0, 0], heap: 0, wet: 0, base: 1500 };
@@ -58,6 +59,22 @@ test('Glide takes over here, facing the same way, and follows changing valley wi
   assert.deepEqual(e.viewer.camera.position.toArray(), [p.x, p.y, p.z]);
 });
 
+test('walking beside a tree does not block another pilot flying above it', () => {
+  const e = visitor(1.7);
+  const tree = { x: 491, z: 1121, height: 8 };
+  e.viewer.trees = { top: () => 400 + tree.height, around: (x, z, r, visit) => visit(tree) };
+  e.velocity.fill(0);
+  advance(e, 1 / 30);
+  assert.notEqual(e.viewer.camera.position.x, tree.x, 'the trunk still blocks the walker');
+
+  for (const mode of ['walk', 'fly', 'glide']) {
+    e.mode = mode;
+    const p = new Paraglider(e, { x: tree.x, y: 421, z: tree.z + 1, heading: 0 });
+    p.fly(0.1, 0, 0, air);
+    assert.equal(p.result, null, mode);
+  }
+});
+
 test('Glide from a flat path rises smoothly over the canopy, then Walk descends under the pilot', () => {
   const e = visitor(1.7);
   e.viewer.trees.top = () => 432;
@@ -86,6 +103,10 @@ test('Walk outside the surveyed ground leaves the pilot hovering in place', () =
   advance(e, 15);
   assert.equal(e.mode, 'fly');
   assert.deepEqual(e.viewer.camera.position.toArray(), [x, y, z]);
+  e.held.add('down');
+  advance(e, 4);
+  assert.equal(e.mode, 'fly');
+  assert.deepEqual(e.viewer.camera.position.toArray(), [x, 401.7, z]);
 });
 
 test('touching down keeps your landing spot and releases the steering controls', () => {
