@@ -3,7 +3,8 @@
 // shades the canopy as a surface.
 import { THREE, HEADER, arrayTexture, loadArray, target, unbounded, uniform, vec2, vec3, vec4 } from './gpu.js';
 import { CAMERA_GLSL, LIGHT_GLSL, NOISE_GLSL, frame, pick } from './frame.js';
-import { CLUSTER, PACK, WOOD } from './forest.js';
+import { CLUSTER, FORM, PACK, WOOD } from './forest.js';
+import { LEAF_LAYERS } from './leaves.js';
 import { OBJECT_BOUNCE_GLSL } from './bounce.js';
 import { CANOPY_SUN_GLSL, TREETOP_GLSL } from './ground.js';
 import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
@@ -29,7 +30,9 @@ const FOLIAGE = [
   { leaf: [0.051, 0.071, 0.033], seen: [0.0300, 0.0310, 0.0120], gloss: 0.25, thin: 0.3 }, // young pine
   { leaf: [0.082, 0.094, 0.048], seen: [0.0290, 0.0295, 0.0120], gloss: 0.6, thin: 0.35 }, // snow gum
   { leaf: [0.060, 0.076, 0.035], seen: [0.0340, 0.0328, 0.0129], gloss: 0.4, thin: 0.35 }, // wattle
+  { leaf: [0.063, 0.096, 0.060], seen: [0.0360, 0.0360, 0.0125], gloss: 0.49, thin: 0.55 }, // willow
 ];
+const DECIDUOUS = [FORM.broadleaf, FORM.poplar, FORM.apple, FORM.nut, FORM.willow];
 
 const TREE_GLSL = /* glsl */ `
 uniform vec3 uLeafColour[${FOLIAGE.length}], uSeen[${FOLIAGE.length}];
@@ -37,7 +40,7 @@ uniform vec2 uLeafLook[${FOLIAGE.length}]; // gloss, thinness
 uniform vec4 uLeaf; // leaf cover, autumn, fresh spring growth
 uniform sampler2D uAlbedo;
 vec2 spin(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(v.x * c - v.y * s, v.x * s + v.y * c); }
-bool sheds(int form) { return form == 4 || form == 5 || form == 8 || form == 9; }
+bool sheds(int form) { return ${DECIDUOUS.map(f => 'form == ' + f).join(' || ')}; }
 // Leaf colour of one tree: its species, nudged by what the satellite saw there.
 vec3 leafColour(int form, vec2 xz, float h) {
   vec3 seen = textureLod(uAlbedo, (xz - vec2(-5120.0, -7680.0)) / vec2(10240.0, 17920.0), 1.0).rgb;
@@ -55,7 +58,7 @@ vec3 leafColour(int form, vec2 xz, float h) {
     c *= mix(vec3(0.70, 0.76, 0.92), vec3(1.22, 1.10, 0.86), fract(h * 13.7)); // from oak and elm to lime and ash
     c = mix(c, vec3(0.105, 0.165, 0.036), uLeaf.z * 0.8);
     float turn = clamp(uLeaf.y * 1.7 - 0.7 * fract(h * 5.3), 0.0, 1.0), pickHue = fract(h * 11.7);
-    vec3 fall = form == 5 ? vec3(0.46, 0.30, 0.035) : pickHue < 0.45 ? vec3(0.44, 0.24, 0.03) : pickHue < 0.75 ? vec3(0.36, 0.11, 0.022) : vec3(0.21, 0.035, 0.02);
+    vec3 fall = (form == 5 || form == ${FORM.willow}) ? vec3(0.46, 0.30, 0.035) : pickHue < 0.45 ? vec3(0.44, 0.24, 0.03) : pickHue < 0.75 ? vec3(0.36, 0.11, 0.022) : vec3(0.21, 0.035, 0.02);
     c = mix(c, fall, turn);
   }
   return c;
@@ -227,7 +230,7 @@ void main() {
 const MESH_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LEAF_LIGHT_GLSL}${BARK_GLSL}${SHADOW_GLSL}
 in vec3 vWorld, vCoord, vTone; in vec4 vNormal; flat in vec3 vLook; flat in int vLeaf; flat in float vHash;
 uniform sampler2DArray uLeafShape, uLeafInk, uLeafTilt, uBarkA, uBarkN;
-uniform vec3 uLeafMean[20], uCamera;
+uniform vec3 uLeafMean[${LEAF_LAYERS}], uCamera;
 uniform float uFrame, uWet; uniform bool uMask;
 out vec4 o;
 const float SHARP = -1.5; // finer texture than the pixels need: temporal filtering sees to the rest
@@ -413,7 +416,7 @@ void main() {
 const BAKE_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${BARK_GLSL}
 in vec3 vNormal, vCrown; in vec4 vCoord; flat in int vLeaf; in float vBare;
 uniform sampler2DArray uLeafInk, uLeafTilt, uBarkA;
-uniform vec3 uLeafMean[20];
+uniform vec3 uLeafMean[${LEAF_LAYERS}];
 layout(location = 0) out vec4 oA; layout(location = 1) out vec4 oB;
 void main() {
   vec3 n = normalize(vNormal), c; float ao = vCoord.w, leaf = 0.0;
@@ -520,13 +523,12 @@ export class Trees {
     const { textures } = this.pictures;
     for (const t of textures) t.generateMipmaps = false;
     const u = material.uniforms;
-    const sheds = [4, 5, 8, 9];
     shapes.forEach((s, k) => {
       const g = unbounded(new THREE.BufferGeometry());
       for (const [name, a] of Object.entries(s.lods[0].attributes)) g.setAttribute(name, a);
       g.setIndex(s.lods[0].index);
       mesh.geometry = g;
-      u.uCover.value = sheds.includes(s.form) ? frame.uLeaf.value.x : 1;
+      u.uCover.value = DECIDUOUS.includes(s.form) ? frame.uLeaf.value.x : 1;
       for (let e = 0; e < ELEVATIONS; e++) {
         for (let a = 0; a < AZIMUTHS; a++) {
           const az = (a / AZIMUTHS) * Math.PI * 2;

@@ -26,7 +26,7 @@ const RIBBON_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${HEIGHT_GLSL}${BED_GL
 in vec3 vPos; in vec4 vRibbon;
 uniform float uTexel; // metres
 layout(location = 0) out vec4 oKind; // asphalt, gravel, dirt, and all of them plus creek bed; concrete is asphalt and gravel both at once
-layout(location = 1) out vec4 oShape; // height change, paint, signed water depth, all by weight
+layout(location = 1) out vec4 oShape; // height change, road paint (+) or bank (-), signed water depth, weight
 void main() {
   int code = int(vRibbon.w + 0.5), surface = code & 7, marks = code >> 3;
   float d = abs(vRibbon.x), half_ = vRibbon.y, along = vRibbon.z;
@@ -35,6 +35,9 @@ void main() {
   if (surface == 5) {
     float edge = half_ + rag * min(0.95, half_ * 0.4) + (valueNoise(vPos.xy * 0.38) - 0.5) * min(half_ * 0.6, 1.6);
     w = 1.0 - smoothstep(half_ * 0.7, half_ + creekBank(half_), d);
+    // Both dry gullies and flowing creeks have a fringe. Carry its extent
+    // in the unused negative range of the road marking channel.
+    paint = -w;
     // Stones show a little way above the water, then the bank is grassed.
     float above = -high * (1.0 - w) - creekLevel(half_);
     cover = (1.0 - smoothstep(edge - soft - 0.15, edge + soft + 0.35, d)) * (1.0 - smoothstep(0.0, 0.25, above - 0.2 * rag));
@@ -553,15 +556,15 @@ void main() {
           float sand = 0.0;
           vec3 fine = vec3(0.0);
           if (bed > 0.01) {
-            // Pale sand settles on gently shelving bars, sorting into finer
-            // patches between the runs of coarse, darker river gravel.
+            // Runs of grey gravel show through on the bar. Fine sand
+            // collects in the flattest, siltiest patches.
             float silt = 0.45 * valueNoise(xz * 0.39) + 0.27 * valueNoise(xz * 1.5) + 0.18 * valueNoise(xz * 7.0) + 0.1 * valueNoise(xz * 18.0);
             float flat_ = smoothstep(0.88, 0.995, nGround.y);
             float rim = shape.b + 0.047 * (valueNoise(xz * 6.0) - 0.5);
             float wet = smoothstep(-0.13, -0.01, rim);
-            sand = flat_ * smoothstep(0.43, 0.76, silt + 0.06 * (1.0 - wet)) * (1.0 - smoothstep(0.02, 0.23, rim));
-            fine = mix(vec3(0.122, 0.084, 0.050), vec3(0.275, 0.185, 0.118), silt) * (1.0 - 0.64 * wet);
-            stones = mix(stones, vec3(0.075, 0.066, 0.058), silt);
+            sand = flat_ * smoothstep(0.56, 0.81, silt + 0.06 * (1.0 - wet)) * (1.0 - smoothstep(0.02, 0.23, rim));
+            fine = mix(vec3(0.122, 0.104, 0.080), vec3(0.204, 0.173, 0.135), silt) * (1.0 - 0.64 * wet);
+            stones = mix(vec3(0.153, 0.145, 0.134), vec3(0.089, 0.085, 0.082), silt);
             // Patches of earth and moss show on steeper cut banks.
             float slope = 1.0 - smoothstep(0.74, 0.98, nGround.y);
             stones = mix(stones, mix(vec3(0.049, 0.030, 0.016), vec3(0.037, 0.045, 0.013), silt), slope);
