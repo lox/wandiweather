@@ -6,7 +6,7 @@ import { BANK, CIRCLE_LIMIT, TRIM, TRIM_SINK } from './paraglider.js';
 export function headingError(p, course, wind) {
   const [east, south] = p.wind ?? wind;
   const across = east * Math.cos(course) + south * Math.sin(course);
-  const error = course - Math.asin(clamp(across / p.speed, -1, 1)) - (p.course ?? p.heading);
+  const error = course - Math.asin(clamp(across / Math.max(0.1, p.speed), -1, 1)) - (p.course ?? p.heading);
   return Math.atan2(Math.sin(error), Math.cos(error));
 }
 

@@ -139,3 +139,133 @@ test('the returning foot lifts slightly and both boots settle when the run ends'
   poseWing(mesh, { running: true, standing: 1, stride: 0.7, groundSpeed: 0 });
   assert.ok(left.equals(right));
 });
+
+// The shape targets are baked once for both the sail and the upper
+// ends of its lines. The same blend applies to each in the shader.
+function rib(mesh, shape, s, t) {
+  const { uv, tint } = mesh.geometry.attributes;
+  const vertices = [];
+  for (let i = 0; i < uv.count; i++) {
+    if (tint.array[4 * i + 3] !== MATERIAL.cloth) continue;
+    if (Math.abs(uv.getX(i) - s) > 1e-6 || Math.abs(uv.getY(i) - t) > 1e-6) continue;
+    vertices.push(mesh.position.clone().fromBufferAttribute(shape, i));
+  }
+  assert.ok(vertices.length);
+  return vertices;
+}
+
+function brakeAttached(mesh, shape, side) {
+  const { position, tint } = mesh.geometry.attributes;
+  const knot = target => rib(mesh, target, side * 13 / 18, 1)[0];
+  const end = knot(position), moved = knot(shape);
+  let attached = 0;
+  const point = mesh.position.clone();
+  for (let i = 0; i < position.count; i++) {
+    if (tint.array[4 * i + 3] === MATERIAL.cloth || point.fromBufferAttribute(position, i).distanceTo(end) > 0.012) continue;
+    assert.ok(point.fromBufferAttribute(shape, i).distanceTo(moved) < 0.012);
+    attached++;
+  }
+  assert.ok(attached > 0);
+}
+
+test('stall softens the cells, curls both tips and brings the brake cords with them', () => {
+  const mesh = wing();
+  const { position, stalled } = mesh.geometry.attributes;
+  poseWing(mesh, { stall: 0.48 });
+  assert.equal(mesh.material.uniforms.uStall.value, 0.48);
+  const thickness = shape => {
+    const cells = rib(mesh, shape, 0, 0.25);
+    return cells[0].distanceTo(cells[1]);
+  };
+  assert.ok(thickness(stalled) < thickness(position) * 0.3);
+  for (const side of [-1, 1]) {
+    const tip = shape => rib(mesh, shape, side, 0)[0];
+    assert.ok(Math.abs(tip(stalled).x) < Math.abs(tip(position).x) - 0.8);
+    assert.ok(tip(stalled).z < tip(position).z - 1);
+    brakeAttached(mesh, stalled, side);
+  }
+  poseWing(mesh, { stall: 1, inflation: 0.4 });
+  assert.equal(mesh.material.uniforms.uStall.value, 0);
+  poseWing(mesh, {});
+  assert.equal(mesh.material.uniforms.uStall.value, 0);
+});
+
+test('a stalled wing curls both tips on the backswing and billows as it surges forward', () => {
+  const mesh = wing();
+  const { position, stalled, tucked } = mesh.geometry.attributes;
+  const { uStall, uFolds } = mesh.material.uniforms;
+  const width = surgeRate => {
+    poseWing(mesh, { stall: 0.9, surgeRate });
+    assert.equal(uFolds.value.x, uFolds.value.y);
+    const tip = shape => rib(mesh, shape, 1, 0)[0].x;
+    return tip(position) * (1 - uStall.value - uFolds.value.x) + tip(stalled) * uStall.value + tip(tucked) * uFolds.value.x;
+  };
+  const resting = width(0);
+  assert.ok(width(-0.65) < resting - 0.8);
+  assert.ok(width(0.65) > resting + 0.35);
+  assert.equal(width(0), resting, 'the bend follows the swing without a separate motion clock');
+  for (const p of [{ stall: 0 }, { stall: 1, inflation: 0.5 }]) {
+    poseWing(mesh, { ...p, surgeRate: -0.65 });
+    assert.equal(uStall.value + uFolds.value.lengthSq(), 0);
+  }
+});
+
+test('the folded canopy settles gradually while the pilot runs out a landing', () => {
+  const mesh = wing();
+  const { uStall, uFolds, uBrakes } = mesh.material.uniforms;
+  const pilot = { result: 'landed', stall: 0.6, frontFold: 0.3, rightFold: 0.1, leftBrake: 1, rightBrake: 1 };
+  for (const inflation of [1, 0.999, 0.6, 0]) {
+    poseWing(mesh, { ...pilot, inflation });
+    assert.equal(uStall.value, 0.6 * inflation);
+    assert.deepEqual(uFolds.value.toArray(), [0, 0.1 * inflation, 0.3 * inflation]);
+    assert.equal(uBrakes.value.x, inflation);
+  }
+});
+
+test('each wingtip folds underneath its own side while the centre stays pressurised', () => {
+  const mesh = wing();
+  const { position, tucked } = mesh.geometry.attributes;
+  const { uFolds } = mesh.material.uniforms;
+  for (const side of [-1, 1]) {
+    poseWing(mesh, { [side < 0 ? 'leftFold' : 'rightFold']: 0.87 });
+    assert.deepEqual(uFolds.value.toArray(), side < 0 ? [0.87, 0, 0] : [0, 0.87, 0]);
+    const shoulder = rib(mesh, tucked, side * 0.5, 0)[0];
+    const tip = rib(mesh, tucked, side, 0)[0];
+    assert.ok(side * tip.x > 0 && side * (shoulder.x - tip.x) > 1);
+    assert.ok(shoulder.y - tip.y > 2, 'tip hangs below the crease');
+    assert.deepEqual(rib(mesh, tucked, side * 0.25, 0.25), rib(mesh, position, side * 0.25, 0.25));
+    brakeAttached(mesh, tucked, side);
+  }
+  poseWing(mesh, { leftFold: 1, inflation: 0.5 });
+  assert.equal(uFolds.value.lengthSq(), 0);
+  poseWing(mesh, {});
+  assert.equal(uFolds.value.lengthSq(), 0);
+});
+
+test('a frontal collapse rolls the nose under both sides without losing the rear span', () => {
+  const mesh = wing();
+  const { position, frontal } = mesh.geometry.attributes;
+  const { uFolds } = mesh.material.uniforms;
+  poseWing(mesh, { frontFold: 0.75, leftFold: 0.2 });
+  assert.deepEqual(uFolds.value.toArray(), [0.2, 0, 0.75]);
+  for (const s of [-0.5, 0, 0.5]) {
+    const nose = rib(mesh, frontal, s, 0)[0];
+    const shoulder = rib(mesh, frontal, s, 0.25)[0];
+    const edge = rib(mesh, frontal, s, 1)[0];
+    assert.ok(nose.y < edge.y - 0.8 && nose.z > shoulder.z, 'the nose turns down and back');
+    assert.ok(edge.distanceTo(rib(mesh, position, s, 1)[0]) < 0.6);
+    const face = point => point.y - 0.4 * point.z;
+    for (let i = 0; i <= 10; i++) {
+      // As the nose passes under the trailing edge from the chase
+      // camera, there must still be a visible arc between them.
+      const projected = [0, 0.25, 0.5625, 1].map(t => {
+        const rest = rib(mesh, position, s, t)[0];
+        return face(rest.lerp(rib(mesh, frontal, s, t)[0], i / 10));
+      });
+      assert.ok(Math.max(...projected) - Math.min(...projected) > 0.25);
+    }
+  }
+  for (const side of [-1, 1]) brakeAttached(mesh, frontal, side);
+  poseWing(mesh, { frontFold: 1, inflation: 0.5 });
+  assert.equal(uFolds.value.lengthSq(), 0);
+});

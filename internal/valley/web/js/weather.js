@@ -202,6 +202,19 @@ export class Weather {
   }
 }
 
+// Both practice flights use the ordinary weather and moving gust field.
+// Only the station reading and time are fixed, never the motion of a wing.
+export function practiceWeather(ephemeris, gusty = false) {
+  const time = '2026-12-27T14:00:00+11:00';
+  const ms = Date.parse(time);
+  const wind = gusty ? { wind_speed: 36, wind_gust: 63, wind_dir: 'NW' } : { wind_speed: 5, wind_dir: 'N' };
+  const state = new Weather({
+    readings: [{ time, temp: 24, dewpoint: 13, ...wind, rain_rate: 0 }],
+    past: [], hours: [{ time, cloud_cover: 22 }], rain_rate: 0,
+  }).at(ms, ephemeris.sun(ms).altitude);
+  return { ...state, practice: true, time: ms, name: gusty ? 'Gusty practice' : 'Sunny practice' };
+}
+
 // The words internal/forecast/now.go uses, by the same thresholds.
 function describe(rain, cover) {
   if (rain >= 7.6) return 'Heavy Rain';
