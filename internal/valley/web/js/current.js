@@ -40,7 +40,7 @@ function scroll(rocks, x, z) {
 
 // The mapped reaches are ordered downstream. Only keep those that could
 // give an obstacle in the patch its downstream direction.
-function nearby({ data, index }, x, z) {
+export function nearby({ data, index }, x, z) {
   const reaches = [];
   for (let i = 0; i < index.length; i += 6) {
     const a = index[i] * 7, b = index[i + 2] * 7;
@@ -77,7 +77,7 @@ export class Current {
     if (!bank) return [];
     // Snap to whole metres so a new window keeps the same texel centres.
     const x = Math.round(bank.x), z = Math.round(bank.z);
-    const reaches = nearby(this.water, x, z);
+    const reaches = bank.reaches ?? nearby(this.water, x, z);
     if (!reaches.length) return [];
     const output = { pixels: uCurrent.value.image.data, impact: uImpact.value.image.data };
     this.rocks ??= {

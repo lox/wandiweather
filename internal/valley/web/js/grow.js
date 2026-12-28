@@ -67,32 +67,52 @@ class Mesh {
     return this.position.length / 3;
   }
 
-  vertex(p, n, ao, u, v, layer, sway, flutter, leaf, phase) {
+  vertex(p, n, ao, u, v, layer, sway, flutter, card, phase) {
     this.position.push(...p);
     this.normal.push(...n.map((c) => Math.round(c * 127)), Math.round(ao * 127));
     this.coord.push(u, v, layer);
-    this.bend.push(Math.round(sway * 255), Math.round(flutter * 255), leaf, Math.round(phase * 255));
+    this.bend.push(Math.round(sway * 255), Math.round(flutter * 255), card, Math.round(phase * 255));
   }
 
   // A tapering tube through points [x, y, z, radius]. shade(p) is the light left there.
-  tube(points, sides, bark, shade) {
+  tube(points, sides, bark, shade, { fluted = false, broken = false } = {}) {
     const start = this.count;
     let side = null;
-    let along = 0;
-    const around = Math.max(1, Math.round((points[0][3] * 6.283) / 0.9));
+    // Start high limbs above the skirt of unshed gum bark.
+    let along = bark === BARK.smooth ? points[0][1] + ROOT : 0;
+    // Start from the ordinary bole width, not the wide buried end, or the
+    // same scar appears on both sides of a gum.
+    const around = fluted ? 1 : Math.max(1, Math.round((points[0][3] * 6.283) / 0.9));
     points.forEach((p, i) => {
       const a = points[Math.max(0, i - 1)];
       const b = points[Math.min(points.length - 1, i + 1)];
-      const dir = unit(sub(b, a));
+      const dir = fluted && p[1] <= 0 ? [0, 1, 0] : unit(sub(b, a));
       side = unit(cross(dir, side ? cross(side, dir) : Math.abs(dir[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0]));
       const other = cross(dir, side);
       if (i) along += len(sub(p, points[i - 1]));
       const light = shade(p) * (0.75 + 0.25 * Math.min(1, p[3] / 0.05));
+      const sway = fluted && p[1] <= 0 ? 0 : Math.min(1, (p[1] / this.height) ** 2 * 0.7);
+      const end = broken && i === points.length - 1;
+      const flare = fluted ? Math.exp(-Math.max(0, p[1]) * 1.6) : 0;
       for (let k = 0; k <= sides; k++) {
         const t = (k / sides) * Math.PI * 2;
         const n = add([side[0] * Math.cos(t), side[1] * Math.cos(t), side[2] * Math.cos(t)], other, Math.sin(t));
-        const sway = Math.min(1, (p[1] / this.height) ** 2 * 0.7);
-        this.vertex(add(p, n, p[3]), n, light, (k / sides) * around, along / 0.9, bark, sway, Math.min(1, p[3] / WOOD), 0, 0);
+        // Twisted ribs run up from the roots and fade into the trunk. Keep the
+        // actual radius so the instance shader stretches only the centreline.
+        const rib = fluted ? (0.035 + 0.1 * flare) * Math.cos(3 * t + p[1] * 0.56) + 0.05 * Math.sin(2 * t - p[1] * 0.9) : 0;
+        const radius = p[3] * (1 + rib);
+        const q = add(p, n, radius);
+        if (end) {
+          const tear = radius * (Math.sin(t + 1) + 0.64 * Math.sin(3 * t));
+          for (let j = 0; j < 3; j++) q[j] += dir[j] * tear;
+        }
+        // The phase byte on wood records how much bare timber shows through.
+        this.vertex(q, n, light, (k / sides) * around, along / 0.9, bark, sway, Math.min(1, radius / WOOD), 0, broken ? 0.54 * i / (points.length - 1) : 0);
+      }
+      if (end) {
+        const centre = this.count;
+        this.vertex(add(p, dir, -0.38 * p[3]), dir, light, 0.5, along / 0.9, bark, sway, 0, 0, 1);
+        for (let k = centre - sides - 1; k < centre - 1; k++) this.index.push(k, k + 1, centre);
       }
     });
     const ring = sides + 1;
@@ -101,6 +121,35 @@ class Mesh {
         const a = start + i * ring + k;
         this.index.push(a, a + 1, a + ring, a + 1, a + ring + 1, a + ring);
       }
+    }
+  }
+
+  // An old strip of fibrous bark hangs from a joint, tucked under the skin
+  // at the top, twisting outwards under its own weight.
+  peel({ p, r }, shade, rnd) {
+    const start = this.count;
+    const angle = rnd() * Math.PI * 2, twist = rnd() * 1.6 - 0.8;
+    const drop = Math.min(p[1] * 0.83, r * (3.3 + rnd() * 9));
+    const width = r * (0.12 + 0.24 * rnd());
+    const phase = rnd() * 0.19;
+    for (let i = 0; i <= 7; i++) {
+      const t = i / 7, a = angle + t * twist;
+      const n = [Math.cos(a), 0, Math.sin(a)];
+      const radius = r * (0.63 + Math.min(1, 4 * t) + 0.36 * Math.sin(8 * t));
+      const q = add(p, n, radius);
+      q[1] -= t * drop;
+      const light = shade(q) * (0.68 + 0.24 * t);
+      const sway = 0.7 * (q[1] / this.height) ** 2;
+      const curl = 1.4 * Math.sin(t * 5 + twist);
+      const across = [Math.sin(curl - a), 0, Math.cos(curl - a)];
+      const half = width * (0.5 - 0.42 * t ** 3);
+      // Below 128 this is wood. Use the spare lower half of the leaf-card
+      // byte for loose bark flutter without disturbing the radius or the cap.
+      for (const k of [-1, 1]) {
+        this.vertex(add(q, across, k * half), n, light, 0.5 + k * half / 0.9, t * drop / 0.9, BARK.rough, sway, radius / WOOD, Math.round(110 * t * t), phase);
+      }
+      const v = start + 2 * i;
+      if (i) this.index.push(v - 2, v - 1, v, v - 1, v + 1, v);
     }
   }
 
@@ -113,10 +162,12 @@ class Mesh {
     this.cards = (this.cards || 0) + 1;
     const own = 128 + Math.floor(127 * ((this.cards * 0.618034) % 1));
     const sway = Math.min(1, (centre[1] / this.height) ** 2 * 0.7);
+    const hangs = layer === LEAF.dryGum || layer === LEAF.tallGum;
     for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       const p = add(add(centre, right, i * size * 0.5), up, j * size * 0.5);
       const n = unit(mix(face, unit(sub(p, puff)), softness));
-      this.vertex(p, n, ao, (flip ? -i : i) * 0.5 + 0.5, 0.5 - j * 0.5, layer, sway, 0.35 + 0.65 * (j < 0 ? 1 : 0.5), own, phase);
+      const flutter = hangs ? (j < 0 ? 0.89 + i * 0.11 : 0.14) : (j < 0 ? 1 : 0.675);
+      this.vertex(p, n, ao, (flip ? -i : i) * 0.5 + 0.5, 0.5 - j * 0.5, layer, sway, flutter, own, phase);
     }
     this.index.push(start, start + 1, start + 2, start + 1, start + 3, start + 2);
   }
@@ -231,6 +282,15 @@ function branching(s, rnd) {
   const reach = clumps.map((c) => Math.hypot(nodes[c.node].p[0], nodes[c.node].p[2]) + c.r * 0.8).sort((a, b) => a - b);
   const wide = s.radius / reach[Math.floor(reach.length * 0.94)];
   for (const n of nodes) n.p = [n.p[0] * wide, n.p[1] * tall, n.p[2] * wide];
+  // A slow crook in the bare bole, returning to the first fork. Its crown
+  // and the surveyed point at the foot stay put.
+  const stem = nodes.filter((n) => n.trunk);
+  const bow = rnd() * Math.PI * 2;
+  const bend = s.trunk * (0.4 + 1.6 * rnd());
+  for (let i = 1; i < stem.length - 1; i++) {
+    const t = i / (stem.length - 1);
+    stem[i].p = add(stem[i].p, [Math.cos(bow + 2 * t), 0, Math.sin(bow + 2 * t)], bend * Math.sin(Math.PI * t));
+  }
   for (const c of clumps) c.p = nodes[c.node].p;
   return { clumps, nodes: thicken(s, nodes) };
 }
@@ -343,9 +403,26 @@ function limbs(nodes) {
   return out;
 }
 
+// Storm damage leaves a swollen collar and a bare, sometimes forked snag.
+// Attach to a stem joint kept in both meshes, before varying the side count.
+function snags(nodes, rnd) {
+  const joints = nodes.filter((n, i) => n.trunk && i % 2 === 0 && n.p[1] > 1.3);
+  if (!joints.length || rnd() < 0.34) return [];
+  const { p, r } = joints[Math.floor(rnd() * joints.length)];
+  const angle = rnd() * Math.PI * 2;
+  const out = (a, rise) => [Math.cos(a), rise, Math.sin(a)];
+  const length = r * (3.8 + 6.5 * rnd());
+  const elbow = add(p, out(angle, 0.3 + rnd()), length * 0.44);
+  const tip = add(elbow, out(angle + 0.38, rnd() - 0.28), length * 0.56);
+  const limbs = [[[...p, r * 0.62], [...elbow, r * 0.36], [...tip, r * 0.22]]];
+  if (rnd() < 0.42) limbs.push([[...elbow, r * 0.23], [...add(elbow, out(angle - 0.8, 1.1), length * 0.27), r * 0.12]]);
+  return limbs;
+}
+
 function leafy(s, rnd) {
   const { clumps, nodes } = (s.forks ? branching : filling)(s, rnd);
   const lines = limbs(nodes);
+  const broken = s.forks ? snags(nodes, rnd) : [];
   // Half the leaf in a clump faces any one way.
   const sky = skyThrough(clumps, s.flat, (0.5 * 0.35 * s.cards * s.card ** 2) / (4.19 * s.clump ** 3 * s.flat));
   const shade = (p) => 0.25 + 0.7 * sky(p);
@@ -365,9 +442,18 @@ function leafy(s, rnd) {
       // A limb thins to nothing in the leaves.
       pts.forEach((p, i) => { p[3] *= Math.min(1, 0.12 + 0.3 * (pts.length - 1 - i)); });
       const sides = detail === 1 ? (line[0] === 0 ? 5 : 3) : thick > s.trunk * 0.5 ? 9 : thick > s.trunk * 0.2 ? 6 : 4;
-      m.tube(detail === 1 ? pts.filter((_, i) => i % 2 === 0 || i === pts.length - 1) : thick > s.trunk * 0.18 ? supple(pts) : pts, sides, s.bark, shade);
+      const fluted = s.forks && line[0] === 0;
+      const path = detail === 1 ? pts.filter((_, i) => i % 2 === 0 || i === pts.length - 1) : pts;
+      if (fluted) path.splice(1, 0, [0, 0, 0, s.trunk * 1.45]);
+      m.tube(detail === 0 && thick > s.trunk * 0.18 ? supple(path) : path, sides, s.bark, shade, { fluted });
     }
+    for (const limb of broken) m.tube(limb, detail === 0 ? 7 : 4, s.bark, shade, { broken: true });
     if (detail === 0) {
+      if (s.bark === BARK.smooth) {
+        const joints = nodes.filter((n) => n.trunk && n.p[1] > 0.5);
+        const count = 2 + Math.floor(rnd() * 4);
+        for (let i = 0; i < count; i++) m.peel(joints[Math.floor(rnd() * joints.length)], shade, rnd);
+      }
       const r1 = random(55);
       const twig = 0.022 * Math.min(1, s.height / 13);
       for (const c of clumps) {
@@ -398,7 +484,8 @@ function leafy(s, rnd) {
         const tip = unit(mix(onSphere(r2), [out[0] * 0.3, -1, out[2] * 0.3], s.droop));
         let face = unit(mix(onSphere(r2), out, 0.45));
         face = unit(sub(face, tip.map((v) => v * (face[0] * tip[0] + face[1] * tip[1] + face[2] * tip[2]))));
-        m.card(p, tip.map((v) => -v), face, size * (0.8 + 0.4 * r2()), s.leaf + (mass ? CLUSTER : 0), 0.8, mix(heart, c.p, 0.65), 0.12 + 0.88 * sky(p), phase, r2() < 0.5);
+        const flutter = s.forks && !mass ? (phase + i * 0.017) % 1 : phase;
+        m.card(p, tip.map((v) => -v), face, size * (0.8 + 0.4 * r2()), s.leaf + (mass ? CLUSTER : 0), 0.8, mix(heart, c.p, 0.65), 0.12 + 0.88 * sky(p), flutter, r2() < 0.5);
       }
     }
     return m.arrays();
@@ -465,6 +552,6 @@ export function growTrees() {
   return Object.entries(SPECIES).flatMap(([form, s]) => [s, ...(s.slim ? [{ ...s, ...s.slim }] : [])].flatMap((build, slim) => Array.from({ length: build.variants }, (_, v) => {
     const rnd = random(1000 + form * 97 + v * 13 + slim * 41);
     const lods = (s.conifer ? conifer : leafy)(build, rnd);
-    return { form: Number(form), height: build.height, radius: build.radius, below: slim ? s.slim.below : 0, lods };
+    return { form: Number(form), height: build.height, radius: build.radius, trunk: build.trunk, bark: build.bark, below: slim ? s.slim.below : 0, lods };
   })));
 }

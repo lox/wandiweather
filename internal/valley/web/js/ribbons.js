@@ -288,6 +288,12 @@ export function passageSpeed(x, z, nx, nz, half, bend, fall) {
   return Math.min(2.6, creekSpeed(fall) * clamp(12 * typical / Math.max(sum, 0.01), 0.5, 2.3) ** 0.75);
 }
 
+// Shared by the worker seating a tree and the viewer growing its roots.
+export function creekHeight(c, x, z, y) {
+  const bed = c.half > 1.4 ? creekBed(c, x, z) : 0;
+  return y + (c.y + bed - y) * (1 - smoothstep(c.half * 0.7, c.half + creekBank(c.half), c.d));
+}
+
 // The ground as bridges, creeks, yards and roads leave it, cut as RIBBON_FRAGMENT cuts it: its
 // height, how far the point is from the nearest edge of water and of a road, and the yard it is in.
 export function banks(features, yards, dem) {
@@ -314,10 +320,7 @@ export function banks(features, yards, dem) {
     const span = spans(x, z);
     if (span && span.y < y) y += (span.y - y) * undercut(span.d, span.half) * (span.surface ? approach(span.along) : 1);
     const c = creeks(x, z);
-    if (c) {
-      const bed = c.half > 1.4 ? creekBed(c, x, z) : 0;
-      y += (c.y + bed - y) * (1 - smoothstep(c.half * 0.7, c.half + creekBank(c.half), c.d));
-    }
+    if (c) y = creekHeight(c, x, z, y);
     let yard = null;
     for (const q of near(x, z)) {
       const d = outside(q.ring, x, z);

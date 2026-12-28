@@ -73,25 +73,45 @@ vec3 lightLeaf(vec3 albedo, vec3 n, vec3 toEye, float sun, float ao, vec2 look) 
 }
 `;
 
-const BARK_GLSL = /* glsl */ `
+export const BARK_GLSL = /* glsl */ `
+// Noise that meets across the texture seam. Only the circumferential
+// coordinate repeats, so no two sections up the trunk shed the same pattern.
+float barkNoise(float turn, float along, int ribs) {
+  vec2 p = vec2(fract(turn) * float(ribs), along);
+  ivec2 a = ivec2(floor(p));
+  ivec2 b = ivec2(a.x + 1 == ribs ? 0 : a.x + 1, a.y);
+  vec2 f = smoothstep(vec2(0.0), vec2(1.0), fract(p));
+  return mix(mix(hash2(a), hash2(b), f.x), mix(hash2(a + ivec2(0, 1)), hash2(b + ivec2(0, 1)), f.x), f.y);
+}
 // Bark by species, in place of the scans' own colours. at is turns around the
 // trunk and height, both in 0.9 m tiles.
 vec3 barkColour(vec3 at, vec3 scan, float h) {
   float grain = dot(scan, vec3(0.3, 0.5, 0.2));
-  if (at.z < 0.5) { // gum: cream new bark under grey-brown ribbons that thin out with height
-    float ribbon = valueNoise(vec2(at.x * 9.0 + h * 70.0, at.y * 0.55 + h * 9.0)) * 0.65 + valueNoise(vec2(at.x * 27.0, at.y * 1.7)) * 0.35;
-    float old = smoothstep(0.34, 0.62, ribbon + 0.42 * smoothstep(5.0, 0.5, at.y) - 0.24 + 0.4 * fract(h * 5.7)); // some keep it to the top
-    vec3 fresh = mix(vec3(0.33, 0.285, 0.225), vec3(0.25, 0.225, 0.19), valueNoise(vec2(at.x * 3.0, at.y * 0.8) + 5.0));
-    return mix(fresh, vec3(0.165, 0.130, 0.100), old) * (0.78 + 2.4 * grain);
+  float along = at.y + h * 17.0;
+  if (at.z < 0.5) { // smooth gum: a skirt of old bark, curling away to show cream, pink and silver patches
+    float patchiness = barkNoise(at.x + h, along * 0.83, 4);
+    float turn = at.x + 0.073 * patchiness + h;
+    float ribbon = barkNoise(turn, along * 0.55, 9) * 0.72 + barkNoise(turn, along * 2.6, 29) * 0.28;
+    float skirt = 1.0 - smoothstep(1.5, 4.5 + h * 3.0, at.y);
+    float edge = ribbon + 0.30 * skirt + 0.19 * fract(h * 5.7) - 0.75 + 0.5 * grain;
+    vec3 fresh = mix(vec3(0.37, 0.325, 0.255), vec3(0.22, 0.235, 0.214), smoothstep(0.45, 0.54, patchiness));
+    fresh = mix(fresh, vec3(0.31, 0.185, 0.122), 1.0 - smoothstep(0.25, 0.33, patchiness));
+    vec3 old = mix(vec3(0.17, 0.136, 0.107), vec3(0.072, 0.049, 0.034), skirt);
+    vec3 bark = mix(fresh, old, smoothstep(-0.035, 0.025, edge));
+    return bark * (0.52 + 4.3 * grain) * (0.52 + 0.48 * smoothstep(0.0, 0.05, abs(edge)));
   }
   if (at.z < 1.5) { // stringybark: long furrows between grey ribs of fibre
-    float along = at.y + h * 17.0, wander = valueNoise(vec2(at.x * 5.0, along * 2.6)) * 3.4;
-    float rib = valueNoise(vec2(at.x * 15.0 + wander, along * 2.2)) * 0.55 + valueNoise(vec2(at.x * 38.0 + wander * 2.0, along * 5.0)) * 0.45;
-    vec3 fibre = mix(vec3(0.150, 0.118, 0.092), vec3(0.185, 0.170, 0.150), fract(h * 8.3));
-    return fibre * mix(0.45, 1.2, smoothstep(0.25, 0.6, rib)) * (0.42 + 8.5 * grain);
+    float turn = at.x + 0.048 * barkNoise(at.x, along * 1.3, 5);
+    float rib = barkNoise(turn, along * 1.2, 17) * 0.62 + barkNoise(turn, along * 4.6, 51) * 0.38;
+    vec3 fibre = mix(vec3(0.142, 0.094, 0.068), vec3(0.185, 0.171, 0.15), fract(h * 8.3));
+    return fibre * mix(0.29, 1.22, smoothstep(0.28, 0.57, rib)) * (0.42 + 8.5 * grain);
   }
   if (at.z < 2.5) return mix(vec3(grain), scan, 0.6) * vec3(1.15, 1.0, 0.95); // pine
   return vec3(0.165, 0.150, 0.128) * (0.5 + 4.8 * grain);
+}
+vec3 damagedBark(vec3 bark, float bare) {
+  vec3 wood = mix(vec3(0.235, 0.206, 0.17), vec3(0.35, 0.21, 0.115), smoothstep(0.56, 0.74, bare));
+  return mix(bark, wood, smoothstep(0.06, 0.75, bare));
 }
 `;
 
@@ -157,7 +177,7 @@ void main() {
   float near = distance(uCamera, place.xyz + vec3(spin(p.xz, build.y), p.y).xzy);
   p -= round_ * (1.0 - smoothstep(1.3, 3.4, near)) * (1.0 - smoothstep(0.03, 0.08, length(round_)));
   p.xz = spin(p.xz, build.y);
-  p = sway(p, place.xz, place.w, vec4(bend.x, leaf ? bend.y : 0.0, bend.zw), build.z);
+  p = sway(p, place.xz, place.w, vec4(bend.x, leaf ? bend.y : bend.z, bend.zw), build.z);
   vWorld = place.xyz + p;
   gl_Position = uViewProj * vec4(fromCamera(vWorld), 1.0);
   vCoord = coord;
@@ -170,7 +190,7 @@ void main() {
   vNormal = vec4(vec3(spin(n.xz, build.y), n.y).xzy, normal.w * (1.0 - 0.68 * under));
   vHash = build.z;
   vLook = vec3(uLeafLook[form], place.w);
-  vTone = leafColour(form, place.xz, build.z);
+  vTone = leaf ? leafColour(form, place.xz, build.z) : vec3(bend.w, p.y, 0.0);
 }`;
 
 const MESH_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LEAF_LIGHT_GLSL}${BARK_GLSL}${SHADOW_GLSL}
@@ -204,11 +224,25 @@ void main() {
     within = mix(0.25, 1.0, smoothstep(0.3, 0.85, tilt.b)); // leaves behind stand in the shade of those in front
   } else {
     albedo = barkColour(vCoord, pow(texture(uBarkA, vCoord).rgb, vec3(2.2)), vHash);
+    albedo = damagedBark(albedo, vTone.x);
     vec3 k = texture(uBarkN, vCoord).rgb;
     vec3 dx = dFdx(vWorld), dy = dFdy(vWorld); vec2 ux = dFdx(vCoord.xy), uy = dFdy(vCoord.xy);
     vec3 t = dx * uy.y - dy * ux.y, b = dy * ux.x - dx * uy.x;
     float s = inversesqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
     n = normalize(n + (t * (k.x * 2.0 - 1.0) - b * (k.y * 2.0 - 1.0)) * s * 0.9);
+    // The lower bole keeps a rough stocking of old bark. Split it into
+    // narrow fibres where the trunk is close enough to resolve them.
+    if (eye < 22.0 && vCoord.z < 1.5) {
+      float rough = (1.0 - smoothstep(7.0, 22.0, eye)) * (1.0 - smoothstep(1.0, 5.5, vTone.y));
+      float warp = barkNoise(vCoord.x, vCoord.y * 3.6 + vHash, 16);
+      float turn = vCoord.x + vHash + 0.031 * warp;
+      float rib = barkNoise(turn, vCoord.y * 4.8, 53);
+      float fibre = barkNoise(turn + 0.006 * rib, vCoord.y * 13.2, 127);
+      float crack = smoothstep(0.20, 0.48, 0.67 * rib + 0.33 * fibre);
+      float stain = 1.0 - smoothstep(0.19, 1.08, vTone.y + 0.45 * (warp - 0.5));
+      albedo = mix(albedo, albedo * (0.35 + 0.76 * crack) * (0.68 + 0.63 * fibre) * (1.0 - 0.42 * stain), rough);
+      n = normalize(n + t * s * rough * (rib + 0.45 * fibre - 0.72));
+    }
     ao *= 0.6 + 0.4 * k.z;
     albedo *= 1.0 - 0.45 * uWet;
   }
@@ -332,17 +366,18 @@ in vec3 position; in vec4 normal; in vec3 coord; in vec4 bend;
 uniform vec3 uRight, uUp, uBack; uniform vec4 uBox; // half width, half height, middle height, depth
 uniform vec4 uCell; // clip scale and offset
 uniform float uCover;
-${CARD_NUMBER_GLSL}out vec3 vNormal; out vec4 vCoord; flat out int vLeaf;
+${CARD_NUMBER_GLSL}out vec3 vNormal; out vec4 vCoord; flat out int vLeaf; out float vBare;
 void main() {
   vec3 p = position - vec3(0.0, uBox.z, 0.0);
   vec2 q = vec2(dot(p, uRight), dot(p, uUp)) / uBox.xy;
   vNormal = normal.xyz; vCoord = vec4(coord, normal.w); vLeaf = bend.z > 0.5 ? 1 : 0;
+  vBare = bend.w;
   if (vLeaf == 1 && cardNumber(bend) > uCover) q = vec2(9.0);
   gl_Position = vec4(q * uCell.xy + uCell.zw, FAR_NEAR, 1.0);
 }`;
 
 const BAKE_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${BARK_GLSL}
-in vec3 vNormal; in vec4 vCoord; flat in int vLeaf;
+in vec3 vNormal; in vec4 vCoord; flat in int vLeaf; in float vBare;
 uniform sampler2DArray uLeafInk, uLeafTilt, uBarkA;
 uniform vec3 uLeafMean[20];
 layout(location = 0) out vec4 oA; layout(location = 1) out vec4 oB;
@@ -358,6 +393,7 @@ void main() {
     ao *= 0.3 + 0.7 * tilt.b; leaf = 1.0;
   } else {
     c = barkColour(vCoord.xyz, pow(texture(uBarkA, vCoord.xyz).rgb, vec3(2.2)), 0.5);
+    c = damagedBark(c, vBare);
   }
   vec3 m = n.xzy; m /= abs(m.x) + abs(m.y) + abs(m.z);
   if (m.z < 0.0) m.xy = (1.0 - abs(m.yx)) * vec2(m.x >= 0.0 ? 1.0 : -1.0, m.y >= 0.0 ? 1.0 : -1.0);

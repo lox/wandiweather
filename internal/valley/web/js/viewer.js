@@ -14,6 +14,7 @@ import { Current } from './current.js';
 import { waterMesh } from './water.js';
 import { Rain } from './rain.js';
 import { Meadow } from './meadow.js';
+import { Roots } from './roots.js';
 import { NearShadows, TerrainShadow, noClouds } from './shadows.js';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
@@ -124,15 +125,17 @@ export class Viewer {
     this.air = new Air(this.renderer, { sky: this.sky, ridges: this.ridges, near: this.near, ground: this.ground, floor, shared: clouds });
     const shared = { ...this.ridges.shared, ...this.near.shared, ...this.near.toLight, ...clouds };
     this.trees.materials({ ...shared, uAlbedo: this.ground.shared.uAlbedo, uCanopy: this.ground.shared.uCanopy, uNormalCore: this.ground.shared.uNormalCore, uShell: this.ground.shared.uShell });
-    this.scene.add(this.ground.mesh(shared, 32), this.trees.group, this.sky.group);
-    this.near.scene.add(this.trees.casters);
+    const { uCanopy, uGroundA, uGroundMean, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
+    const { uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt } = this.trees.shared;
+    this.roots = new Roots(this.trees, this.dem, { ...shared, uCanopy, uPaintKind, uPaintWindow, uBarkA, uBarkN });
+    this.scene.add(this.ground.mesh({ ...shared, ...this.roots.shared }, 32), this.trees.group, this.roots.mesh, this.sky.group);
+    this.near.scene.add(this.trees.casters, this.roots.caster);
     const [structures, signs] = await Promise.all([this.ask('structures'), loadTexture(`${this.model}/${manifest.signs.file}`, { anisotropy: 8 })]);
     tell(0.75);
     this.footprints = structures.footprints;
     this.roofs = structures.roofs;
     this.decks = structures.decks;
     this.lamps = structures.lamps;
-    const { uCanopy, uGroundA, uGroundMean, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow } = this.ground.shared;
     this.built = new Built(structures, signs, { ...shared, uCanopy, uGroundA, uGroundMean, uGroundMap });
     this.current = new Current(structures.water, structures.tiles);
     this.terrain.setCreeks(structures.water);
@@ -145,15 +148,15 @@ export class Viewer {
     this.stones = new Stones(structures.tiles, { ...shared, uCanopy });
     this.scene.add(this.stones.group);
     this.near.scene.add(this.stones.casters);
-    const { uLeafInk, uLeafMean, uBarkA, uLeafTilt } = this.trees.shared;
     this.meadow = new Meadow({
-      ...shared, ...this.terrain.demUniforms, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow,
-      uLeafInk, uLeafMean, uBarkA, uLeafTilt,
-    }, structures.water);
+      ...shared, ...this.terrain.demUniforms, ...this.roots.shared, uGroundMap, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow,
+      uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt,
+    }, structures.water, this.terrain);
     this.scene.add(this.meadow.group);
     this.near.scene.add(this.meadow.casters);
     this.planted = this.ask('forest', { from: [eye.x, eye.z] }, (block) => {
       this.trees.addBlock(block);
+      this.roots.addBlock(block);
       if (block.raster) this.ground.setCanopy(block.raster);
       this.near.forget();
       this.selection = null;
@@ -368,8 +371,9 @@ export class Viewer {
     this.trees.select(eye, frustum);
     this.built.select(eye, frustum, clearance, perRadian);
     this.stones.select(eye, clearance, frustum, perRadian);
-    if (this.meadow.select(clearance, perRadian, viewProj, this.size.x)) this.near.forget(1);
-    const reaches = this.current.update(this.meadow.bankEye);
+    const plantsChanged = this.meadow.select(clearance, perRadian, viewProj, this.size.x);
+    if (this.roots.select(this.meadow.bankEye, this.meadow.water) || plantsChanged) this.near.forget(1);
+    const reaches = this.current.update(this.roots.bank);
     if (reaches) this.water.refine(reaches);
     this.selection = { eye: eye.clone(), view: viewProj };
   }
@@ -389,7 +393,9 @@ export class Viewer {
     this.ground.paint.update(camera.position);
     if (this.clearance < 30) this.ground.paint.readLift(camera.position.x, camera.position.z);
     this.selectScene();
-    this.near.update(camera.position, camera.getWorldDirection(vec3()), (x, z) => this.dem.at(x, z), this.clearance, frame.uSunDir.value.toArray(), (c) => { this.trees.cast(c); this.built.cast(c); this.meadow.cast(c); this.stones.cast(c); }, 4);
+    this.near.update(camera.position, camera.getWorldDirection(vec3()), (x, z) => this.dem.at(x, z), this.clearance, frame.uSunDir.value.toArray(), (c) => {
+      this.trees.cast(c); this.roots.cast(c); this.built.cast(c); this.meadow.cast(c); this.stones.cast(c);
+    }, 4);
     this.sky.uniforms.uPixel.value = Math.max(1, this.size.y / 1080);
     renderer.setRenderTarget(this.buffer);
     renderer.autoClear = false;
