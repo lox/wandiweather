@@ -27,16 +27,19 @@ const plumage = {
     breast: 0x23252b, crown: ink, back: ink, shoulder: 0x242934, wing: ink, iris: 0xffcf25 },
   kookaburra: { size: 1, hip: 12.3, tilt: 0.60, span: 34, tail: 22, bill: 14.3,
     breast: 0xe8dec9, crown: 0xeee6d4, back: 0x5b4231, shoulder: 0x755138, wing: 0x432d25, iris: 0x794522 },
+  rosella: { size: 0.67, hip: 11.8, tilt: 0.54, span: 36.5, tail: 29.5, bill: 6.5,
+    breast: 0xcd1f2b, crown: 0xe3272d, back: 0x67202c, shoulder: 0x347bd6, wing: 0x1a3782, iris: 0x39221b },
   swallow: { size: 0.37, hip: 9, tilt: 0.26, span: 40.5, tail: 24, bill: 5.7,
     breast: 0xd9d6ca, crown: blue, back: blue, shoulder: blue, wing: 0x202637, iris: ink },
 };
 
-export function drawBird(batch, bird) {
-  const { species, x, y, z, scale = 1, distance = 0, heading = 0, pitch = 0, bank = 0, spread = 0,
+export function drawBird(batch, bird, distance = bird.distance ?? 0) {
+  const { species, x, y, z, scale = 1, heading = 0, pitch = 0, bank = 0, spread = 0,
     stroke = 0, peck = 0, call = 0, turn = 0, step = 0, tail = 0 } = bird;
   const p = plumage[species];
   const magpie = species === 'magpie', pied = species === 'currawong';
   const kook = species === 'kookaburra', swallow = species === 'swallow';
+  const rosella = species === 'rosella';
   const unit = p.size * scale / 100;
   const close = distance < 1150 * unit, detail = distance < 2600 * unit;
 
@@ -68,7 +71,7 @@ export function drawBird(batch, bird) {
   const neck = kook ? 10.5 : 11.4;
   const look = 0.32 * call - 1.12 * peck;
   const sl = Math.sin(look), cl = Math.cos(look), sr = Math.sin(turn), cr = Math.cos(turn);
-  const headY = lerp(hip + 2.7 * ct + neck * st, 0.15 - p.bill * sl, peck);
+  const headY = lerp(hip + 2.7 * ct + neck * st, 0.15 - p.bill * sl + (rosella ? 2.36 * cl : 0), peck);
   const headF = neck * ct - 2.7 * st + peck * 1.6;
   function head(r, h, f) {
     const reach = cl * f - sl * h;
@@ -77,7 +80,7 @@ export function drawBird(batch, bird) {
 
   // Starting at the rump, the keel bows out under the shoulders. The
   // last sections narrow behind the jaw as the bird reaches down.
-  const skull = kook ? 5.38 : 3.75;
+  const skull = kook ? 5.38 : rosella ? 4.4 : 3.75;
   const throat = swallow ? rust : p.breast;
   const nape = kook ? 0xe0cfb0 : magpie ? white : p.crown;
   // The loose bib fills out the throat below the bill and hangs low
@@ -91,10 +94,18 @@ export function drawBird(batch, bird) {
       centre = lerp((f + reach) / 2, f, spread);
       height = lerp((h + width * d + drop) / 2, h, spread);
     }
-    return ring(body(0, height, centre), body(width * w, height, centre), body(0, h + width * d, f), back, belly, ao);
+    const row = ring(body(0, height, centre), body(width * w, height, centre), body(0, h + width * d, f), back, belly, ao);
+    if (rosella && close && f > -9 && f < 6) {
+      // Stagger the dark centres of the mantle feathers between scarlet rims.
+      const tints = [];
+      for (let j = 1; j < 9; j++) tints[j] = (j + rib) % 2 ? 0x241c28 : 0xd42d38;
+      row[6] = { tints };
+      rib++;
+    }
+    return row;
   };
   const coat = (rings, sides, crown = false) => {
-    if (kook && distance < 640 * unit) {
+    if ((kook || rosella) && distance < 640 * unit) {
       // Feather tips sweep back over the crown but hang below the bib.
       // The short feathers round the eye must leave the stripe clear.
       const sweep = crown ? vector(head(0, 0, 0), head(0, 0.12, -0.94))
@@ -150,7 +161,7 @@ export function drawBird(batch, bird) {
       }
       row[6] = { tints };
     }
-    if (kook && close) (row[6] ??= {}).height = y;
+    if ((kook || rosella) && close) (row[6] ??= {}).height = y;
     return row;
   };
   const top = kook ? 0x67472e : p.crown;
@@ -174,7 +185,22 @@ export function drawBird(batch, bird) {
   const base = skull * 0.58;
   const thickness = kook ? 1.93 : swallow ? 0.67 : 1.14;
   const billColour = magpie ? 0xb6c6d1 : kook ? 0x433b3c : 0x25262a;
-  for (const upper of [true, false]) {
+  if (rosella) {
+    // The upper mandible curves down over the lower one. Turn the
+    // cross sections through the hook as the tip points earthward.
+    const bill = (h, f, w, d, tint, curve = 0) => ring(head(0, h, f), head(w, h, f),
+      head(0, h + d * Math.cos(curve), f + d * Math.sin(curve)), tint, 0x8e7d78);
+    batch.loft([
+      bill(0.58, 2.94, 2.01, 1.73, 0xe3dace), bill(0.88, 4.12, 1.84, 1.46, 0xe9e1d7),
+      bill(0.72, 5.18, 1.64, 1.24, 0xece7de, 0.48), bill(0.09, 6.07, 1.24, 0.94, 0xe0daca, 0.99),
+      bill(-0.83, 6.54, 0.81, 0.59, 0xc2b6ad, 1.34), bill(-1.67, 6.63, 0.45, 0.34, 0xb4a696, 1.63),
+      bill(-2.36, p.bill, 0.09, 0.07, 0x94847d, 1.9),
+    ], close ? 12 : 6);
+    batch.loft([
+      bill(-1.28, 2.62, 1.68, 1.14, 0xa49992), bill(-1.46, 4.05, 1.58, 1.08, 0xb6aea6),
+      bill(-1.45 - call, 5.12, 1.15, 0.72, 0xc2bdb9), bill(-1.12 - 1.35 * call, 6, 0.43, 0.18, 0x5b4b46),
+    ], close ? 10 : 6);
+  } else for (const upper of [true, false]) {
     const length = p.bill - base - (upper ? 0 : 0.32);
     const jaw = upper ? 0 : 0.34 * call;
     const colour = kook && !upper ? 0xd6af80 : billColour;
@@ -196,7 +222,7 @@ export function drawBird(batch, bird) {
   // Tail depth and camber taper along the shafts. The broad chestnut
   // bands on the kingfisher follow the same fan as it opens in flight.
   const tailY = hip + 0.9 * ct - 8 * st, tailF = -8 * ct - 0.9 * st;
-  const angle = tilt * 0.51 - tail * 0.14;
+  const angle = tilt * 0.51 - tail * (rosella ? 0.075 : 0.14);
   function fan(side, t, height = 0) {
     const length = (p.tail - 8) * t;
     const camber = (1 - Math.abs(side)) * (kook ? 1.05 : 0.72);
@@ -218,8 +244,8 @@ export function drawBird(batch, bird) {
       const radius = fan(breadth, t, breadth * (kook ? 1.05 : 0.72));
       return ring(centre, radius, fan(0, t, (kook ? 1.59 : 0.88) - 0.52 * t), colour);
     };
-    const edge = kook ? 0x332521 : pied ? white : ink;
-    const vane = kook ? 0xc37338 : magpie ? white : ink;
+    const edge = kook ? 0x332521 : rosella ? 0x3265b0 : pied ? white : ink;
+    const vane = kook ? 0xc37338 : rosella ? 0x1e3872 : magpie ? white : ink;
     const bars = [shaft(0, 0.88, p.back), shaft(0.24, 1.19, vane)];
     if (kook && detail) {
       for (const t of [0.31, 0.53, 0.75]) {
@@ -236,7 +262,22 @@ export function drawBird(batch, bird) {
     function cheek(a, h, lift = 0) {
       return head(side * (skull + lift) * Math.cos(a), h, (skull * 1.18 + lift) * Math.sin(a) - skull * 0.18);
     }
-    if (kook && detail) {
+    if (rosella && detail) {
+      // A soft blue bib runs from the lower mandible back over each cheek.
+      // Tuck the ends into the skin so they move with the turning head.
+      const patch = (a, h, width, lift, tint) => ring(cheek(a, h, lift),
+        cheek(a, h, lift + 0.33), cheek(a, h + width, lift), tint);
+      const cheeks = [
+        patch(-0.56, -1.34, 0.18, -0.49, 0x397cd4), patch(-0.27, -1.68, 0.99, -0.29, 0x508bd2),
+        patch(0.11, -1.81, 1.27, -0.32, 0x4c93dd), patch(0.51, -1.82, 1.49, -0.21, 0x4287da),
+        patch(0.92, -1.74, 1.27, -0.27, 0x336bc7), patch(1.35, -1.52, 0.68, -0.46, 0x2952a7),
+      ];
+      if (distance < 640 * unit) {
+        const sweep = vector(head(0, 0, 0), head(0, -0.18, -0.31));
+        for (const row of cheeks) row[6] = { feathers: true, sweep };
+      }
+      batch.loft(cheeks, close ? 8 : 6);
+    } else if (kook && detail) {
       function mask(a, h, r, colour, lift = 0.26) {
         return ring(cheek(a, h), cheek(a, h, lift), cheek(a, h + r), colour);
       }
@@ -292,7 +333,9 @@ export function drawBird(batch, bird) {
         oval(eye(0.13), eye(0.72), radius, radius, 0x060809);
         oval(eye(0.45, 0.22, 0.21), eye(0.8, 0.22, 0.21), 0.17, 0.16, 0xf4f9ff);
         if (kook) oval(eye(0.58, 0.29, -0.46), eye(0.58, 0.29, 0.4), 0.13, 0.14, 0x788090);
-        if (!swallow) {
+        if (rosella) {
+          oval(head(side * 1.55, 1.7, 4.39), head(side * 1.66, 1.81, 4.57), 0.19, 0.15, 0x504342);
+        } else if (!swallow) {
           oval(head(side * thickness * 1.05, 0.94 * thickness, base + 1.5),
             head(side * thickness * 0.93, 0.82 * thickness, base + 2.6), 0.105, 0.13, 0x1b1513);
         }
@@ -322,7 +365,7 @@ export function drawBird(batch, bird) {
       // The toes disappear in the belly feathers before the ankles do.
       if (close && spread < 0.72) {
         oval(leg(0, 0.75 + lift, 3.3 * stride - 0.2), foot, 0.42, 0.4, 0x484441);
-        for (const [r, f] of [[0, 2.85], [-1.12, 2], [1.22, 1.94], [0.32 * side, -1.72]]) {
+        for (const [r, f] of [[0, 2.85], [-1.12, 2], [1.22, rosella ? -1.83 : 1.94], [0.32 * side, -1.72]]) {
           const knuckle = leg(r, 0.35 + lift, 3.3 * stride + f);
           oval(foot, knuckle, kook ? 0.29 : 0.25, kook ? 0.27 : 0.23, kook ? 0x685648 : 0x564d45, 0.18);
           if (Math.abs(f) > 2.5 || f < 0) {
@@ -371,10 +414,10 @@ export function drawBird(batch, bird) {
     if (close && !swallow) {
       // Scalloped rows of overlapping coverts. The little blue flashes
       // on the kookaburra sit at the ends of brown feathers.
-      const fringe = magpie ? 0xd6d6d3 : kook ? 0x956849 : 0x32353e;
+      const fringe = magpie ? 0xd6d6d3 : kook ? 0x956849 : rosella ? 0x5195e5 : 0x32353e;
       for (let k = 0; k < 4; k++) {
         const v = 0.22 + 0.148 * k, end = 0.62 - 0.038 * k;
-        const tip = kook && k > 0 ? (k === 2 ? 0x4295a8 : 0x347484) : fringe;
+        const tip = kook && k > 0 ? (k === 2 ? 0x4295a8 : 0x347484) : rosella ? 0x204191 : fringe;
         const arc = Math.sin(v * Math.PI);
         batch.loft([
           section(0.12, v - 0.08, 0.036, 0.14, mantle, arc * 1.16),
@@ -382,7 +425,7 @@ export function drawBird(batch, bird) {
           section(end - 0.11, v + 0.042, 0.11, 0.29, mantle, arc * 1.46),
           section(end - 0.046, v + 0.1, 0.078, 0.18, tip, arc * 1.14),
           section(end, v + 0.15, 0.012, 0.07, tip, arc * 0.9),
-        ], kook ? 6 : 8);
+        ], kook || rosella ? 6 : 8);
       }
     }
 
@@ -420,7 +463,7 @@ export function drawBird(batch, bird) {
       const notch = (spread * 0.14 - 0.055) / fingers;
       const a = wing(span - 0.045, v + notch), b = wing(span - 0.035, w - notch);
       const root = wing(0.53, v), next = wing(0.53, w);
-      const colour = i % 2 ? p.wing : kook ? 0x513d34 : 0x262c34;
+      const colour = i % 2 ? p.wing : kook ? 0x513d34 : rosella ? 0x171d3d : 0x262c34;
       batch.tri(root, a, b, colour);
       batch.tri(root, b, next, colour);
       batch.tri(a, wing(span, (v + w) / 2), b, colour);

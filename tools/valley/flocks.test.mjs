@@ -234,3 +234,52 @@ test('a second twig against a resident would put the two birds on top of each ot
     }
   }
 });
+
+test('reduced motion immediately grounds an airborne flock, even during a downpour', () => {
+  const { birds, tick, eye } = paddock('yellowtail');
+  eye.y = 34;
+  for (let i = 0; i < 80; i++) tick();
+  const flock = birds.cockatoos;
+  assert.ok(flock.some(b => b.spread));
+  tick({ weather: { ...clear, rain: 10 }, reduced: true });
+  assert.ok(birds.active, 'perched birds stay visible in a downpour');
+  assert.equal(birds.singer('yellowtail'), undefined);
+  assert.equal(birds.takeoff, null);
+  assert.ok(flock.every(b => !b.bank && !b.spread && !b.stroke && !b.pitch && b.y === b.site.y));
+  tick({ reduced: true });
+  assert.ok(flock.every(b => !b.spread));
+});
+
+test('a shower mid-takeoff lets flying birds land but keeps the rest on their branches', () => {
+  const { birds, eye, tick } = paddock('sulphur');
+  eye.y = 26;
+  for (let i = 0; i < 11; i++) tick();
+  const up = birds.cockatoos.filter(b => b.spread);
+  assert.ok(up.length > 0 && up.length < 30);
+  for (let i = 0; i < 540; i++) {
+    tick({ weather: { ...clear, rain: 4 } });
+    assert.ok(birds.active && !birds.takeoff);
+    assert.ok(birds.cockatoos.every(b => !b.spread || up.includes(b)));
+  }
+  assert.ok(birds.cockatoos.every(b => !b.spread && b.y === b.site.y));
+});
+
+test('feeding galahs take alternating steps and stay in their own patch', () => {
+  const { birds, tick } = paddock('galah');
+  tick();
+  const feeding = birds.cockatoos.filter(b => b.site.grass);
+  const initial = feeding.map(b => ({ x: b.x, z: b.z }));
+  let left = false, right = false;
+  for (let i = 0; i < 300; i++) {
+    tick();
+    for (const [j, b] of feeding.entries()) {
+      const d = Math.hypot(initial[j].x - b.x, initial[j].z - b.z);
+      assert.ok(d <= 0.45);
+      if (d > 0.1) {
+        left ||= b.step > 0.5;
+        right ||= b.step < -0.5;
+      }
+    }
+  }
+  assert.ok(left && right);
+});

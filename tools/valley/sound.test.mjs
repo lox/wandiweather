@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readdirSync } from 'node:fs';
+import { Birds } from '../../internal/valley/web/js/birds.js';
 import { clips, crossfade, ValleySound } from '../../internal/valley/web/js/sound.js';
 
 test('each sound in the mix has an independently served recording', () => {
@@ -149,9 +150,10 @@ test('resetting a perch mid-call transfers the same audio and bill timing to the
     createBiquadFilter: () => ({ connect, frequency: param(), Q: {} }),
     createPanner: () => ({ connect, positionX: param(), positionY: param(), positionZ: param() }),
   });
-  const old = { species: 'kookaburra', x: 1, y: 2, z: 3, call: 0 };
+  const old = { species: 'ganggang', distance: 2, x: 1, y: 2, z: 3, call: 0 };
   const fresh = { ...old, x: 2 };
-  const wildlife = { birds: { singer: () => old } };
+  const roost = (...cockatoos) => Object.assign(new Birds({}, {}), { active: true, cockatoos });
+  const wildlife = { birds: roost(old) };
   const viewer = { wildlife, camera: { position: { x: 0, y: 0, z: 0 } }, clearance: 2, yaw: 0, pitch: 0,
     sky: { ephemeris: { sun: () => ({ altitude: 10, azimuth: 90 }) } } };
   const quiet = { gain: 0, distance: 1 };
@@ -165,17 +167,31 @@ test('resetting a perch mid-call transfers the same audio and bill timing to the
   tick(0);
   const v = mix.playing.get(old.species);
   assert.equal(old.call, 0.1);
-  wildlife.birds = { singer: () => undefined };
+  wildlife.birds = roost();
   tick(40);
   assert.equal(old.call, 0, 'the original singer stops even while the perch is loading');
-  wildlife.birds.singer = name => name === old.species ? fresh : undefined;
+  wildlife.birds.cockatoos = [fresh];
   tick(80);
   assert.equal(v.point, fresh);
   assert.equal(v.pan.positionX.value, fresh.x);
   assert.equal(fresh.call, 0.1 + 0.08 * v.source.playbackRate.value);
-  wildlife.birds.singer = () => old;
+  wildlife.birds.cockatoos = [old, fresh];
   tick(120);
   assert.equal(v.point, fresh, 'walking past another singer cannot move a call');
+  // A late tree tile can replace a whole roost within the same Birds instance.
+  wildlife.birds.cockatoos = [old];
+  tick(160);
+  assert.equal(fresh.call, 0);
+  assert.equal(v.point, old);
+  assert.equal(v.pan.positionX.value, old.x);
+  assert.equal(old.call, 0.1 + 0.16 * v.source.playbackRate.value);
+  wildlife.birds.cockatoos = [];
+  tick(200);
+  assert.equal(old.call, 0);
+  assert.equal(v.level.gain.value, 0, 'fade the recording when the roost empties');
+  wildlife.birds.cockatoos = [fresh];
+  tick(400);
+  assert.ok(fresh.call > 0 && v.level.gain.value > 0);
   v.source.onended();
   assert.equal(fresh.call, 0);
   sound.disable();

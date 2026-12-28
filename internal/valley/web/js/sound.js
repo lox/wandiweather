@@ -39,17 +39,20 @@ export function crossfade(buffer) {
   return { start: (pad + count) / rate, end: end / rate };
 }
 
-// A view reset rebuilds the flock. Wait for its perches to load and keep
-// the recording on its original clock. Ordinary movement keeps the same singer.
+// Loading a tree tile can replace the roost mid-phrase. Stay with the
+// original bird while it's present, even if another bird moves closer.
 function followCall(v, flock, time) {
-  if (v.flock !== flock) {
+  if (!flock.hasSinger(v.point)) {
     v.point.call = 0;
     const bird = flock.singer(v.point.species);
-    if (!bird) return;
+    if (!bird) {
+      settle(v.level.gain, 0, time, 0.045);
+      return false;
+    }
     v.point = bird;
-    v.flock = flock;
   }
   v.point.call = v.bill((time - v.started) * v.source.playbackRate.value);
+  return true;
 }
 
 class Mix {
@@ -101,7 +104,6 @@ class Mix {
         if (!clip.loop) {
           v.point = callPoint(name, viewer, near, weather.wind);
           if (clip.bill && v.point.species) {
-            v.flock = viewer.wildlife.birds;
             v.bill = clip.bill;
             v.started = time;
           }
@@ -149,7 +151,7 @@ class Mix {
       this.nextSample = now + 180;
     }
     for (const [name, v] of this.playing) {
-      if (v.bill) followCall(v, viewer.wildlife.birds, time);
+      if (v.bill && !followCall(v, viewer.wildlife.birds, time)) continue;
       if (!v.point) {
         const side = -Math.cos(viewer.yaw) * weather.wind[0] - Math.sin(viewer.yaw) * weather.wind[1];
         settle(v.pan.pan, v.focus * side / Math.max(weather.speed, 1), time);

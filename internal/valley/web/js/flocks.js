@@ -3,7 +3,7 @@
 import { random } from './grow.js';
 import { PADDOCKS } from './habitat.js';
 import { lerp, smoothstep } from './maths.js';
-import { branches, CELL, distance, settle } from './perches.js';
+import { branches, CELL, distance, forage, settle } from './perches.js';
 
 const EMPTY = [];
 const TAU = 2 * Math.PI;
@@ -82,9 +82,8 @@ function rest(b, t, dt) {
   const lift = smoothstep(0.36, 0.96, Math.sin(a * 1.37));
   const alert = Math.max(b.call, lift, smoothstep(7, 3, b.distance) * smoothstep(3, 1, t));
   b.crest = lerp(b.crest, 0.1 + 0.9 * alert, 1 - Math.exp(-6 * dt));
-  b.peck = b.site.grass && !b.call ? smoothstep(-0.2, 0.73, Math.sin(a * 4.2)) : 0;
   b.heading = b.rest;
-  b.pitch = b.bank = b.stroke = b.spread = 0;
+  b.pitch = b.bank = b.stroke = b.spread = b.step = b.peck = 0;
 }
 
 // Vary the reach, height, wingbeat and takeoff time of each bird. The
@@ -122,35 +121,44 @@ function fly(b, group, elapsed) {
   b.stroke = air * lerp(Math.sin(TAU * b.beats * elapsed + b.phase), 0.14, glide);
 }
 
-function move(group, eye, dt, env) {
+function move(group, viewer, habitat, dt, env, grounded) {
+  const eye = viewer.camera.position;
   const { birds, staged, duration } = group;
-  const frozen = env.reduced && !group.flying;
-  if (!frozen) group.time += dt;
-  if (!group.flying && !frozen && !staged && group.time > 0.5) {
+  // If the weather turns during a staggered departure, only the birds
+  // already off their branches complete the circuit.
+  if (grounded && group.flying) group.cutoff = Math.min(group.cutoff, group.time);
+  group.time += dt;
+  if (!group.flying && !grounded && !staged && group.time > 0.5) {
     const alarm = birds.some(b => distance(eye, b.site) < (b.site.grass ? 5 : 3.5));
     const high = eye.y - birds[0].site.y;
     const passing = high > 10 && high < 68 && distance(eye, birds[0].site) < 82;
     if ((!group.demo && (alarm || passing)) || group.time >= group.wait) {
       group.flying = true;
+      group.cutoff = Infinity;
       group.time = dt;
     }
   }
   for (const b of birds) {
     settle(b, env.weather);
     const elapsed = group.time - b.delay;
-    if (group.flying && elapsed > 0 && elapsed < duration) {
+    if (group.flying && b.delay < group.cutoff && elapsed > 0 && elapsed < duration) {
       fly(b, group, elapsed);
       b.distance = distance(eye, b);
     } else {
       b.distance = distance(eye, b);
-      if (!frozen) rest(b, group.time, dt);
+      rest(b, group.time, dt);
+      if (!group.flying && !grounded && !b.call && b.site.grass) {
+        forage(b, dt, viewer.dem, habitat, env.reaches);
+        const d = b.heading - group.bearing;
+        b.rest = group.bearing + Math.atan2(Math.sin(d), Math.cos(d));
+      }
     }
   }
   if (group.flying && group.time > duration + 2) {
     group.flying = false;
     group.time = -8;
   }
-  return group.flying && group.time < 2.5 ? birds[0] : null;
+  return !grounded && group.flying && group.time < 2.5 ? birds[0] : null;
 }
 
 export class Flocks {
@@ -160,7 +168,21 @@ export class Flocks {
     this.preview = preview;
   }
 
-  update(dt, env) {
+  land(weather) {
+    const group = this.group;
+    if (!group) return;
+    if (group.flying) group.time = -8;
+    group.flying = false;
+    this.takeoff = null;
+    for (const b of group.birds) {
+      settle(b, weather);
+      b.distance = distance(this.viewer.camera.position, b);
+      b.heading = b.rest;
+      b.bank = b.pitch = b.spread = b.stroke = b.step = b.blink = b.peck = 0;
+    }
+  }
+
+  update(dt, env, grounded) {
     const eye = this.viewer.camera.position;
     this.takeoff = null;
     // Territories are spaced hundreds of metres apart. Don't traverse
@@ -183,7 +205,8 @@ export class Flocks {
       this.group = field < 0 ? null : roost(this.viewer, this.habitat, field, this.preview);
     }
     this.forage = this.group?.forage;
-    if (this.group) this.takeoff = move(this.group, eye, dt, env);
+    if (env.reduced) this.land(env.weather);
+    else if (this.group) this.takeoff = move(this.group, this.viewer, this.habitat, dt, env, grounded);
     return this.group?.birds ?? EMPTY;
   }
 }

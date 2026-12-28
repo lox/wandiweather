@@ -157,3 +157,87 @@ test('both sets of claws follow the slope of a rotated gum branch', async () => 
     assert.ok(h < bark && h > bark - 0.012);
   }
 });
+
+test('a magpie walks in short turning bouts, stopping to feed without stepping off its patch', () => {
+  const { birds, tick } = field();
+  tick();
+  const b = birds.singer('magpie');
+  const { x, z } = b.other;
+  birds.habitat.cover = (u, v) => Math.hypot(u - x, v - z) < 0.6 ? 1 : 0;
+  Object.assign(b, { site: b.other, other: null, time: 0 });
+  let walking = false, feeding = false, turned = false;
+  const initial = b.heading;
+  for (let i = 0; i < 400; i++) {
+    const u = b.site.x, v = b.site.z;
+    tick();
+    assert.equal(birds.habitat.cover(b.x, b.z), 1);
+    assert.equal(b.y, 0);
+    const step = Math.hypot(b.x - u, b.z - v);
+    assert.ok(step < 0.04);
+    walking ||= step > 0.006 && Math.abs(b.step) > 0.4;
+    feeding ||= !step && b.peck > 0.8;
+    turned ||= Math.abs(b.heading - initial) > 0.5;
+  }
+  assert.ok(walking && feeding && turned);
+});
+
+test('a resident lands through a shower and stays put in wind until the weather clears', () => {
+  const { birds, tick, eye } = field();
+  tick();
+  const b = birds.singer('magpie');
+  eye.x = b.x;
+  eye.z = b.z;
+  for (let i = 0; i < 15; i++) tick();
+  assert.ok(b.spread > 0);
+  const wet = { ...fair, weather: { ...fair.weather, rain: 3 } };
+  tick(wet);
+  assert.ok(b.spread > 0, 'finish the approach');
+  for (let i = 0; i < 50; i++) tick(wet);
+  assert.ok(b.site.grass && !b.flight);
+  eye.x = b.x;
+  eye.z = b.z;
+  for (let i = 0; i < 400; i++) {
+    tick(i < 200 ? wet : { ...fair, weather: { ...fair.weather, speed: 12, gust: 15 } });
+    assert.ok(birds.active && !b.flight);
+  }
+  for (let i = 0; i < 15; i++) tick();
+  assert.ok(b.flight);
+  tick({ ...fair, weather: { ...fair.weather, gust: 21 }, reduced: true });
+  assert.ok(birds.active && !birds.singer('magpie'));
+  assert.ok(!b.flight && !b.spread && !b.stroke && !b.bank && !b.pitch);
+  assert.deepEqual([b.x, b.y, b.z], [b.site.x, b.site.y, b.site.z]);
+});
+
+test('rosellas arrive in small groups and keep separate branches from the other residents', () => {
+  const { birds, visitor, tick, eye } = field();
+  visitor.trees.shapes = [{ height: 12, perches: [[1, 3, 0, 0.05], [-1, 4, 0, 0.05]] }];
+  visitor.trees.around = (x, z, r, visit) => {
+    for (const u of [5, 10, 15, 20, 25]) if (Math.hypot(x - u, z - 47) < r) {
+      visit({ x: u, y: 0, z: 47, height: 12, turn: 0, wide: 1, hash: 0.5, shape: 0 });
+    }
+  };
+  eye.z = 41;
+  tick();
+  const group = birds.flock.filter(b => b.species === 'rosella');
+  assert.ok(group.length >= 2 && group.length <= 4);
+  const perches = birds.flock.flatMap(b => [b.site, b.other]).filter(p => p?.tree);
+  for (const [i, p] of perches.entries()) {
+    assert.ok(perches.slice(i + 1).every(q => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) > 0.45));
+  }
+  const b = group[0];
+  b.wait = 0;
+  let beats = 0, air = 0, staggered = false, together = false;
+  for (let i = 0; i < 280; i++) {
+    const last = b.stroke;
+    tick(fair, 0.01);
+    staggered ||= b.spread > 0 && group[1].spread === 0;
+    together ||= group.every(p => p.spread > 0);
+    if (b.spread > 0.9) {
+      air += 0.01;
+      if (b.stroke > 0 && last <= 0) beats++;
+    }
+    if (air && !b.flight) break;
+  }
+  assert.ok(staggered && together, 'companions lift off just behind the first bird');
+  assert.ok(air > 0.4 && beats / air > 6, 'rapid beats distinguish rosellas from magpies');
+});

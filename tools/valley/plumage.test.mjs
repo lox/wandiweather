@@ -34,7 +34,7 @@ function model(species, pose = {}) {
 }
 
 test('species keep their span, wing stroke and handedness through a bank', () => {
-  for (const [species, span] of Object.entries({ magpie: 0.80, currawong: 0.88, kookaburra: 0.68, swallow: 0.30 })) {
+  for (const [species, span] of Object.entries({ magpie: 0.80, currawong: 0.88, kookaburra: 0.68, rosella: 0.49, swallow: 0.30 })) {
     const folded = model(species);
     const rising = model(species, { spread: 0.5 });
     const glide = model(species, { spread: 1 });
@@ -70,12 +70,16 @@ test('a perched kookaburra carries its tail clear of the branch and its bill bey
 });
 
 test('the close-up birds fit the shared batch as they unfold', () => {
-  for (const species of ['magpie', 'currawong', 'kookaburra', 'swallow']) {
+  for (const species of ['magpie', 'currawong', 'kookaburra', 'swallow', 'rosella']) {
     for (const spread of [0, 0.5, 1]) {
       const { ovals, triangles, vertices } = model(species, { spread });
       assert.ok(ovals <= 60 && triangles <= 100, species);
       assert.ok(vertices > 0 && vertices <= 1600, species);
       assert.ok(model(species, { spread, distance: 60 }).vertices <= 400, species);
+      for (const [distance, limit, sheets] of [[14, 800, 36], [32, 400, 24]]) {
+        const mesh = model(species, { spread, distance, scale: 1.05 });
+        assert.ok(mesh.vertices <= limit && mesh.ovals <= 8 && mesh.triangles <= sheets, species);
+      }
     }
   }
 });
@@ -149,4 +153,19 @@ test('short cheek feathers soften the dark eye stripe without covering the iris'
     assert.ok(rows[0][6]?.feathers);
     for (const row of rows) assert.ok(Math.hypot(...row[6].sweep) < 0.004);
   }
+});
+
+test('crimson rosellas have blue cheeks, a hooked pale beak and long blue tail', () => {
+  const { skins, points, vertices } = model('rosella');
+  assert.ok(vertices <= 1600);
+  const cheeks = skins.filter(rows => rows[0][3] === 0x397cd4);
+  assert.equal(cheeks.length, 2);
+  assert.ok(cheeks[0][1][0][0] * cheeks[1][1][0][0] < 0);
+  const hook = skins.find(rows => rows[0][3] === 0xe3dace);
+  assert.ok(hook.at(-1)[0][1] < hook[1][0][1] - 0.012);
+  assert.ok(points.some(p => p[2] > 0.18));
+  assert.ok(points.every(p => p[1] > -0.01));
+  const span = model('rosella', { spread: 1 }).width;
+  assert.ok(span > 0.45 && span < 0.53);
+  assert.ok(model('rosella', { distance: 50 }).vertices <= 400);
 });
