@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { THREE } from '../../internal/valley/web/js/gpu.js';
 import { acousticFrame, callPoint, chorus, gustAt, relative, runningWater, obstruction } from '../../internal/valley/web/js/soundscape.js';
 
 const source = (gain, distance = 4) => ({ x: 4, y: 0, z: 0, gain, distance });
@@ -20,6 +21,16 @@ test('the ear turns with the camera, including pitch and the rear hemisphere', (
   viewer.yaw = Math.PI / 2;
   viewer.pitch = -Math.PI / 2;
   assert.equal(relative(viewer, point).up, 10);
+});
+
+test('the listener banks with the pilot camera in a turn', () => {
+  const camera = new THREE.PerspectiveCamera();
+  const viewer = { camera, yaw: 1.3, pitch: -0.24, roll: -0.36 };
+  camera.position.set(70, 60, -10);
+  camera.rotation.set(viewer.pitch, -viewer.yaw, viewer.roll, 'YXZ');
+  const point = new THREE.Vector3(15, 22, -50);
+  const { right, up, front } = relative(viewer, point);
+  assert.ok(camera.worldToLocal(point).distanceTo(new THREE.Vector3(right, up, -front)) < 1e-9);
 });
 
 test('gusts follow the moving shader field and respect calm weather', () => {

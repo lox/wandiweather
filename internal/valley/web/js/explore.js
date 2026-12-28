@@ -1,6 +1,8 @@
-// Getting about: walking on the ground, flying above it, and gliding to a place.
+// Walking, free flight and paragliding share the same camera and input.
 // Keyboard, mouse, trackpad and touch all end up as one wish to move and turn.
 import { clamp, lerp, smoothstep } from './maths.js';
+import { AIR, Paraglider } from './paraglider.js';
+import { GlideView } from './flight.js';
 
 const EYE = 1.7; // metres from the ground to the eye
 const BODY = 0.35;
@@ -8,7 +10,10 @@ const WALK = 3.4; // metres a second: brisk, because the valley is long
 const RUN = 11;
 const CEILING = 6000;
 const LAND = { x0: -5000, x1: 5000, z0: -10100, z1: 7500 }; // surveyed ground
-const AIR = 24000; // how far out flying goes
+
+function canWalk(x, z) {
+  return x >= LAND.x0 && x <= LAND.x1 && z >= LAND.z0 && z <= LAND.z1;
+}
 
 const KEYS = {
   KeyW: 'ahead', ArrowUp: 'ahead', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', KeyD: 'right',
@@ -24,6 +29,7 @@ export class Explorer extends EventTarget {
     this.viewer = viewer;
     this.surface = surface;
     this.mode = 'fly';
+    this.pilot = null;
     this.held = new Set();
     this.turn = [0, 0]; // look still to be made, radians
     this.velocity = [0, 0, 0];
@@ -33,9 +39,27 @@ export class Explorer extends EventTarget {
     this.calm = matchMedia('(prefers-reduced-motion: reduce)');
     addEventListener('keydown', (e) => this.key(e, true));
     addEventListener('keyup', (e) => this.key(e, false));
-    addEventListener('blur', () => this.held.clear());
+    addEventListener('blur', () => this.release());
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) surface.addEventListener(type, (e) => this[type](e));
     surface.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+  }
+
+  release() {
+    this.held.clear();
+    this.pointers.clear();
+    this.tap = this.stick = null;
+    this.dispatchEvent(new CustomEvent('stick', { detail: null }));
+  }
+
+  controls() {
+    const { held, stick } = this;
+    const wing = this.mode === 'glide';
+    const right = held.has('right') || (wing && held.has('turnRight'));
+    const left = held.has('left') || (wing && held.has('turnLeft'));
+    return {
+      ahead: clamp(held.has('ahead') - held.has('back') - (stick?.y ?? 0), -1, 1),
+      aside: clamp(right - left + (stick?.x ?? 0), -1, 1),
+    };
   }
 
   key(e, down) {
@@ -58,8 +82,10 @@ export class Explorer extends EventTarget {
     if (e.button > 0) return;
     this.surface.setPointerCapture(e.pointerId);
     const p = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: e.timeStamp };
-    // On a touch screen the left thumb steers.
-    if (e.pointerType === 'touch' && !this.stick && e.clientX < innerWidth * 0.42 && e.clientY > innerHeight * 0.42) {
+    // On a touch screen the left thumb steers. Under the wing any drag steers.
+    const wing = this.mode === 'glide';
+    if (wing && this.stick) return;
+    if (wing || (e.pointerType === 'touch' && !this.stick && e.clientX < innerWidth * 0.42 && e.clientY > innerHeight * 0.42)) {
       p.stick = true;
       this.stick = { x: 0, y: 0 };
       this.leave();
@@ -109,7 +135,7 @@ export class Explorer extends EventTarget {
       this.dispatchEvent(new CustomEvent('stick', { detail: null }));
     }
     // Two quick taps in one spot. iOS sends no dblclick for touch.
-    if (!p || e.type === 'pointercancel' || e.timeStamp - p.at > 300 || Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 8) return;
+    if (!p || this.mode === 'glide' || e.type === 'pointercancel' || e.timeStamp - p.at > 300 || Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 8) return;
     const { tap } = this;
     this.tap = p;
     if (!tap || p.at - tap.at > 450 || Math.hypot(p.x0 - tap.x0, p.y0 - tap.y0) > 24) return;
@@ -123,6 +149,7 @@ export class Explorer extends EventTarget {
 
   wheel(e) {
     e.preventDefault();
+    if (this.mode === 'glide') return;
     this.leave();
     this.push(-e.deltaY * (e.deltaMode ? 24 : 1));
   }
@@ -141,11 +168,69 @@ export class Explorer extends EventTarget {
 
   setMode(mode) {
     if (mode === this.mode) return;
+    if (this.pilot && mode !== 'glide') {
+      this.glideView.close(this.pilot, mode === 'walk' ? EYE : 0);
+      this.pilot = null;
+      this.guide = null;
+      this.release();
+    }
     this.mode = mode;
     this.dispatchEvent(new CustomEvent('mode'));
   }
 
-  // The visitor takes over from a glide or a tour.
+  startGlide() {
+    if (this.pilot) return;
+    this.leave();
+    this.release();
+    this.velocity.fill(0);
+    this.turn.fill(0);
+    this.fall = 0;
+    const { camera, yaw, trees } = this.viewer;
+    const { x, y, z } = camera.position;
+    this.pilot = new Paraglider(this, { x, y, z, heading: yaw });
+    this.glideView ??= new GlideView(this.viewer);
+    // At ground level use the same assisted rise as Fly. In open air
+    // deploy at the current altitude, even on a low pass.
+    const top = trees.top(x, z, 9);
+    const rise = this.mode === 'walk' || this.pilot.height < 4 || y <= top;
+    this.launch = rise ? { from: y, to: Math.max(y, this.floor(x, z, Infinity) + 45, top + 8), elapsed: 0 } : null;
+    this.glideView.open();
+    this.setMode('glide');
+  }
+
+  switchView() {
+    if (this.pilot) this.glideView.switchView();
+  }
+
+  soar(dt, air) {
+    const { pilot: p, launch } = this;
+    if (launch) {
+      launch.elapsed += dt;
+      const t = this.calm.matches ? 1 : smoothstep(0, 1.6, launch.elapsed);
+      p.y = lerp(launch.from, launch.to, t);
+      p.height = p.y - this.floor(p.x, p.z, p.y);
+      if (t === 1) this.launch = null;
+    } else {
+      const { aside, ahead } = this.controls();
+      if (this.guide && (aside || ahead || this.stick)) this.guide.following = false;
+      const steering = this.guide?.update(p, air, dt) ?? 0;
+      p.fly(dt, aside || steering, ahead, air);
+    }
+    if (!p.result) {
+      this.glideView.follow(p, dt, this.calm.matches, air);
+      return;
+    }
+    // Walking outside the detailed map would snap the visitor back to its edge.
+    if (p.result === 'boundary' || !canWalk(p.x, p.z)) {
+      this.setMode('fly');
+    } else if (p.result === 'landed') {
+      this.setMode('walk');
+    } else {
+      this.land();
+    }
+  }
+
+  // The visitor takes over from a journey or a tour.
   leave() {
     if (!this.route && !this.stops) return;
     this.route = null;
@@ -160,16 +245,18 @@ export class Explorer extends EventTarget {
     this.velocity.fill(0);
     this.turn.fill(0);
     this.fall = 0;
-    this.viewer.stand(...view);
     this.setMode(mode);
+    this.viewer.stand(...view);
     this.viewer.post.reset = true;
   }
 
   // Comes down from flight to stand on the ground below.
   land() {
+    if (this.pilot) this.setMode('fly');
     const { x, z } = this.viewer.camera.position;
     this.leave();
-    this.glide({ x, z, bearing: this.viewer.yaw, tilt: this.slope(x, z, this.viewer.yaw) });
+    if (!canWalk(x, z)) return;
+    this.goTo({ x, z, bearing: this.viewer.yaw, tilt: this.slope(x, z, this.viewer.yaw) });
   }
 
   // Tilt that looks along the ground ahead rather than into it.
@@ -180,9 +267,10 @@ export class Explorer extends EventTarget {
   }
 
   takeOff() {
+    if (this.pilot) return this.setMode('fly');
     const { position } = this.viewer.camera;
     this.leave();
-    this.glide({ x: position.x, z: position.z, height: 45, bearing: this.viewer.yaw, tilt: -0.14 });
+    this.goTo({ x: position.x, z: position.z, height: 45, bearing: this.viewer.yaw, tilt: -0.14 });
   }
 
   // Double-click or double-tap: go to the ground under the pointer.
@@ -194,7 +282,7 @@ export class Explorer extends EventTarget {
     const far = Math.hypot(x - position.x, z - position.z);
     if (this.mode === 'walk') {
       const bearing = far > 4 ? this.toward(x, z) : this.viewer.yaw;
-      this.glide({ x, z, bearing, tilt: this.slope(x, z, bearing) });
+      this.goTo({ x, z, bearing, tilt: this.slope(x, z, bearing) });
       return;
     }
     // Stop short, looking at the spot.
@@ -203,7 +291,7 @@ export class Explorer extends EventTarget {
     const height = Math.max(EYE + 2, Math.min(back * 0.45, this.viewer.clearance));
     const end = { x: x + (position.x - x) * k, z: z + (position.z - z) * k };
     const drop = this.viewer.dem.at(end.x, end.z) + height - at[1];
-    this.glide({ ...end, height, bearing: this.toward(x, z), tilt: -Math.atan2(drop, Math.max(1, back)), mode: 'fly' });
+    this.goTo({ ...end, height, bearing: this.toward(x, z), tilt: -Math.atan2(drop, Math.max(1, back)), mode: 'fly' });
   }
 
   toward(x, z) {
@@ -244,7 +332,8 @@ export class Explorer extends EventTarget {
 
   // Travels to a point above the ground, rising over whatever lies between.
   // bearing and tilt are where to look on arrival, in radians.
-  glide({ x, z, height = EYE, bearing, tilt = 0, seconds, mode }) {
+  goTo({ x, z, height = EYE, bearing, tilt = 0, seconds, mode }) {
+    if (this.pilot) this.setMode('fly');
     const { camera, dem, trees, yaw, pitch } = this.viewer;
     const from = camera.position.clone();
     const flying = (mode ?? (height > 4 ? 'fly' : 'walk')) === 'fly';
@@ -273,6 +362,7 @@ export class Explorer extends EventTarget {
 
   // Visits places one after another until the visitor takes over.
   tour(stops) {
+    if (this.pilot) this.setMode('fly');
     this.stops = { list: stops, next: 0, wait: 0 };
     this.route = null;
   }
@@ -298,7 +388,7 @@ export class Explorer extends EventTarget {
   }
 
   // Keeps a body out of walls and, on foot, out of tree trunks.
-  bump(p) {
+  bump(p, walking = false) {
     const { footprints, trees } = this.viewer;
     for (let i = 0; i < footprints.length; i += 6) {
       const ox = p.x - footprints[i];
@@ -318,7 +408,7 @@ export class Explorer extends EventTarget {
       p.x += mu * c - mv * s;
       p.z += -mu * s - mv * c;
     }
-    if (this.mode !== 'walk') return;
+    if (!walking) return;
     trees.around(p.x, p.z, 1.6, (t) => {
       if (t.height < 3) return;
       const r = BODY + 0.0095 * t.height;
@@ -330,7 +420,8 @@ export class Explorer extends EventTarget {
     });
   }
 
-  update(dt) {
+  update(dt, air) {
+    if (this.pilot) return this.soar(dt, air);
     const { viewer } = this;
     const { position } = viewer.camera;
     if (this.stops && !this.route) {
@@ -340,7 +431,7 @@ export class Explorer extends EventTarget {
         const stop = list[next % list.length];
         this.stops.next++;
         this.stops.wait = stop.stay ?? 5;
-        this.glide(stop);
+        this.goTo(stop);
       } else viewer.yaw += 0.012 * dt * smoothstep(0, 1.5, this.stops.wait);
     }
     if (this.route) {
@@ -357,8 +448,7 @@ export class Explorer extends EventTarget {
     this.turn[1] *= 1 - k;
 
     const walking = this.mode === 'walk';
-    const ahead = clamp((held.has('ahead') ? 1 : 0) - (held.has('back') ? 1 : 0) - (this.stick?.y ?? 0), -1, 1);
-    const aside = clamp((held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0) + (this.stick?.x ?? 0), -1, 1);
+    const { ahead, aside } = this.controls();
     const rise = (held.has('up') ? 1 : 0) - (held.has('down') ? 1 : 0);
     const fast = held.has('fast');
     const height = Math.max(1, viewer.clearance);
@@ -373,7 +463,7 @@ export class Explorer extends EventTarget {
     this.velocity = this.velocity.map((v, i) => lerp(v, (wish[i] / size) * pace, quick));
 
     const p = { x: position.x + this.velocity[0] * dt, y: position.y + this.velocity[1] * dt, z: position.z + this.velocity[2] * dt };
-    if (viewer.clearance < 40) this.bump(p);
+    if (viewer.clearance < 40) this.bump(p, walking);
     if (walking) {
       p.x = clamp(p.x, LAND.x0, LAND.x1);
       p.z = clamp(p.z, LAND.z0, LAND.z1);
@@ -392,7 +482,7 @@ export class Explorer extends EventTarget {
         p.y = floor + EYE;
         this.velocity[1] = Math.max(0, this.velocity[1]);
         // Coming down to the ground is landing.
-        if (held.has('down')) this.setMode('walk');
+        if (held.has('down') && canWalk(p.x, p.z)) this.setMode('walk');
       }
       p.y = Math.min(p.y, CEILING);
     }

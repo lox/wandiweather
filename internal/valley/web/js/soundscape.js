@@ -2,14 +2,17 @@
 // Project a sound into the camera frame. Web Audio faces down negative Z.
 import { clamp, lerp, smoothstep } from './maths.js';
 
-export function relative({ camera, yaw, pitch }, point) {
+export function relative({ camera, yaw, pitch, roll = 0 }, point) {
   const eye = camera.position;
   const x = point.x - eye.x, y = point.y - eye.y, z = point.z - eye.z;
   const right = x * Math.cos(yaw) + z * Math.sin(yaw);
   const forward = x * Math.sin(yaw) - z * Math.cos(yaw);
+  const up = y * Math.cos(pitch) - forward * Math.sin(pitch);
+  // The pilot view banks about the forward axis after yaw and pitch.
   return {
-    right, front: forward * Math.cos(pitch) + y * Math.sin(pitch),
-    up: y * Math.cos(pitch) - forward * Math.sin(pitch),
+    right: right * Math.cos(roll) + up * Math.sin(roll),
+    front: forward * Math.cos(pitch) + y * Math.sin(pitch),
+    up: up * Math.cos(roll) - right * Math.sin(roll),
   };
 }
 

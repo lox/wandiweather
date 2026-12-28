@@ -1,13 +1,17 @@
 // Boots the valley, ties the page to it and runs the frame loop.
 import { Viewer } from './viewer.js';
 import { Explorer } from './explore.js';
+import { TRIM } from './paraglider.js';
+import { LiftGuide } from './guidance.js';
+import { Soaring } from './soaring.js';
+import { Vario } from './vario.js';
 import { STALE, Weather } from './weather.js';
 import { Timeline } from './timeline.js';
 import { Labels } from './labels.js';
 import { Quality } from './quality.js';
 import { FrameStats, WEATHER_SCENES, WeatherPreview } from './debug.js';
 import { LOW_START, PLACES, SEASONS, START, SUMMITS, TOUR, view } from './places.js';
-import { address, cameraPlace, placeActions } from './saved-place.js';
+import { address, cameraPlace, parseAddress, placeActions } from './saved-place.js';
 import { ValleySound } from './sound.js';
 import { soundPanel } from './sound-panel.js';
 
@@ -26,12 +30,49 @@ const clock = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne'
 
 const canvas = $('view');
 const cover = $('cover');
-const panels = [...document.querySelectorAll('.now, .top > *, .deck > *')];
+const panels = [...document.querySelectorAll('.now, .top > *, .deck > *, #instruments')];
 
 // A dialog that also closes on a click beside it.
 function opens(button, dialog) {
   button.addEventListener('click', () => dialog.showModal());
   dialog.addEventListener('click', (e) => e.target === dialog && dialog.close());
+}
+
+function setupHelp(explorer, touch) {
+  const help = $('help');
+  for (const list of help.querySelectorAll(touch ? '[data-mouse]' : '[data-touch]')) list.hidden = true;
+  const answers = help.querySelectorAll('details');
+  for (const answer of answers) {
+    answer.addEventListener('toggle', () => {
+      if (answer.open) answer.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  const tabs = [...help.querySelectorAll('[role="tab"]')];
+  const select = (tab) => {
+    for (const t of tabs) {
+      const active = t === tab;
+      t.setAttribute('aria-selected', active);
+      t.tabIndex = active ? 0 : -1;
+      const panel = $(t.getAttribute('aria-controls'));
+      panel.hidden = !active;
+      if (active) panel.scrollTop = 0;
+    }
+    tab.focus();
+  };
+  for (const [i, tab] of tabs.entries()) {
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', (e) => {
+      const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (next == null) return;
+      e.preventDefault();
+      select(tabs[(next + tabs.length) % tabs.length]);
+    });
+  }
+  opens($('open-help'), help);
+  $('open-help').addEventListener('click', () => {
+    for (const answer of answers) answer.open = false;
+    select(explorer.pilot ? $('glide-tab') : $('explore-tab'));
+  });
 }
 
 function choices(list, items, choose) {
@@ -66,26 +107,12 @@ function debugPanel(viewer, enabled, onHide) {
     say($('rate'), '– FPS');
     for (const id of ['frame-ms', 'gpu-ms', 'draw-calls', 'window-size', 'render-size']) say($(id), '–');
   };
-  const shadows = $('contact-shadows');
-  const setShadows = (enabled) => {
-    viewer.contactShadows = enabled;
-    press(shadows, enabled);
-    say(shadows, `AO + shadows · ${enabled ? 'On' : 'Off'}`);
-  };
-  setShadows(viewer.contactShadows);
-  shadows.addEventListener('click', () => {
-    setShadows(!viewer.contactShadows);
-    reset(); // never average GPU timings from both sides of the comparison
-  });
   reset();
   document.addEventListener('visibilitychange', reset);
   addEventListener('keydown', (e) => {
     if (e.code !== 'KeyF' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('dialog[open]')) return;
     fps.hidden = !fps.hidden;
-    if (fps.hidden) {
-      setShadows(true);
-      onHide();
-    }
+    if (fps.hidden) onHide();
     reset();
   });
   return (now, dt) => {
@@ -114,10 +141,9 @@ async function boot() {
   addEventListener('pageshow', (e) => e.persisted && location.reload());
 
   // The address holds the view, so a reload or a shared link comes back to it.
-  const [x, north, height, bearing, tilt] = location.hash.slice(1).split(',').map(Number);
-  const linked = [x, north, height, bearing, tilt].every(Number.isFinite);
-  const start = linked ? { x, north, height, bearing, tilt } : START;
-  viewer.camera.position.set(start.x, 0, -start.north); // trees nearest here arrive first
+  const linked = parseAddress(location.hash);
+  const start = linked?.view ?? [START.x, -START.north, START.height, START.bearing, START.tilt];
+  viewer.camera.position.set(start[0], 0, start[1]); // trees nearest here arrive first
 
   let data = null; // the last good answer from /api/valley
   let asked = 0;
@@ -151,31 +177,91 @@ async function boot() {
   labels = new Labels($('labels'), viewer);
   const explorer = new Explorer(viewer, canvas);
   const preview = new WeatherPreview(viewer, explorer);
+  const soaring = new Soaring(explorer);
+  const vario = new Vario();
+  let varioEnabled = false;
   const quality = new Quality(viewer);
-  viewer.stand(start.x, -start.north, start.height, start.bearing, start.tilt);
-  explorer.mode = start.height > 4 ? 'fly' : 'walk';
+  viewer.stand(...start);
+  explorer.mode = linked?.mode ?? 'fly';
 
   const reach = { peak: 14000, village: 12000, place: 2500 };
   for (const p of viewer.places) labels.put(p.n, { name: p.n, detail: p.k === 'peak' ? `${p.z} m` : '', x: p.x, z: -p.y, lift: p.k === 'village' ? 40 : 14, reach: reach[p.k] });
   for (const p of SUMMITS) labels.put(p.n, { name: p.n, detail: `${p.z} m`, x: p.x, z: -p.y, lift: 30, reach: 60000 });
+
+  // Sunny practice borrows the sky, leaving the visitor's time strip intact.
+  const afternoon = '2026-12-27T14:00:00+11:00';
+  const summer = Date.parse(afternoon);
+  const sunny = new Weather({
+    readings: [{ time: afternoon, temp: 24, dewpoint: 13, wind_speed: 5, wind_dir: 'N', rain_rate: 0 }],
+    past: [], hours: [{ time: afternoon, cloud_cover: 22 }], rain_rate: 0,
+  }).at(summer, viewer.sky.ephemeris.sun(summer).altitude);
+  sunny.practice = true;
+  let practice = false;
+  const setPractice = (on) => {
+    if (practice === on) return;
+    practice = on;
+    explorer.guide = on ? new LiftGuide() : null;
+    $('follow-lift').hidden = true;
+    press($('practice'), on);
+    const label = on ? 'Valley weather' : 'Sunny practice';
+    say($('practice').lastElementChild, label);
+    $('practice').title = label;
+    $('practice').setAttribute('aria-label', label);
+    $('practice-time').hidden = !on;
+    $('play').hidden = $('clock').hidden = $('strip').parentElement.hidden = on;
+    $('live').hidden = on || timeline.at == null;
+    $('open-seasons').disabled = on || Boolean(preview.scene);
+    viewer.setSeason(on ? summer : timeline.date(timeline.time));
+    viewer.post.reset = true;
+  };
+  $('practice').addEventListener('click', () => setPractice(!practice));
+  $('follow-lift').addEventListener('click', () => {
+    const { guide } = explorer;
+    if (guide?.source) guide.following = !guide.following;
+    canvas.focus();
+  });
+
+  const guideLift = (p, guide) => {
+    const { source, following, distance, error, circling } = guide;
+    const button = $('follow-lift');
+    button.hidden = !source;
+    press(button, following);
+    say(button, following ? 'Take over' : 'Follow lift');
+    const arrow = $('lift-arrow');
+    arrow.toggleAttribute('hidden', !source);
+    arrow.classList.toggle('circle', circling);
+    arrow.style.transform = circling || !source ? '' : `rotate(${error}rad)`;
+    if (!source) {
+      say($('lift-detail'), 'Sunny practice');
+      say($('lift-action'), explorer.launch ? 'Launching' : 'No thermal in reach');
+      return;
+    }
+    const gain = circling ? Math.round(p.y - guide.entry) : 0;
+    const degrees = Math.round(Math.abs(error) * DEG);
+    const turn = degrees < 4 ? 'Straight ahead' : `${error < 0 ? 'Left' : 'Right'} ${degrees}°`;
+    let action = circling ? (following ? 'Circling' : 'Circle right') : turn;
+    if (!following && Math.abs(p.speed - TRIM) > 2) action = p.speed > TRIM ? 'Ease off speed' : 'Release brakes';
+    say($('lift-action'), action);
+    say($('lift-detail'), gain > 0 ? `+${gain} m gained` : `Thermal · ${Math.round(distance)} m`);
+  };
 
   // The scene at a moment, and the words for it.
   const show = () => {
     if (preview.scene) return preview.state;
     const ms = timeline.time;
     const date = timeline.date(ms);
-    const state = weather.at(ms, viewer.sky.ephemeris.sun(date).altitude);
+    const state = practice ? sunny : weather.at(ms, viewer.sky.ephemeris.sun(date).altitude);
     // The hourly forecast supplies rain but doesn't report thunder.
-    state.storm = timeline.at == null && ms - weather.last < STALE && data?.condition?.base === 'storm';
-    viewer.time = date;
-    viewer.pace = timeline.playing ? 40 : 1;
+    state.storm = !practice && timeline.at == null && ms - weather.last < STALE && data?.condition?.base === 'storm';
+    viewer.time = practice ? summer : date;
+    viewer.pace = !practice && timeline.playing ? 40 : 1;
     viewer.setWeather(state);
     return state;
   };
   // Is there nothing to see from a point but the inside of a cloud?
   const clouded = (p, state) => state.cover > 0.7 && viewer.dem.at(p.x, -p.north) + p.height > state.base - 40;
   const report = (state) => {
-    const live = timeline.at == null;
+    const live = !practice && timeline.at == null;
     const now = live && Date.now() - weather.last < STALE ? data.current : null;
     const { temp, humidity, wind_speed: speed } = now ?? state;
     const from = now ? now.wind_dir : compass(Math.atan2(-state.wind[0], state.wind[1]) * DEG);
@@ -190,27 +276,82 @@ async function boot() {
     if (now) source = `Live from the station, ${ago < 1 ? 'just now' : `${ago} min ago`}`;
     else if ([temp, label, speed].every((v) => v == null)) source = live ? 'No live weather just now, so this is a fair day' : 'No weather on record for this time';
     else if (live) source = `Forecast. The station ${weather.last > 0 ? `went quiet at ${clock.format(weather.last)}` : 'has been quiet all day'}`;
-    if (timeline.shift) source += `, under the Sun of ${season.about.split(',')[0]}`;
+    if (practice) source = 'Sunny practice · 2 pm · Simulated weather';
+    else if (timeline.shift) source += `, under the Sun of ${season.about.split(',')[0]}`;
     say($('source').lastChild, source);
     $('source').classList.toggle('live', Boolean(now) && !timeline.shift);
   };
   const tell = (state) => {
     if (!preview.scene) report(state);
     labels.keepOff = panels.map((panel) => panel.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]);
+    const wing = explorer.glideView?.labelBox();
+    if (wing) labels.keepOff.push(wing);
     const { position } = viewer.camera;
     say($('facing'), `Facing ${compass(viewer.yaw * DEG)}`);
-    say($('height'), explorer.mode === 'walk' ? `${Math.round(position.y - viewer.clearance)} m above sea` : `${Math.round(viewer.clearance)} m up`);
+    const p = explorer.pilot;
+    say($('height'), explorer.mode === 'walk' ? `${Math.round(position.y - viewer.clearance)} m above sea` : `${Math.round(p?.height ?? viewer.clearance)} m up`);
+    if (p) {
+      if (explorer.guide) guideLift(p, explorer.guide);
+      say($('airspeed'), `${Math.round(p.speed * 3.6)} km/h`);
+      say($('climb'), `${p.climb > 0 ? '+' : ''}${p.climb.toFixed(1)} m/s`);
+      $('climb').classList.toggle('rising', p.climb > 0);
+      const [east, south] = state.wind;
+      const speed = Math.round(state.speed * 3.6);
+      const flow = Math.atan2(east, -south);
+      $('wind-arrow').style.display = speed ? '' : 'none';
+      $('wind-arrow').style.transform = `rotate(${flow - p.heading}rad)`;
+      say($('wind-speed'), speed ? `${speed} km/h` : 'Calm');
+      $('wind').title = speed ? `Wind blowing towards ${compass(flow * DEG)}` : 'Calm';
+    }
     $('dial').lastElementChild.setAttribute('transform', `rotate(${(-viewer.yaw * DEG).toFixed(1)} 17 17)`);
   };
 
   // Getting about.
-  const modes = () => ['walk', 'fly'].forEach((m) => press($(m), explorer.mode === m));
+  const controls = canvas.getAttribute('aria-label');
+  const modes = () => {
+    const gliding = explorer.mode === 'glide';
+    for (const m of ['walk', 'fly', 'glide']) press($(m), explorer.mode === m);
+    $('instruments').hidden = $('practice').hidden = !gliding;
+    canvas.setAttribute('aria-label', gliding ? 'Gliding. Drag or use A and D to bank, W to speed up and S to brake. V switches views. M toggles valley sounds. Esc returns to Fly.' : controls);
+    if (!gliding) {
+      setPractice(false);
+      vario.silence();
+    }
+  };
   modes();
   explorer.addEventListener('mode', modes);
   $('walk').addEventListener('click', () => explorer.mode !== 'walk' && explorer.land());
   $('fly').addEventListener('click', () => explorer.mode !== 'fly' && explorer.takeOff());
+  $('glide').addEventListener('click', () => {
+    explorer.startGlide();
+    canvas.focus();
+  });
+  $('camera').addEventListener('click', () => {
+    explorer.switchView();
+    press($('camera'), explorer.glideView.firstPerson);
+    canvas.focus();
+  });
+  addEventListener('keydown', (e) => {
+    if (!explorer.pilot || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('dialog[open]')) return;
+    if (e.code === 'KeyV') $('camera').click();
+    if (e.code === 'Escape') explorer.takeOff();
+  });
+  $('sound').addEventListener('click', async () => {
+    try {
+      if (!varioEnabled) await vario.enable();
+      else vario.silence();
+      varioEnabled = !varioEnabled;
+      press($('sound'), varioEnabled);
+    } catch (error) {
+      console.warn('Audio variometer unavailable', error);
+      $('sound').title = 'Audio unavailable in this browser';
+      $('sound').disabled = true;
+    }
+  });
+  addEventListener('blur', () => vario.silence());
   $('tour').addEventListener('click', () => {
     if (explorer.stops) return explorer.leave();
+    if (explorer.pilot) explorer.takeOff();
     const state = show();
     explorer.tour(TOUR.filter((p) => !clouded(p, state)).map(view));
     press($('tour'), true);
@@ -226,10 +367,11 @@ async function boot() {
   });
 
   // Places, seasons, names, help and detail.
-  let arrival = linked ? { view: [x, -north, height, bearing, tilt], mode: explorer.mode } : null;
-  const current = () => cameraPlace(viewer, explorer.mode, arrival);
+  let arrival = linked;
+  // Reopen a saved airborne view hovering, with no controls held.
+  const current = () => cameraPlace(viewer, explorer.pilot ? 'fly' : explorer.mode, arrival);
   const remember = (place) => {
-    if (preview.scene) return; // keep the return view in the address
+    if (preview.scene) return;
     const hash = address(place);
     if (hash !== location.hash) history.replaceState(null, '', hash);
   };
@@ -242,7 +384,7 @@ async function boot() {
   opens($('open-places'), $('places'));
   choices($('place-list'), PLACES, (p) => {
     explorer.leave();
-    explorer.glide(view(p));
+    explorer.goTo(view(p));
     canvas.focus();
   });
   let season = SEASONS[0];
@@ -257,9 +399,7 @@ async function boot() {
     labels.shown = !labels.shown;
     press($('names'), labels.shown);
   });
-  $('keys-touch').hidden = !touch;
-  $('keys-mouse').hidden = touch;
-  opens($('open-help'), $('help'));
+  setupHelp(explorer, touch);
   const tiers = [...$('detail-choice').children];
   const detail = () => tiers.forEach((b) => press(b, b.dataset.tier === quality.choice));
   tiers.forEach((b) => b.addEventListener('click', () => {
@@ -305,6 +445,7 @@ async function boot() {
     canvas.focus();
   };
   const startPreview = (scene) => {
+    if (explorer.pilot) explorer.takeOff();
     preview.start(scene);
     testing(true);
     effect();
@@ -330,18 +471,32 @@ async function boot() {
   const draw = debugPanel(viewer, params.has('debug'), exitPreview);
   const requested = WEATHER_SCENES.find((scene) => scene.id === params.get('debug'));
   if (requested) startPreview(requested);
+  else if (params.has('paraglide')) {
+    // One-shot compatibility with links to the original simulator.
+    const url = new URL(location.href);
+    url.searchParams.delete('paraglide');
+    history.replaceState(null, '', url);
+    explorer.startGlide();
+    if (params.get('paraglide') === 'practice') setPractice(true);
+  }
   let last = performance.now();
   let told = 0;
   const loop = (now) => {
     requestAnimationFrame(loop);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!preview.scene) timeline.tick(dt);
-    explorer.update(dt);
+    if (!preview.scene && !practice) timeline.tick(dt);
     const state = show();
+    const paused = explorer.pilot && (document.hidden || document.querySelector('dialog[open]'));
+    const sun = viewer.sky.ephemeris.sun(viewer.time);
+    viewer.thermals.update(dt, state, sun.dir, viewer.air, viewer.time);
+    const air = { ...state, thermals: viewer.thermals };
+    if (!paused) explorer.update(dt, air);
+    if (varioEnabled && explorer.pilot && !paused && document.hasFocus()) vario.update(explorer.pilot.climb);
+    soaring.update(dt, air, viewer.time);
     draw(now, dt);
     sound.update(now, state);
-    labels.update(!preview.scene);
+    labels.update(!preview.scene && !practice);
     quality.watch(dt);
     if (now - told < 100) return;
     told = now;

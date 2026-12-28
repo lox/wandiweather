@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>The valley, live · WandiWeather</title>
-<meta name="description" content="Walk and fly through the Wandiligong valley in 3D, under the weather it is having right now.">
+<meta name="description" content="Walk, fly and glide through the Wandiligong valley in 3D, under the weather it is having right now.">
 <meta name="theme-color" content="#0c1218">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:title" content="The Wandiligong valley, live">
-<meta property="og:description" content="Walk and fly through the valley in 3D, under the weather it is having right now.">
+<meta property="og:description" content="Walk, fly and glide through the valley in 3D, under the weather it is having right now.">
 <meta property="og:image" content="https://wandiweather.com/og-image">
 <meta name="twitter:card" content="summary_large_image">
 <script>
@@ -39,6 +39,7 @@
   --soft: rgb(255 255 255 / 0.74);
   --edge: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
   --live: #6ee7a0;
+  --thermal: #ffac61;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; overflow: hidden; background: #0c1218; overscroll-behavior: none; }
@@ -89,8 +90,7 @@ button { background: none; border: 0; cursor: pointer; }
 #fps :nth-child(even) { text-align: right; }
 #fps span:nth-child(odd) { color: var(--soft); }
 #fps strong { font-size: 0.82rem; }
-#fps button { grid-column: 1 / -1; pointer-events: auto; margin-top: 4px; height: 32px; padding: 0 6px; font-size: 0.75rem; }
-#fps button:not([aria-pressed="true"]) { background: rgb(255 255 255 / 0.16); }
+#fps button { grid-column: 1 / -1; pointer-events: auto; margin-top: 4px; height: 32px; padding: 0 6px; font-size: 0.75rem; background: rgb(255 255 255 / 0.16); }
 #fps button:hover { box-shadow: inset 0 0 0 1px var(--line); }
 #weather-controls { justify-self: center; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; padding: 5px; }
 #weather-controls .button { padding: 0 12px; height: 36px; }
@@ -109,7 +109,7 @@ button { background: none; border: 0; cursor: pointer; }
 .source i { width: 7px; height: 7px; border-radius: 50%; background: rgb(255 255 255 / 0.6); flex: none; }
 .source.live i { background: var(--live); box-shadow: 0 0 0 3px rgb(110 231 160 / 0.28); }
 
-.deck { inset: auto var(--edge) max(14px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr minmax(0, 660px) 1fr; align-items: end; gap: 14px; }
+.deck { inset: auto var(--edge) max(14px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 660px) minmax(max-content, 1fr); align-items: end; gap: 14px; }
 .modes { justify-self: start; display: inline-flex; padding: 4px; border-radius: 999px; }
 .modes button { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 15px; border-radius: 999px; font-size: 0.86rem; font-weight: 600; color: var(--soft); }
 .modes svg { width: 17px; height: 17px; }
@@ -145,6 +145,38 @@ button { background: none; border: 0; cursor: pointer; }
 .stick { position: fixed; z-index: 2; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; background: rgb(255 255 255 / 0.1); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.35); pointer-events: none; }
 .stick i { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px; border-radius: 50%; background: rgb(255 255 255 / 0.5); }
 
+/* Glide instruments sit just above the movement switch. */
+.movement { display: grid; justify-items: start; gap: 9px; justify-self: start; }
+.modes button { white-space: nowrap; }
+#instruments { display: flex; align-items: center; padding: 4px 5px 4px 14px; gap: 6px; border-radius: 24px; }
+.gauge { font-size: 0.79rem; font-weight: 600; white-space: nowrap; min-width: 60px; }
+.gauge small { display: block; font-weight: 500; color: var(--soft); font-size: 0.71rem; }
+#climb.rising { color: var(--live); }
+#wind { min-width: 62px; }
+#wind-arrow { vertical-align: middle; width: 14px; height: 14px; margin-right: 3px; }
+#sound[aria-pressed="true"] .mute, #sound[aria-pressed="false"] .waves { display: none; }
+#practice { background: rgb(255 255 255 / 0.13); gap: 5px; padding: 0 10px; }
+#practice[aria-pressed="true"] { background: rgb(255 255 255 / 0.92); }
+#timeline { container-type: inline-size; }
+#practice-time { flex: 1; display: flex; gap: 9px; align-items: center; line-height: 1.2; }
+#lift-arrow { flex: none; width: 24px; height: 24px; color: var(--thermal); }
+#lift-arrow.circle { color: var(--live); }
+#lift-arrow.circle .straight, #lift-arrow:not(.circle) .turn, #practice .exit { display: none; }
+#lift-detail, #lift-action { display: block; }
+#lift-detail { color: var(--soft); font-size: 0.72rem; }
+#lift-action { font-size: 0.88rem; font-weight: 600; }
+#follow-lift { padding: 0 12px; background: var(--thermal); color: #351a07; }
+#follow-lift[aria-pressed="true"] { color: white; background: rgb(255 255 255 / 0.16); box-shadow: inset 0 0 0 1px var(--thermal); }
+@container (max-width: 360px) {
+  #practice[aria-pressed="true"] :is(svg, span:last-child) { display: none; }
+  #practice[aria-pressed="true"] .exit { display: inline; }
+  #practice-time { gap: 5px; }
+  #lift-arrow { width: 19px; height: 19px; }
+  #lift-action, #follow-lift { font-size: 0.78rem; }
+  #follow-lift { padding: 0 9px; }
+}
+.where { white-space: nowrap; }
+
 dialog { position: fixed; margin: auto; border: 0; color: #fff; border-radius: 22px; padding: 20px; width: min(440px, calc(100vw - 28px)); max-height: min(660px, calc(100dvh - 40px)); overflow: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.3) transparent; background: rgb(14 21 28 / 0.86); -webkit-user-select: text; user-select: text; }
 dialog::backdrop { background: rgb(4 8 12 / 0.35); }
 dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
@@ -158,17 +190,85 @@ dialog a { color: #a8d5ff; }
 .places button { display: block; width: 100%; text-align: left; padding: 9px 10px; border-radius: 12px; font-size: 0.95rem; font-weight: 600; }
 .places small { display: block; font-size: 0.8rem; font-weight: 400; color: var(--soft); }
 @media (hover: hover) { .places button:hover { background: rgb(255 255 255 / 0.1); } }
-.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: baseline; }
-.keys dt { font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
-.keys dd { font-size: 0.88rem; color: rgb(255 255 255 / 0.82); }
-.choice { display: flex; flex-wrap: wrap; gap: 6px; }
-.choice .button { height: 34px; background: rgb(255 255 255 / 0.1); }
-.choice .button[aria-pressed="true"] { background: rgb(255 255 255 / 0.92); }
+/* Keep the guide and graphics setting within reach as longer answers scroll. */
+#help {
+  --inset: clamp(16px, 5vw, 24px);
+  width: min(448px, calc(100vw - 24px)); padding: 0; overflow: hidden;
+  height: 35.75rem; max-height: calc(100dvh - 24px); background: rgb(16 25 33 / 0.89);
+}
+#help[open] { display: flex; flex-direction: column; }
+#help header { margin: 0; padding: 14px calc(var(--inset) - 8px) 4px var(--inset); }
+#help h2 { font-size: 1.2rem; }
+#help header button { color: var(--soft); }
+#help [role="tablist"] {
+  display: flex; flex: none; gap: 26px; border-bottom: 1px solid var(--line); padding: 0 var(--inset);
+}
+#help [role="tab"] {
+  min-height: 44px; margin: 0 -6px -1px; padding: 0 6px; border-bottom: 2px solid transparent;
+  color: var(--soft); font-size: 0.88rem; font-weight: 600;
+}
+#help [role="tab"][aria-selected="true"] { color: white; border-bottom-color: currentColor; }
+#help [role="tab"]:focus-visible { outline-offset: -4px; }
+#help [role="tabpanel"] {
+  flex: 1; padding: 16px var(--inset); overflow: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scroll-padding-block: 12px;
+}
+#help [role="tabpanel"]:focus-visible { outline-offset: -3px; }
+#help p { line-height: 1.45; }
+#help h3 { margin: 12px 0 3px; }
+#help h3:first-child { margin-top: 0; }
+.keys { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; font-size: 0.9rem; }
+.keys dt, .keys dd { min-height: 26px; display: flex; align-items: center; }
+.keys dd { justify-content: flex-end; gap: 4px; color: var(--soft); text-align: right; font-size: 0.84rem; font-weight: 500; }
+.keys kbd {
+  display: inline-grid; place-items: center; height: 26px; min-width: 26px; padding: 0 6px;
+  border: 1px solid rgb(255 255 255 / 0.14); border-radius: 6px; background: rgb(255 255 255 / 0.08);
+  color: white; font-family: inherit; font-size: 0.78rem; font-weight: 600;
+}
+#help .hint { margin: 14px 0 0; color: var(--soft); font-size: 0.84rem; }
+#help .lift-tip { display: flex; align-items: center; gap: 12px; }
+.lift-tip svg { flex: none; width: 24px; color: var(--thermal); }
+#help details { border-top: 1px solid var(--line); }
+#help details:first-of-type { margin-top: 16px; }
+#help summary {
+  display: flex; justify-content: space-between; align-items: center; min-height: 44px;
+  font-size: 0.88rem; font-weight: 600; list-style: none; cursor: pointer;
+}
+#help summary::-webkit-details-marker { display: none; }
+#help summary::after {
+  content: ''; width: 7px; height: 7px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0;
+  margin: -3px 4px 0 12px; transform: rotate(45deg);
+}
+#help details[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
+#help details p:last-child { padding-bottom: 12px; }
+#help details:last-child { margin-bottom: -8px; }
+#help footer { padding: 16px var(--inset) 20px; border-top: 1px solid var(--line); }
+#help footer h3 { margin-bottom: 9px; }
+#detail-choice { display: flex; background: rgb(255 255 255 / 0.08); padding: 3px; border-radius: 999px; }
+#detail-choice .button { flex: 1 0 auto; padding: 0 6px; min-width: 0; height: 36px; color: var(--soft); }
+#detail-choice .button[aria-pressed="true"] { color: #0c1218; }
+@media (max-width: 370px) {
+  #help [role="tablist"] { gap: 20px; }
+  #help [role="tabpanel"] { padding-block: 12px; }
+  #help .keys { row-gap: 6px; }
+  #help p { font-size: 0.84rem; }
+  #help .hint, #help details:first-of-type { margin-top: 10px; }
+  #help footer { padding-block: 12px; }
+  #detail-choice .button { font-size: 0.78rem; padding: 0 4px; }
+}
+@media (max-height: 480px) {
+  #help header { padding-block: 3px 0; }
+  #help [role="tab"] { min-height: 36px; }
+  #help footer { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding-block: 8px; }
+  #help footer h3 { margin: 0; font-size: 0.78rem; }
+  #detail-choice { flex: 1 0 225px; }
+}
 #secret-place { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
 #secret-place h3 { margin: 0; font-size: 0.95rem; }
 #secret-place p { font-size: 0.8rem; color: var(--soft); }
 #secret-place .button { padding: 0 12px; height: 40px; }
 #visit-place.button, #visit-place[hidden] + #save-place { background: rgb(255 255 255 / 0.92); color: #0c1218; }
+.credits { margin-top: 12px; }
 .credits li { margin: 0 0 4px 16px; font-size: 0.82rem; }
 
 #sound-dialog { background: rgb(14 21 28 / 0.78); }
@@ -216,18 +316,72 @@ dialog a { color: #a8d5ff; }
   .top, .top nav { gap: clamp(2px, (100vw - 2 * var(--edge) - 280px) / 6, 8px); }
   .top > .button, .top nav .button { padding: 0; width: 40px; }
 }
+@media (max-width: 540px), (max-height: 520px) and (max-width: 820px) {
+  #timeline:has(#practice:not([hidden])) #clock { white-space: normal; font-size: 0.82rem; line-height: 1.1; }
+  .time:has(#live:not([hidden])) #practice:not([aria-pressed="true"]) { width: 32px; padding: 0; }
+  .time:has(#live:not([hidden])) #practice:not([aria-pressed="true"]) span { display: none; }
+  .time:has(#live:not([hidden])) #practice:not([aria-pressed="true"]) svg { display: inline; }
+}
+@media (max-width: 495px) {
+  .modes button { padding: 0 9px; gap: 4px; }
+  .movement { position: relative; }
+  #instruments { position: absolute; bottom: calc(100% + 8px); }
+  .deck:has(#instruments:not([hidden])) #sound-invite { bottom: calc(100% + 68px); }
+  .where { padding: 5px 8px; gap: 5px; font-size: 0.75rem; }
+  .time .row { gap: 5px; }
+  .time .button { padding: 0 8px; }
+  #timeline:has(#practice:not([hidden])) #clock span { display: none; }
+}
+@media (max-width: 420px) {
+  .where .dial { display: none; }
+  .modes button { padding: 0 7px; }
+}
+@media (max-width: 370px) {
+  .modes button { font-size: 0.8rem; padding: 0 6px; gap: 3px; }
+  .modes svg { width: 15px; }
+  #practice svg { display: none; }
+  .gauge { font-size: 0.75rem; min-width: 57px; }
+  .deck { gap: 6px; }
+  #instruments { gap: 3px; padding-left: 8px; }
+  .top nav { gap: 4px; }
+  .top nav .button, .top > .button { min-width: 34px; width: 34px; padding: 0; }
+}
 @media (max-width: 480px) { .temp { font-size: 3.7rem; } .detail { font-size: 0.84rem; } }
 @media (max-width: 380px) {
   #weather-controls .button { padding: 0 8px; font-size: 0.78rem; }
   #sound-dialog { padding: 14px; }
 }
-@media (max-height: 520px) {
+@media (max-width: 540px) and (max-height: 690px), (max-height: 400px) {
+  body:has(#glide[aria-pressed="true"]) .now { top: calc(max(12px, env(safe-area-inset-top)) + 50px); }
+  body:has(#glide[aria-pressed="true"]) .now .temp { display: inline; font-size: 1.8rem; }
+  body:has(#glide[aria-pressed="true"]) .now .cond { display: inline; font-size: 0.94rem; }
+  body:has(#glide[aria-pressed="true"]) .now .source { margin-top: 1px; font-size: 0.74rem; }
+}
+@media (max-height: 520px) and (min-width: 496px) {
   #fps { top: calc(100% + 6px); gap: 0 6px; }
   #fps button { height: 28px; }
   .temp { font-size: 2.9rem; } .detail, .source { font-size: 0.76rem; }
   .deck { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .modes button { padding: 0 8px; }
+  .time .row { gap: 4px; }
+  #instruments { gap: 3px; padding-left: 8px; }
+  .time:has(#practice:not([hidden])) #clock span { display: none; }
+  .where .dial { display: none; }
   .deck .time { grid-column: auto; order: 0; }
   .strip { height: 24px; } .strip input { height: 32px; }
+}
+@media (max-height: 520px) and (max-width: 760px) {
+  #practice, .time #live { font-size: 0.75rem; padding: 0 6px; }
+  #practice svg { display: none; }
+  .where { padding: 6px 8px; font-size: 0.76rem; }
+  .time { padding-inline: 6px; }
+  .time .row { flex-wrap: wrap; }
+  .time #practice-time { font-size: 0.75rem; }
+  .deck { gap: 6px; }
+}
+@media (max-height: 520px) and (min-width: 496px) and (max-width: 620px) {
+  .deck { grid-template-columns: auto minmax(0, 1fr); }
+  .deck .where { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -249,7 +403,7 @@ dialog a { color: #a8d5ff; }
         <path d="M2 9h4l6-5v16l-6-5H2z"/><path class="muted" d="m16 9 6 6m0-6-6 6"/><path class="waves" d="M16 8q4 4 0 8m3-11q7 7 0 14"/>
       </svg>
     </button>
-    <button class="button round glass" id="open-help" aria-label="How to get about, and where the data comes from"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9a3 3 0 1 1 4.200 2.800c-.8.4-1.200 1-1.200 1.900v.6"/><path d="M12 18v.01"/></svg></button>
+    <button class="button round glass" id="open-help" aria-label="Help and settings" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9a3 3 0 1 1 4.200 2.800c-.8.4-1.200 1-1.200 1.900v.6"/><path d="M12 18v.01"/></svg></button>
   </nav>
   <div class="glass" id="fps" hidden>
     <strong id="rate">– FPS</strong><strong id="frame-ms">–</strong>
@@ -257,7 +411,6 @@ dialog a { color: #a8d5ff; }
     <span>Draw calls</span><span id="draw-calls">–</span>
     <span>Window</span><span id="window-size">–</span>
     <span>Render</span><span id="render-size">–</span>
-    <button class="button" id="contact-shadows" aria-label="AO + shadows" aria-pressed="true" title="Ambient occlusion and contact shadows"></button>
     <button class="button" id="open-weather" aria-haspopup="dialog">Test weather</button>
   </div>
 </div>
@@ -276,15 +429,38 @@ dialog a { color: #a8d5ff; }
     </svg>
     Sound on
   </button>
-  <div class="modes glass" role="group" aria-label="How to move">
-    <button id="walk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4.200" r="1.700" fill="currentColor" stroke="none"/><path d="M12.500 8.500L11 14l3 3 1 4.500M11 14l-1.500 3.500L7 21M12.500 8.500L9 10l-1.500 3M12.500 8.500l2.500 3 3 .8"/></svg>Walk</button>
-    <button id="fly" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8c4-3 7 0 9 4 2-4 5-7 9-4"/><path d="M9.500 17l2.500-5 2.500 5"/></svg>Fly</button>
+  <div class="movement">
+    <div class="glass" id="instruments" role="group" aria-label="Glide instruments" hidden>
+      <div class="gauge"><small>Airspeed</small><span id="airspeed"></span></div>
+      <div class="gauge"><small>Climb</small><span id="climb"></span></div>
+      <div class="gauge" id="wind"><small>Wind</small><svg id="wind-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1 14 15 8 12 2 15Z"/></svg><span id="wind-speed"></span></div>
+      <button class="button round" id="sound" aria-label="Audio variometer" title="Audio variometer" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="2"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="mute" d="m16 10 5 5m0-5-5 5"/><path class="waves" d="M16 8q4 4 0 8m3-11q7 7 0 14"/></svg>
+      </button>
+      <button class="button round" id="camera" aria-label="Pilot view" title="Pilot view (V)" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"><path d="M3 7h4l2-3h6l2 3h4q1 0 1 1v11q0 1-1 1H3q-1 0-1-1V8q0-1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>
+      </button>
+    </div>
+    <div class="modes glass" role="group" aria-label="How to move">
+      <button id="walk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4.200" r="1.700" fill="currentColor" stroke="none"/><path d="M12.500 8.500L11 14l3 3 1 4.500M11 14l-1.500 3.500L7 21M12.500 8.500L9 10l-1.500 3M12.500 8.500l2.500 3 3 .8"/></svg>Walk</button>
+      <button id="fly" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8c4-3 7 0 9 4 2-4 5-7 9-4"/><path d="M9.500 17l2.500-5 2.500 5"/></svg>Fly</button>
+      <button id="glide" aria-pressed="false" title="Glide from here"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 11C2 0 22 0 22 11Q12 4 2 11ZM3 11l7 5m11-5-7 5M9 17l3 1 3-1m-3 1v3l2 1"/><circle cx="12" cy="14.5" r="1" fill="currentColor"/></svg>Glide</button>
+    </div>
   </div>
   <div class="time glass" id="timeline">
     <div class="row">
       <button class="button round" id="play" aria-pressed="false" aria-label="Play the day"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.500v13l11-6.500z"/></svg></button>
       <output id="clock"></output>
       <button class="button" id="live" hidden>Back to now</button>
+      <div id="practice-time" hidden>
+        <svg id="lift-arrow" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path class="straight" d="M12 2 21 22 12 17 3 22Z" fill="currentColor"/>
+          <path class="turn" d="M20 11a8 8 0 1 1-2-4l2 2m0-6v6h-6" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div><small id="lift-detail">Sunny practice</small><strong id="lift-action"></strong></div>
+      </div>
+      <button class="button" id="follow-lift" aria-pressed="false" title="Steer to rising air and circle. Steer manually to take over." hidden>Follow lift</button>
+      <button class="button" id="practice" aria-label="Sunny practice" title="Sunny practice" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><span class="exit">Exit</span><span>Sunny practice</span></button>
     </div>
     <div class="strip"><canvas id="strip"></canvas><input type="range" id="when" aria-label="Time" step="300000"></div>
   </div>
@@ -343,42 +519,102 @@ dialog a { color: #a8d5ff; }
 </dialog>
 
 <dialog id="help" class="glass" aria-labelledby="help-title">
-  <header><h2 id="help-title">Getting about</h2><form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
-  <dl class="keys" id="keys-mouse">
-    <dt>Drag</dt><dd>Look around</dd>
-    <dt>W A S D</dt><dd>Move. Hold Shift to go faster</dd>
-    <dt>E and C</dt><dd>Up and down. Go up from the ground to take off</dd>
-    <dt>Scroll</dt><dd>Move ahead or back</dd>
-    <dt>Double-click</dt><dd>Go to that spot</dd>
-    <dt>M</dt><dd>Toggle sound while the 3D view has focus. Use the speaker button to adjust levels.</dd>
-    <dt>F</dt><dd>Show performance stats, compare contact shadows and test weather. Press again to restore normal lighting and exit.</dd>
-  </dl>
-  <dl class="keys" id="keys-touch" hidden>
-    <dt>Left thumb</dt><dd>Move</dd>
-    <dt>Drag elsewhere</dt><dd>Look around</dd>
-    <dt>Pinch</dt><dd>Move ahead or back</dd>
-    <dt>Double-tap</dt><dd>Go to that spot</dd>
-    <dt>Speaker</dt><dd>Turn valley sounds on or off and adjust levels</dd>
-  </dl>
-  <h3>Detail</h3>
-  <div class="choice" id="detail-choice" role="group" aria-label="Detail">
-    <button class="button" data-tier="auto">Auto</button><button class="button" data-tier="0">Low</button><button class="button" data-tier="1">Medium</button><button class="button" data-tier="2">High</button><button class="button" data-tier="3">Full</button>
+  <header><h2 id="help-title">Help &amp; settings</h2><form method="dialog"><button class="button round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
+  <div role="tablist" aria-label="Valley guide">
+    <button role="tab" id="explore-tab" aria-controls="explore-help" aria-selected="true">Walk &amp; Fly</button>
+    <button role="tab" id="glide-tab" aria-controls="glide-help" aria-selected="false" tabindex="-1">Glide</button>
+    <button role="tab" id="about-tab" aria-controls="about-help" aria-selected="false" tabindex="-1">About</button>
   </div>
-  <h3>What is real</h3>
-  <p>The land, creeks, roads, building outlines and ground colour come from surveys, maps and satellites. The Sun, Moon and stars are where they are at that moment. About 660,000 trees stand where satellite photos from 2016 and 2019 show a crown. The rest fill the same forest between them.</p>
-  <p>Temperature, wind, rain and daylight come from the stations in the valley. How much of the Sun gets through tells the picture how cloudy it is. Ahead of now, and at night, cloud comes from the forecast.</p>
-  <p>Roof colours, cladding, fences, grass, undergrowth, fallen wood and individual clouds are typical of the valley, not surveyed. The model is not for navigation.</p>
-  <h3>Data and thanks</h3>
-  <ul class="credits">
-    <li>Elevation, creeks, plantations, vegetation classes and property lines: <a href="https://www.land.vic.gov.au/maps-and-spatial">Vicmap</a>, State of Victoria (DEECA), CC BY 4.0</li>
-    <li>Canopy height: <a href="https://registry.opendata.aws/dataforgood-fb-forestsv2/">Meta and World Resources Institute</a>, CC BY 4.0, from imagery © Vantor</li>
-    <li>Ground colour: contains modified Copernicus Sentinel data 2024–2026</li>
-    <li>Roads, bridges, dams, places and building outlines: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and <a href="https://overturemaps.org">Overture Maps</a>, ODbL</li>
-    <li>Ranges over the border: NASA SRTM and © Commonwealth of Australia (Geoscience Australia) 2017, from <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a></li>
-    <li>Moon and Milky Way: NASA. Stars: Yale Bright Star Catalogue</li>
-    <li>Ground and bark textures: <a href="https://polyhaven.com">Poly Haven</a>, CC0</li>
-    <li>Forecast: ECMWF by <a href="https://open-meteo.com">Open-Meteo</a>, CC BY 4.0</li>
-  </ul>
+
+  <section role="tabpanel" id="explore-help" aria-labelledby="explore-tab" tabindex="0">
+    <dl class="keys" data-mouse>
+      <dt>Move</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd>
+      <dt>Look around</dt><dd>Drag</dd>
+      <dt>Move faster</dt><dd>Hold <kbd>Shift</kbd></dd>
+      <dt>Fly up or down</dt><dd><kbd>E</kbd><kbd>C</kbd></dd>
+      <dt>Move forward or back</dt><dd>Scroll</dd>
+      <dt>Go to a spot</dt><dd>Double-click</dd>
+      <dt>Valley sounds</dt><dd><kbd>M</kbd> in the 3D view</dd>
+      <dt>Stats &amp; weather tests</dt><dd><kbd>F</kbd></dd>
+    </dl>
+    <dl class="keys" data-touch>
+      <dt>Move</dt><dd>Drag at lower left</dd>
+      <dt>Look around</dt><dd>Drag elsewhere</dd>
+      <dt>Move forward or back</dt><dd>Pinch</dd>
+      <dt>Go to a spot</dt><dd>Double-tap</dd>
+      <dt>Take off</dt><dd>Tap Fly</dd>
+      <dt>Land</dt><dd>Tap Walk</dd>
+      <dt>Valley sounds</dt><dd>Tap the top speaker</dd>
+    </dl>
+    <p class="hint">Choose Glide to open a wing anywhere. Touch down to walk or choose Fly to hover.</p>
+  </section>
+
+  <section role="tabpanel" id="glide-help" aria-labelledby="glide-tab" tabindex="0" hidden>
+    <dl class="keys" data-mouse>
+      <dt>Steer</dt><dd>Drag sideways or <kbd>A</kbd><kbd>D</kbd></dd>
+      <dt>Speed up</dt><dd>Drag up or <kbd>W</kbd></dd>
+      <dt>Brake</dt><dd>Drag down or <kbd>S</kbd></dd>
+      <dt>Switch view</dt><dd><kbd>V</kbd></dd>
+      <dt>Valley sounds</dt><dd><kbd>M</kbd> in the 3D view</dd>
+      <dt>Hover</dt><dd><kbd>Esc</kbd></dd>
+    </dl>
+    <dl class="keys" data-touch>
+      <dt>Steer</dt><dd>Drag sideways</dd>
+      <dt>Speed up</dt><dd>Drag up</dd>
+      <dt>Brake</dt><dd>Drag down</dd>
+      <dt>Switch view</dt><dd>Tap the camera</dd>
+      <dt>Valley sounds</dt><dd>Tap the top speaker</dd>
+      <dt>Hover</dt><dd>Tap Fly</dd>
+    </dl>
+    <p class="hint lift-tip">
+      <svg viewBox="0 0 24 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 29c15-5 16-9 5-11S1 12 15 8M5 22c-4-3 0-5 8-7s11-7 3-9L9 4"/></svg>
+      Aim for the centre of an orange spiral. Circle when Climb turns green.
+    </p>
+    <details name="glide-tips">
+      <summary>Wind and lift</summary>
+      <p>Thermals drift downwind as you climb, in the direction of the white arrow. Low amber wisps mark ridge lift.</p>
+      <p>Tap the speaker beside the wind gauge to hear lift. Faster, higher beeps mean a stronger climb. A low tone warns of a steep descent.</p>
+    </details>
+    <details name="glide-tips">
+      <summary>Sunny practice</summary>
+      <p>Practise in light wind and afternoon sun. Follow the orange arrow, release the brakes and speed bar, then circle when prompted.</p>
+      <p>Choose <strong>Follow lift</strong> to watch the wing find a thermal and circle. Steer, brake or choose <strong>Take over</strong> to fly it yourself. Choose Valley weather to return to the time strip.</p>
+    </details>
+  </section>
+
+  <section role="tabpanel" id="about-help" aria-labelledby="about-tab" tabindex="0" hidden>
+    <h3>Landscape</h3>
+    <p>Surveys and maps trace the terrain, creeks and buildings. Satellite photos locate about 660,000 trees.</p>
+    <h3>Weather and sky</h3>
+    <p>Valley stations measure temperature, wind and rain. Daylight readings and forecasts give us cloud cover.</p>
+    <h3>Simulation</h3>
+    <p>Lift and wind aloft are simulated. Don’t use the model for navigation or flight planning.</p>
+    <details>
+      <summary>Data and thanks</summary>
+      <p>The Sun, Moon and stars follow the selected time. Satellite images from 2016 and 2019 show individual tree crowns. The model fills in the forest between them and estimates roof finishes, fences, undergrowth and individual clouds.</p>
+      <ul class="credits">
+        <li>Elevation, creeks, plantations, vegetation classes and property lines: <a href="https://www.land.vic.gov.au/maps-and-spatial">Vicmap</a>, State of Victoria (DEECA), CC BY 4.0</li>
+        <li>Canopy height: <a href="https://registry.opendata.aws/dataforgood-fb-forestsv2/">Meta and World Resources Institute</a>, CC BY 4.0, from imagery © Vantor</li>
+        <li>Ground colour: contains modified Copernicus Sentinel data 2024–2026</li>
+        <li>Roads, bridges, dams, places and building outlines: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and <a href="https://overturemaps.org">Overture Maps</a>, ODbL</li>
+        <li>Ranges over the border: NASA SRTM and © Commonwealth of Australia (Geoscience Australia) 2017, from <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a></li>
+        <li>Moon and Milky Way: NASA. Stars: Yale Bright Star Catalogue</li>
+        <li>Ground and bark textures: <a href="https://polyhaven.com">Poly Haven</a>, CC0</li>
+        <li>Forecast: ECMWF by <a href="https://open-meteo.com">Open-Meteo</a>, CC BY 4.0</li>
+      </ul>
+    </details>
+  </section>
+
+  <footer>
+    <h3 id="detail-title">Graphics detail</h3>
+    <div id="detail-choice" role="group" aria-labelledby="detail-title">
+      <button class="button" data-tier="auto">Auto</button>
+      <button class="button" data-tier="0">Low</button>
+      <button class="button" data-tier="1">Medium</button>
+      <button class="button" data-tier="2">High</button>
+      <button class="button" data-tier="3">Full</button>
+    </div>
+  </footer>
 </dialog>
 
 <div id="cover">

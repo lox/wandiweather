@@ -4,6 +4,7 @@ import { Air } from '../../internal/valley/web/js/air.js';
 import { frame } from '../../internal/valley/web/js/frame.js';
 import { THREE, vec3 } from '../../internal/valley/web/js/gpu.js';
 import { noClouds } from '../../internal/valley/web/js/shadows.js';
+import { Thermals } from '../../internal/valley/web/js/thermals.js';
 import { Viewer } from '../../internal/valley/web/js/viewer.js';
 import { Weather } from '../../internal/valley/web/js/weather.js';
 
@@ -12,6 +13,15 @@ function weather({ dewpoint = 11.5, wind_speed = 1, rain_rate = 0, altitude = 6 
   const readings = [{ time, temp: 12, dewpoint, wind_speed, wind_dir: 'W', rain_rate }];
   return new Weather({ readings, hours: [], past: [], current: {}, rain_rate }).at(Date.parse(time), altitude);
 }
+
+test('daylight remains distinct from heating under cloud', () => {
+  const time = '2026-04-25T20:00:00Z';
+  const overcast = new Weather({ readings: [], past: [], hours: [{ time, cloud_cover: 100 }], rain_rate: 0 });
+  const noon = overcast.at(Date.parse(time), 40);
+  assert.equal(noon.day, 1);
+  assert.equal(noon.heap, 0);
+  assert.equal(overcast.at(Date.parse(time), -6).day, 0);
+});
 
 function atmosphere() {
   const renderer = { setRenderTarget() {}, render() {} };
@@ -163,4 +173,212 @@ test('air reconstruction tracks the moving sample within each 2×2 or 3×3 block
     }
     assert.equal(phases.size, divide ** 2);
   }
+});
+
+test('ground heating reads the red channel along the same Sun ray and filters like the shadow texture', async () => {
+  const air = atmosphere();
+  const { width: size, texture } = air.shadeMap;
+  assert.equal(texture.format, THREE.RGBAFormat);
+  assert.equal(texture.type, THREE.UnsignedByteType);
+  const base = 1300;
+  air.setWeather({ ...weather(), base });
+  frame.uSunDir.value.set(0.5, 0.01, -0.25);
+  air.renderer.readRenderTargetPixelsAsync = async (map, x, y, w, h, pixels) => {
+    assert.equal(map, air.shadeMap);
+    assert.deepEqual([x, y, w, h], [0, 0, size, size]);
+    assert.ok(pixels instanceof Uint8Array);
+    assert.equal(pixels.length, size * size * 4);
+    const middle = (size / 2 * size + size / 2) * 4;
+    pixels.set([32, 0, 0, 255], middle);
+    pixels[middle + 4] = 96;
+    pixels[middle + size * 4] = 128;
+    pixels[middle + size * 4 + 4] = 144;
+    pixels[0] = 81;
+    return pixels;
+  };
+  assert.equal(air.cloudSun(0, 0, 0), 1);
+  air.castShadows(vec3(0, base, 0), 0.01);
+  await air.readingShade;
+  const sheet = air.shared.uCloudSheet.value;
+  const cell = 1 / (sheet.z * size);
+  // The shader clamps the low Sun's vertical component at 0.05.
+  const x = cell / 2 - 1000, z = cell / 2 + 500;
+  assert.equal(air.cloudSun(x, base - 100, z), 32 / 255);
+  assert.equal(air.cloudSun(cell / 2, base + 500, cell / 2), 32 / 255);
+  assert.equal(air.cloudSun(cell, base, cell), 100 / 255);
+  assert.equal(air.cloudSun(sheet.x, base, sheet.y), 81 / 255);
+  assert.equal(air.cloudSun(sheet.x - 1, base, sheet.y), 1);
+});
+
+test('cloud shadows keep their captured projection, follow drift and limit pending reads', async () => {
+  const air = atmosphere();
+  const reads = [];
+  air.renderer.readRenderTargetPixelsAsync = (...args) => {
+    const read = Promise.withResolvers();
+    reads.push(read);
+    const pixels = args[5];
+    const size = air.shadeMap.width;
+    pixels[(size / 2 * size + size / 2) * 4] = 64 * reads.length;
+    return read.promise;
+  };
+  const eye = vec3(0, 1000, 0);
+  frame.uSunDir.value.set(0, 1, 0);
+  air.castShadows(eye, 0.1);
+  const cell = 1 / (air.shared.uCloudSheet.value.z * air.shadeMap.width);
+  frame.uSunDir.value.set(1, 1, 0);
+  air.castShadows(vec3(400, 800, 100), 0.5);
+  reads[0].resolve();
+  await air.readingShade;
+  assert.equal(air.cloudSun(cell / 2, 0, cell / 2), 64 / 255);
+  air.cloud.uCloudDrift.value.set(200, -75, 0, 0);
+  const sample = () => air.cloudSun(200 + cell / 2, 0, -75 + cell / 2);
+  assert.equal(sample(), 64 / 255);
+  air.castShadows(eye, 0.25);
+  assert.equal(reads.length, 1);
+  air.castShadows(eye, 0.25);
+  air.castShadows(eye, 1);
+  assert.equal(reads.length, 2);
+  assert.equal(sample(), 64 / 255);
+  reads[1].resolve();
+  await air.readingShade;
+  assert.equal(sample(), 0);
+});
+
+test('switching skies discards old shadows, including a read still in flight', async () => {
+  const air = atmosphere();
+  const eye = vec3(0, 500, 0);
+  frame.uSunDir.value.set(0, 1, 0);
+  const sky = weather({ altitude: 45 });
+  air.setWeather({ ...sky, heap: 1, cover: 0.6 });
+  let reads = 0;
+  air.renderer.readRenderTargetPixelsAsync = async () => { reads++; };
+  air.castShadows(eye, 1);
+  await air.readingShade;
+  assert.equal(air.cloudSun(0, 500, 0), 0);
+  air.castShadows(eye, 1);
+  air.setWeather({ ...sky, heap: 0, cover: 1 });
+  await air.readingShade;
+  air.castShadows(eye, 1);
+  assert.equal(reads, 2, 'skip readback while thermal heating is off');
+  air.setWeather({ ...sky, heap: 1, cover: 0.22 });
+  assert.equal(air.cloudSun(0, 500, 0), 1);
+  air.castShadows(eye, 0.01);
+  assert.equal(reads, 3, 'sample the new sky on its first frame');
+});
+
+test('practice swaps the shadow sheet even with the same cloud base and heating', async () => {
+  const air = atmosphere();
+  const eye = vec3(0, 500, 0);
+  frame.uSunDir.value.set(0, 1, 0);
+  const valley = { ...weather({ altitude: 45 }), heap: 1, cover: 0.55 };
+  const practice = { ...valley, cover: 0.22, practice: true };
+  air.renderer.readRenderTargetPixelsAsync = async () => {};
+  air.setWeather(valley);
+  for (const next of [practice, valley]) {
+    air.castShadows(eye, 0.01);
+    await air.readingShade;
+    assert.equal(air.cloudSun(0, 500, 0), 0);
+    air.castShadows(eye, 1);
+    air.setWeather(next);
+    assert.equal(air.cloudSun(0, 500, 0), 1, 'drop the last complete sheet');
+    await air.readingShade;
+    assert.equal(air.cloudSun(0, 500, 0), 1, 'discard the pending read');
+  }
+});
+
+// One flat patch under the midday Sun. As in the frame loop, update the
+// heating before rendering the sky that will supply the next shadow sheet.
+function heating() {
+  const air = atmosphere();
+  const field = new Thermals({ at: () => 300 }, { x0: 0, y1: 0, width: 1, height: 1, cell: 160 }, [1, 0, 0, 255]);
+  const { x, z } = field.sites[0];
+  const eye = vec3(x, 500, z);
+  frame.uSunDir.value.set(0, 1, 0);
+  const sky = { ...weather({ altitude: 45 }), wind: [0, 0], base: 1500, heap: 1, wet: 0 };
+  const tick = (practice, dt = 0.01) => {
+    const state = { ...sky, cover: practice ? 0.22 : 0.55, practice };
+    air.setWeather(state);
+    field.update(dt, state, [0, 1, 0], air, 0);
+    air.castShadows(eye, dt);
+    return field.lift(x, 500, z);
+  };
+  return { air, tick };
+}
+
+test('the first thermal after a sky change uses the new shadow, even on a delayed read', async () => {
+  const { air, tick } = heating();
+  const pending = Promise.withResolvers();
+  air.renderer.readRenderTargetPixelsAsync = async (...args) => {
+    const pixels = args[5];
+    if (air.practice) pixels.fill(255);
+    else {
+      await pending.promise;
+      pixels.fill(80);
+    }
+  };
+  tick(true);
+  await air.readingShade;
+  assert.equal(tick(true), 3.8);
+  assert.equal(tick(false), 0, 'do not fly on the previous lift or assume full sun');
+  assert.equal(tick(false, 0.5), 0);
+  pending.resolve();
+  await air.readingShade;
+  const shaded = 3.8 * (80 / 255);
+  assert.equal(tick(false), shaded, 'do not blend in the old sky for twelve seconds');
+  assert.equal(tick(true), 0);
+  await air.readingShade;
+  assert.equal(tick(true), 3.8);
+});
+
+test('heating falls back without readback and resets when a stalled sheet recovers', async () => {
+  const { air, tick } = heating();
+  assert.equal(tick(false), 3.8, 'no GPU readback support');
+  const pending = Promise.withResolvers();
+  air.renderer.readRenderTargetPixelsAsync = () => pending.promise;
+  tick(true);
+  assert.equal(tick(true, 2.1), 0);
+  assert.equal(tick(true), 3.8, 'do not wait forever for the GPU');
+  pending.resolve();
+  await air.readingShade;
+  air.renderer.readRenderTargetPixelsAsync = async (...args) => { args[5].fill(80); };
+  tick(true);
+  await air.readingShade;
+  assert.equal(tick(true), 3.8 * (80 / 255));
+});
+
+test('a failed sheet uses the fallback until a retry supplies shadows', async t => {
+  const { air, tick } = heating();
+  const warning = t.mock.method(console, 'warn', () => {});
+  const error = new Error('readback failed');
+  air.renderer.readRenderTargetPixelsAsync = async () => { throw error; };
+  tick(true);
+  await air.readingShade;
+  assert.equal(warning.mock.calls[0].arguments[1], error);
+  assert.equal(tick(true), 3.8);
+  air.renderer.readRenderTargetPixelsAsync = async (...args) => { args[5].fill(80); };
+  assert.equal(tick(true, 1), 3.8);
+  await air.readingShade;
+  assert.equal(tick(true), 3.8 * (80 / 255));
+});
+
+test('a missed refresh warms shaded ground gradually and the retry restores it immediately', async t => {
+  const { air, tick } = heating();
+  const warning = t.mock.method(console, 'warn', () => {});
+  let reads = 0;
+  air.renderer.readRenderTargetPixelsAsync = async (...args) => {
+    if (++reads === 2) throw new Error('missed refresh');
+    args[5].fill(80);
+  };
+  tick(false);
+  await air.readingShade;
+  const shaded = 3.8 * (80 / 255);
+  assert.equal(tick(false), shaded);
+  assert.equal(tick(false, 1), shaded);
+  await air.readingShade;
+  assert.equal(warning.mock.callCount(), 1);
+  assert.equal(tick(false), shaded, 'a missed read is not a change of sky');
+  const warming = tick(false, 0.99);
+  assert.ok(warming > shaded && warming < 1.41, 'one second of ordinary heating');
+  await air.readingShade;
+  assert.equal(tick(false), shaded);
 });
