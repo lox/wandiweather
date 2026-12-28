@@ -194,7 +194,7 @@ dialog a { color: #a8d5ff; }
 #help {
   --inset: clamp(16px, 5vw, 24px);
   width: min(448px, calc(100vw - 24px)); padding: 0; overflow: hidden;
-  height: 35.75rem; max-height: calc(100dvh - 24px); background: rgb(16 25 33 / 0.89);
+  height: 38rem; max-height: calc(100dvh - 24px); background: rgb(16 25 33 / 0.89);
 }
 #help[open] { display: flex; flex-direction: column; }
 #help header { margin: 0; padding: 14px calc(var(--inset) - 8px) 4px var(--inset); }
@@ -251,6 +251,7 @@ dialog a { color: #a8d5ff; }
   #help [role="tablist"] { gap: 20px; }
   #help [role="tabpanel"] { padding-block: 12px; }
   #help .keys { row-gap: 6px; }
+  #help .keys dt, #help .keys dd { min-height: 22px; }
   #help p { font-size: 0.84rem; }
   #help .hint, #help details:first-of-type { margin-top: 10px; }
   #help footer { padding-block: 12px; }
@@ -553,7 +554,7 @@ dialog a { color: #a8d5ff; }
       <dt>Steer</dt><dd>Drag sideways or <kbd>A</kbd><kbd>D</kbd></dd>
       <dt>Speed up</dt><dd>Drag up or <kbd>W</kbd></dd>
       <dt>Brake</dt><dd>Drag down or <kbd>S</kbd></dd>
-      <dt>Switch view</dt><dd><kbd>V</kbd></dd>
+      <dt>Pilot or chase view</dt><dd>Eye or <kbd>V</kbd></dd>
       <dt>Valley sounds</dt><dd><kbd>M</kbd> in the 3D view</dd>
       <dt>Hover</dt><dd><kbd>Esc</kbd></dd>
     </dl>
@@ -561,11 +562,10 @@ dialog a { color: #a8d5ff; }
       <dt>Steer</dt><dd>Drag sideways</dd>
       <dt>Speed up</dt><dd>Drag up</dd>
       <dt>Brake or flare to land</dt><dd>Drag down</dd>
-      <dt>Switch view</dt><dd>Tap the eye</dd>
+      <dt>Pilot or chase</dt><dd>Tap the eye</dd>
       <dt>Valley sounds</dt><dd>Tap the top speaker</dd>
       <dt>Hover</dt><dd>Tap Fly</dd>
     </dl>
-    <p class="hint">Use the waveform beside Wind to toggle lift and sink beeps. The eye switches between pilot and chase views.</p>
     <p class="hint lift-tip">
       <svg viewBox="0 0 24 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 29c15-5 16-9 5-11S1 12 15 8M5 22c-4-3 0-5 8-7s11-7 3-9L9 4"/></svg>
       <span>Circle in the orange arcs when Climb turns green.<span data-mouse> Hold Shift for full input. Flare with Shift + S.</span></span>
@@ -574,7 +574,7 @@ dialog a { color: #a8d5ff; }
       <summary>Wind and lift</summary>
       <p>The white arrow points downwind. Watch the windsocks for gusts. Low amber wisps mark ridge lift.</p>
       <p>Thermals drift downwind as you climb. If one wingtip catches lift first, it rises and the wing banks.</p>
-      <p>The variometer beeps faster and higher in a stronger climb. A low tone warns of a steep descent.</p>
+      <p>Tap the waveform beside Wind to toggle the variometer. Faster beeps mean stronger lift. A low tone warns of a steep descent.</p>
     </details>
     <details name="glide-tips">
       <summary>Sunny practice</summary>
