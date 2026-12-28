@@ -106,6 +106,42 @@ void main() {
   o = vec4(unsquash(max(toRgb(mix(old, now, k)), 0.0)), cloud);
 }`;
 
+// A fixed aperture for long-lens wildlife previews. Work in linear light
+// after temporal resolve so changing focus never feeds back into history.
+const PORTRAIT = /* glsl */ `
+uniform sampler2D uFrom, uDepth;
+uniform vec2 uSize, uOutput, uJitter, uDefocus;
+out vec4 o;
+float defocus(vec2 uv) {
+  return textureLod(uDepth, uv + uJitter / uSize, 0.0).r * uDefocus.x + uDefocus.y;
+}
+void main() {
+  vec3 centre = texture(uFrom, vUv).rgb;
+  // Keep the in-focus side of a mixed pixel, including the fine hairs
+  // that temporal resolve picked up along a moving silhouette.
+  vec2 h = 0.5 / uSize, k = vec2(h.x, -h.y);
+  float d = defocus(vUv);
+  float blur = min(abs(d), min(abs(defocus(vUv + h)), abs(defocus(vUv - h))));
+  blur = min(blur, min(abs(defocus(vUv + k)), abs(defocus(vUv - k))));
+  float radius = clamp(blur - 0.05, 0.0, d < 0.0 ? 0.35 : 1.0) * 0.012 * uOutput.y;
+  if (radius < 0.4) { o = vec4(centre, 1.0); return; }
+
+  // Rotate a sunflower disc per pixel, fixed across frames. Only gather
+  // from the same side of focus, so fur cannot bleed into the trees.
+  float angle = 6.283185 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec2 dir = vec2(cos(angle), sin(angle));
+  vec3 sum = centre * 0.5;
+  float total = 0.5;
+  for (int i = 0; i < 20; i++) {
+    vec2 uv = vUv + dir * (radius * sqrt((float(i) + 0.5) / 20.0)) / uOutput;
+    float w = smoothstep(0.06, clamp(blur, 0.12, 0.36), sign(d) * defocus(uv));
+    sum += textureLod(uFrom, uv, 0.0).rgb * w;
+    total += w;
+    dir = mat2(-0.737369, 0.675490, -0.675490, -0.737369) * dir;
+  }
+  o = vec4(mix(centre, sum / total, smoothstep(0.4, 1.2, radius)), 1.0);
+}`;
+
 const DOWN = /* glsl */ `
 uniform sampler2D uFrom; uniform vec2 uTexel; uniform float uFirst; out vec4 o;
 vec3 s(float x, float y) { vec3 c = texture(uFrom, vUv + vec2(x, y) * uTexel).rgb; return uFirst > 0.0 ? c / (1.0 + dot(c, vec3(0.08))) : c; }
@@ -226,7 +262,7 @@ export class Post {
     this.reset = true;
   }
 
-  run({ colour, depth, size, jitter, viewProj, camera, tracked, cloudDrift, time, night, dusk, low, murk, dt, overlay }) {
+  run({ colour, depth, size, jitter, viewProj, camera, tracked, cloudDrift, time, night, dusk, low, murk, dt, overlay, focus = 0 }) {
     const { renderer } = this;
     const [into, from] = this.history;
     const t = this.temporal.uniforms;
@@ -262,10 +298,22 @@ export class Post {
     this.reset = false;
 
     let resolved = into;
-    if (overlay) {
-      this.copy.uniforms.uFrom.value = into.texture;
-      draw(renderer, this.copy, this.over);
-      overlay(this.over);
+    if (focus > 0 || overlay) {
+      let resolve = this.copy;
+      if (focus > 0) {
+        const { uDepth, uSize, uOutput, uJitter } = t;
+        this.portrait ??= pass({
+          fragment: PORTRAIT, uniforms: { uFrom: uniform(null), uDepth, uSize, uOutput, uJitter, uDefocus: uniform(vec2()) },
+        });
+        resolve = this.portrait;
+        // 1 - focus / eyeDistance is affine in stored depth in either
+        // projection. Keep its sign to distinguish near grass from trees.
+        const { x, y, z, w } = t.uDepthParams.value;
+        resolve.uniforms.uDefocus.value.set(-focus * z / y, 1 - focus * (w + x) / y);
+      }
+      resolve.uniforms.uFrom.value = into.texture;
+      draw(renderer, resolve, this.over);
+      if (overlay) overlay(this.over);
       resolved = this.over;
     }
     let source = resolved;

@@ -3,6 +3,9 @@
 import { clamp, lerp, smoothstep } from './maths.js';
 export { gustAt } from './wind.js';
 
+const distantBirds = ['magpie', 'currawong', 'kookaburra'];
+export const birdClips = [...distantBirds, 'sulphur', 'ganggang', 'galah', 'yellowtail'];
+
 export function relative({ camera, yaw, pitch, roll = 0 }, point) {
   const eye = camera.position;
   const x = point.x - eye.x, y = point.y - eye.y, z = point.z - eye.z;
@@ -59,6 +62,7 @@ export function acousticFrame({ clearance, sun, month, breeze, seconds }, weathe
   const summer = month >= 11 || month <= 3;
   const quiet = (1 - smoothstep(3, 13, breeze)) * (1 - smoothstep(0.2, 7, weather.rain));
   const birds = low * day * quiet * (0.46 + 0.54 * trees);
+  const cockatoos = weather.storm ? 0 : birds;
   const insects = low * warm * quiet;
   // Different periods let the insect chorus swell and fall away from the wind.
   const pulse = 0.73 + 0.17 * Math.sin(seconds * 0.71) + 0.1 * Math.sin(seconds * 1.21);
@@ -79,12 +83,33 @@ export function acousticFrame({ clearance, sun, month, breeze, seconds }, weathe
     magpie: birds * (0.44 + (morning ? 0.41 : 0.15) * twilight),
     kookaburra: birds * (0.18 + 0.52 * twilight),
     currawong: birds * (0.37 + 0.21 * trees),
+    sulphur: cockatoos * (0.44 + 0.13 * twilight),
+    ganggang: cockatoos * (0.27 + 0.16 * trees),
+    galah: cockatoos * (0.37 + 0.12 * twilight),
+    yellowtail: cockatoos * (0.36 + 0.14 * trees),
   };
 }
 
-// Choose a point once per call. HRTF panning then follows the listener,
-// even halfway through a turn or a walk past a singing bird.
-export function callPoint(name, { camera, trees }, near, wind, random = Math.random) {
+// Read the envelope once at decode time. Each recording has its own
+// pauses and accents, and playback can run a little fast or slow.
+export function billMotion(buffer) {
+  const data = buffer.getChannelData(0), stride = Math.round(buffer.sampleRate / 40);
+  const notes = new Float32Array(Math.ceil(data.length / stride));
+  for (let i = 0; i < notes.length; i++) {
+    let energy = 0;
+    const end = Math.min(data.length, (i + 1) * stride);
+    for (let j = i * stride; j < end; j++) energy += data[j] ** 2;
+    notes[i] = smoothstep(0.004, 0.105, Math.sqrt(energy / stride));
+  }
+  const frequency = buffer.sampleRate / stride;
+  return seconds => notes[Math.floor(seconds * frequency)] ?? 0;
+}
+
+// Follow a singing bird even if it takes flight during a phrase. Where
+// there are no nearby perches a distant call can still carry into view.
+export function callPoint(name, { camera, trees, wildlife }, near, wind, random = Math.random) {
+  const singer = wildlife?.birds.singer(name);
+  if (singer) return singer;
   const eye = camera.position;
   const angle = random() * Math.PI * 2;
   if (name === 'frog') {
@@ -114,20 +139,37 @@ export function callPoint(name, { camera, trees }, near, wind, random = Math.ran
 // worth of calls. Start again with a short wait when a habitat comes alive.
 export function chorus(random = Math.random) {
   const groups = [
-    { names: ['magpie', 'currawong', 'kookaburra'], gap: 12, spread: 18 },
+    { names: birdClips, birds: true, gap: 12, spread: 18 },
     { names: ['frog'], gap: 9, spread: 13 },
     { names: ['thunder'], gap: 24, spread: 35 },
   ];
-  return (time, levels, available) => {
+  let previousLeader, nextLift = 0;
+  return (time, levels, available, flock) => {
+    // A burst lasts several samples. Let its leader break the silence
+    // once, and leave a gap if another flock takes off alongside it.
+    const leader = flock?.takeoff;
+    const lift = leader && leader !== previousLeader && time >= nextLift;
+    previousLeader = leader;
     const calls = [];
     for (const g of groups) {
-      const live = g.names.filter(name => levels[name] > 0.035 && available.has(name));
+      let live = g.names.filter(name => levels[name] > 0.035 && available.has(name));
       if (!live.length) {
         g.next = undefined;
         continue;
       }
       g.next ??= time + 1.6 + random() * 4;
-      if (time < g.next) continue;
+      if (g.birds && lift && live.includes(leader.species) && flock.singer(leader.species) === leader) {
+        live = [leader.species];
+        nextLift = time + 6;
+      } else if (time < g.next) continue;
+      else if (g.birds) {
+        // Only a real cockatoo can call. The original songbirds can also
+        // be heard from a distant branch beyond the simulated flock.
+        const local = live.map(name => flock?.singer(name)).filter(Boolean).sort((a, b) => a.distance - b.distance);
+        if (local.length) live = local[0].distance <= 7 ? [local[0].species] : local.map(b => b.species);
+        else live = live.filter(name => distantBirds.includes(name));
+        if (!live.length) continue;
+      }
       const choices = live.length === 1 ? live : live.filter(name => name !== g.last);
       const total = choices.reduce((n, name) => n + levels[name], 0);
       let pick = random() * total;

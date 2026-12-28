@@ -13,6 +13,8 @@ import { Thermals } from './thermals.js';
 import { Built } from './built.js';
 import { Stones } from './stones.js';
 import { Current } from './current.js';
+import { Habitat } from './habitat.js';
+import { Wildlife } from './wildlife.js';
 import { waterMesh } from './water.js';
 import { Rain } from './rain.js';
 import { Meadow } from './meadow.js';
@@ -142,6 +144,8 @@ export class Viewer {
     this.lamps = structures.lamps;
     this.built = new Built(structures, signs, { ...shared, uCanopy, uGroundA, uGroundMean });
     this.current = new Current(structures.water, structures.tiles);
+    this.habitat = new Habitat(this, map, structures.tiles);
+    this.wildlife = new Wildlife(this, { ...shared, ...this.near.mob.shared, uCanopy });
     this.terrain.setCreeks(structures.water);
     this.water = waterMesh(structures.water, {
       ...shared, ...this.terrain.demUniforms, ...this.current.shared, uCanopy, uGroundA, uGroundMean, uPaintWindow, uPaintShape,
@@ -153,7 +157,7 @@ export class Viewer {
     this.scene.add(this.stones.group);
     this.near.scene.add(this.stones.casters);
     this.meadow = new Meadow({
-      ...shared, ...this.terrain.demUniforms, ...this.roots.shared, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow,
+      ...shared, ...this.near.mob.shared, ...this.wildlife.grazing, ...this.terrain.demUniforms, ...this.roots.shared, uAlbedo, uNormalCore, uPaintKind, uPaintShape, uPaintWindow,
       uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt,
     }, structures.water, this.terrain);
     this.scene.add(this.meadow.group);
@@ -410,6 +414,7 @@ export class Viewer {
     this.near.update(camera.position, camera.getWorldDirection(vec3()), (x, z) => this.dem.at(x, z), this.clearance, frame.uSunDir.value.toArray(), (c) => {
       this.trees.cast(c); this.roots.cast(c); this.built.cast(c); this.meadow.cast(c); this.stones.cast(c);
     }, 4);
+    this.near.mob.update(this.wildlife, camera.position, this.sky.useMoon ? null : frame.uSunDir.value);
     this.sky.uniforms.uPixel.value = Math.max(1, this.size.y / 1080);
     renderer.setRenderTarget(this.buffer);
     renderer.autoClear = false;
@@ -417,6 +422,7 @@ export class Viewer {
     renderer.render(this.scene, camera);
     const seen = this.air.run(this.buffer.texture, this.buffer.depthTexture, this.frameIndex, this.jitter);
     this.post.run({
+      focus: this.wildlife.focus(this.portrait),
       colour: seen, depth: this.buffer.depthTexture, size: this.size, jitter: this.jitter, viewProj: this.viewProj, camera: camera.position,
       tracked: this.tracked?.visible ? this.tracked.matrixWorld : null,
       cloudDrift: this.air.cloud.uCloudDrift.value, time: this.time, dt, night: this.sky.night, dusk: this.sky.dusk,

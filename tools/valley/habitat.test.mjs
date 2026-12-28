@@ -116,3 +116,26 @@ test('an ordinary house shelters its veranda right up to the rendered eave', () 
   assert.equal(habitat.sample(1, 22.65, edge + 0.02).sheltered, false);
   assert.equal(habitat.sample(1, 22.65, -4.6).sheltered, true);
 });
+
+test('wildlife keeps the cover classes, wooden post tops and connected water after GPU upload', () => {
+  const viewer = site();
+  viewer.manifest = { cover: { x0: -10, y1: 20, cell: 10, width: 2, height: 2 } };
+  const map = Uint8Array.of(8, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 13, 0, 0, 0);
+  const posts = Float32Array.of(-2, 20, 4, 0.125, 0, 21, 4, 1.115, 9, 15, 8, 0.125);
+  creek(viewer, 4, [[0, -16, 0.8], [0, -6, 1.2], [0, 2, 1.1]]);
+  viewer.current.water.bar = [-1, -1, 0.4, 0.4, 0.7, 0.7];
+  const habitat = new Habitat(viewer, map, [{ posts }]);
+  map.fill(0);
+  posts.fill(0);
+  assert.equal(habitat.cover(-10, -20), 8);
+  assert.equal(habitat.cover(2, -15), 1);
+  assert.equal(habitat.cover(10, -15), 0);
+  assert.equal(habitat.cover(-0.5, -5), 10);
+  assert.equal(habitat.cover(0, 0), 0);
+  assert.deepEqual(habitat.posts(0, 4, 5), [{ x: -2, y: 21.25, z: 4 }]);
+  const [a, b] = habitat.reaches(0, -5);
+  assert.equal(a.bend, -1);
+  assert.equal(a.endBend, b.bend);
+  assert.equal(b.endBend, 0.7);
+  assert.deepEqual(habitat.reaches(1000, 0), []);
+});

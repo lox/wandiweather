@@ -94,3 +94,45 @@ test('fine gum sprays flutter from the tips and stay pinned at their stems', () 
     assert.ok(tips > 0 && tips === stems);
   }
 });
+
+test('gum perches sit on substantial limbs shared by the near and distant trees', () => {
+  let count = 0;
+  for (const { lods, perches } of gums) {
+    if (!perches.length) continue;
+    count++;
+    for (const [x, y, z, r, dx, dy, dz] of perches) {
+      assert.ok(Math.hypot(dx, dz) > 0 && Number.isFinite(dy));
+      assert.ok(y > 1 && r > 0.012 && Math.hypot(x, z) > 0.3);
+      for (const { position: p, bend } of lods) {
+        let nearest = Infinity;
+        for (let i = 0; i < p.length; i += 3) {
+          if (bend[i / 3 * 4 + 2] >= 128) continue;
+          nearest = Math.min(nearest, Math.hypot(p[i] - x, p[i + 1] - y, p[i + 2] - z));
+        }
+        assert.ok(nearest < 0.65, 'perch lost its branch');
+      }
+    }
+  }
+  assert.ok(count > gums.length / 3);
+});
+
+test('near perches round the elbow before the straight section supporting the bird', () => {
+  let rounded = 0;
+  for (const { lods: [near] } of gums) {
+    // Broken timber fades to exposed wood along the length of the snag.
+    // Count distinct rings from the snapped end back to the joint.
+    const rings = new Set();
+    for (let i = 0; i < near.bend.length; i += 4) {
+      const phase = near.bend[i + 3];
+      if (near.bend[i + 2] >= 128) continue;
+      if (phase === 255) {
+        if (rings.size > 1) {
+          assert.ok(rings.size >= 5);
+          rounded++;
+        }
+        rings.clear();
+      } else if (phase) rings.add(phase);
+    }
+  }
+  assert.ok(rounded > 0);
+});
