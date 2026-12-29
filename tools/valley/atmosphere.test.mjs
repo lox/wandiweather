@@ -141,6 +141,38 @@ test('before the first sky reading, reflected sunlight cannot feed back into the
   }
 });
 
+test('jumping into night cannot amplify the previous daylight while the GPU reads the new sky', () => {
+  const v = noon();
+  v.sky.clearSky = new Float64Array(27);
+  v.sky.clearSky.set([0.4, 0.5, 0.6]);
+  v.sky.ambientView = { exposure: 1 };
+  v.updateLight();
+  const day = frame.uBounceSky.value.length();
+  v.sky.sunLight = [0, 0, 0];
+  v.sky.exposure = 1e5;
+  v.updateLight();
+  assert.ok(frame.uBounceSky.value.length() < day);
+  v.post.reset = false;
+  v.sky.ambientView = { exposure: v.sky.exposure };
+  v.sky.clearSky[0] = 1e-8;
+  v.sky.clearSky.fill(0, 1);
+  v.updateLight();
+  assert.ok(frame.uBounceSky.value.x > 0);
+  assert.equal(v.post.reset, true, 'adapt once to the new sky, discarding the transition frame');
+});
+
+test('fog under a solid cloud deck cannot scatter a second copy of the direct beam', () => {
+  const v = noon();
+  v.sky.clearSky = new Float64Array(27);
+  v.clouds.cover = 1;
+  v.air.setWeather({ ...weather(), cover: 1, fog: 0 });
+  v.updateLight();
+  const overcast = frame.uBounceSky.value.clone();
+  v.air.fogOver = () => 2;
+  v.updateLight();
+  assert.ok(frame.uBounceSky.value.distanceTo(overcast) < 1e-6);
+});
+
 test('under solid cloud the ground reflects only the diffuse share of daylight', () => {
   const viewer = noon();
   viewer.sky.clearSky = new Float64Array(27);

@@ -297,7 +297,13 @@ export class Viewer {
     }
     const sh = frame.uSH.value;
     if (sky.clearSky) {
-      for (let n = 0; n < 9; n++) sh[n].fromArray(sky.clearSky, n * 3).multiplyScalar(sky.exposure);
+      // A scrub through dusk can put a daylight readback under the night's
+      // vastly higher exposure. Leave only the night glow until it catches
+      // up, then let the eye settle on the first frame of the new light.
+      const stale = sky.exposure > 4 * (sky.ambientView?.exposure ?? sky.exposure);
+      if (this.waitingForSky && !stale) this.post.reset = true;
+      this.waitingForSky = stale;
+      for (let n = 0; n < 9; n++) sh[n].fromArray(sky.clearSky, n * 3).multiplyScalar(stale ? 0 : sky.exposure);
       // The night sky's own faint light, evenly over the upper half, and three times
       // over: eyes used to the dark make out more of the ground than it shows.
       // Cloud hides it, but sends back the light of the towns.
@@ -357,7 +363,8 @@ export class Viewer {
   // so shadows go soft and shade fills in.
   fogLight(sh, sun, down) {
     const taken = 0.6 * (1 - Math.exp(-this.air.fogOver(this.camera.position) / Math.max(down, 0.1)));
-    for (let n = 0; n < 9; n++) sh[n].addScaledVector(sun, (VEILED[n] * 0.8 * taken * down) / 2.4435);
+    const scattered = 0.8 * taken * down * this.air.cloud.uDirect.value / 2.4435;
+    for (let n = 0; n < 9; n++) sh[n].addScaledVector(sun, VEILED[n] * scattered);
     sun.multiplyScalar(1 - taken);
   }
 
