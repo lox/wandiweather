@@ -21,10 +21,14 @@ const SPECIES = {
   [FORM.openGum]: { variants: 2, height: 7, radius: 3.5, forks: [3, 3, 2], fork: 0.16, spread: 0.75, rise: 0.08, bunch: 2, clump: 0.75, flat: 0.75, cards: 14, card: 0.75, leaf: LEAF.tallGum, bark: BARK.smooth, trunk: 0.1, lean: 0.14, shoots: 0, droop: 0.7,
     slim: { variants: 2, below: 0.4, height: 17, radius: 4.8, forks: [3, 3, 2], fork: 0.26, spread: 0.6, rise: 0.12, clump: 1.1, card: 1.0, trunk: 0.17, lean: 0.12 } },
   [FORM.snowGum]: { variants: 1, height: 11, radius: 4.4, forks: [4, 2, 2], fork: 0.12, spread: 0.75, rise: 0.06, bunch: 2, clump: 0.95, flat: 0.6, cards: 16, card: 0.85, leaf: LEAF.dryGum, bark: BARK.smooth, trunk: 0.15, lean: 0.2, shoots: 0, droop: 0.6 },
-  [FORM.pine]: { variants: 2, height: 21, radius: 4.0, base: 0.46, conifer: true, taper: 0.8, whorl: 0.62, arms: 5, card: 1.1, leaf: LEAF.pine, bark: BARK.pine, trunk: 0.17, lean: 0.01, rise: 0.25, stubs: 14 },
-  [FORM.youngPine]: { variants: 1, height: 10, radius: 2.5, base: 0.05, conifer: true, taper: 1.0, whorl: 0.55, arms: 5, card: 0.85, leaf: LEAF.pine, bark: BARK.pine, trunk: 0.11, lean: 0.01, rise: 0.45, stubs: 0 },
+  // Long skirts have wider gaps between whorls. A short, high crown has
+  // fuller shoulders. Both use about the same number of branches.
+  [FORM.pine]: { height: 21, radius: 4.0, arms: 5, card: 1.1, leaf: LEAF.pine, bark: BARK.pine, trunk: 0.17, lean: 0.065, stubs: 14,
+    crowns: [{ base: 0.32, taper: 0.98, whorl: 0.78, rise: 0.18 }, { base: 0.54, taper: 0.57, whorl: 0.58, rise: 0.30 }] },
+  [FORM.youngPine]: { height: 10, radius: 2.5, arms: 5, card: 0.85, leaf: LEAF.pine, bark: BARK.pine, trunk: 0.11, lean: 0.08, stubs: 0,
+    crowns: [{ base: 0.06, taper: 1.1, whorl: 0.55, rise: 0.39 }, { base: 0.21, taper: 0.74, whorl: 0.53, rise: 0.53 }] },
   [FORM.broadleaf]: { variants: 2, height: 6.5, radius: 3.8, base: 0.12, wide: 0.5, top: 0.62, foot: 0.62, clumps: 44, clump: 1.0, flat: 0.85, cards: 26, card: 0.75, leaf: LEAF.broadleaf, bark: BARK.grey, trunk: 0.13, lean: 0.03, fork: 0.22, droop: 0.2,
-    slim: { variants: 2, below: 0.45, height: 13, radius: 4.2, base: 0.15, wide: 0.48, clumps: 50, clump: 1.25, card: 0.9, trunk: 0.19, fork: 0.3 } },
+    slim: { variants: 1, below: 0.45, height: 13, radius: 4.2, base: 0.15, wide: 0.48, clumps: 50, clump: 1.25, card: 0.9, trunk: 0.19, fork: 0.3 } },
   [FORM.poplar]: { variants: 1, height: 18, radius: 2.8, base: 0.07, wide: 0.42, top: 0.8, foot: 0.5, clumps: 64, clump: 0.95, flat: 1.5, cards: 22, card: 0.8, leaf: LEAF.poplar, bark: BARK.grey, trunk: 0.24, lean: 0.01, fork: 1, droop: 0.6 },
   [FORM.cypress]: { variants: 1, height: 8, radius: 2.9, base: 0.03, wide: 0.3, top: 1.0, foot: 0.4, clumps: 52, clump: 0.85, flat: 1.25, cards: 22, card: 0.8, leaf: LEAF.cypress, bark: BARK.grey, trunk: 0.2, lean: 0.01, fork: 1, droop: 0.4 },
   [FORM.shrub]: { variants: 2, height: 2.4, radius: 1.5, base: 0.05, wide: 0.5, top: 0.6, foot: 0.75, clumps: 17, clump: 0.5, flat: 0.85, cards: 20, card: 0.42, leaf: LEAF.shrub, bark: BARK.rough, trunk: 0.035, lean: 0.1, fork: 0.05, droop: 0.2 },
@@ -561,12 +565,20 @@ function leafy(s, rnd, perches) {
 function conifer(s, rnd) {
   const arms = [];
   const top = s.height;
+  // Keep the sheltered side short over several tiers of branches. Each
+  // tree's existing rotation turns this uneven outline in the stand.
+  const side = rnd() * 2 * Math.PI;
   for (let y = s.base * s.height; y < top - 0.25; y += s.whorl * (0.75 + 0.5 * rnd()) * (y > top * 0.85 ? 0.7 : 1)) {
     const t = (y / s.height - s.base) / (1 - s.base);
     const reach = s.radius * Math.min(1, 0.45 + t * 3.2) * (1 - t) ** s.taper + 0.18;
     const turn = rnd() * 6.28;
     const n = s.arms - (t > 0.8 ? 1 : 0);
-    for (let k = 0; k < n; k++) arms.push({ y, a: turn + (k / n) * 6.283 + (rnd() - 0.5) * 0.5, l: reach * (0.72 + 0.45 * rnd()), t });
+    const tier = 0.84 + 0.28 * rnd();
+    for (let k = 0; k < n; k++) {
+      const a = turn + (k / n) * 6.283 + (rnd() - 0.5) * 0.5;
+      const spread = 0.90 + 0.16 * Math.cos(a - side + t) + 0.34 * (rnd() - 0.5);
+      arms.push({ y, a, l: reach * Math.min(1.1, tier * spread), t });
+    }
   }
   const lean = (rnd() - 0.5) * s.lean * s.height;
   const trunk = Array.from({ length: 12 }, (_, i) => {
@@ -614,10 +626,16 @@ function conifer(s, rnd) {
 
 // Every shape, those of a form together with the slim ones last.
 export function growTrees() {
-  return Object.entries(SPECIES).flatMap(([form, s]) => [s, ...(s.slim ? [{ ...s, ...s.slim }] : [])].flatMap((build, slim) => Array.from({ length: build.variants }, (_, v) => {
-    const rnd = random(1000 + form * 97 + v * 13 + slim * 41);
-    const perches = [];
-    const lods = (s.conifer ? conifer : leafy)(build, rnd, perches);
-    return { form: Number(form), height: build.height, radius: build.radius, trunk: build.trunk, bark: build.bark, below: slim ? s.slim.below : 0, lods, perches };
-  })));
+  return Object.entries(SPECIES).flatMap(([form, s]) => {
+    const builds = s.slim ? [s, { ...s, ...s.slim }] : [s];
+    return builds.flatMap(({ crowns, variants, ...build }, slim) => {
+      const { height, radius, trunk, bark, below = 0 } = build;
+      return Array.from({ length: crowns?.length ?? variants }, (_, v) => {
+        const rnd = random(1000 + form * 97 + v * 13 + slim * 41);
+        const perches = [];
+        const lods = crowns ? conifer({ ...build, ...crowns[v] }, rnd) : leafy(build, rnd, perches);
+        return { form: Number(form), height, radius, trunk, bark, below, lods, perches };
+      });
+    });
+  });
 }

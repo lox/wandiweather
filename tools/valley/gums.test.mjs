@@ -4,7 +4,44 @@ import { FORM, WOOD } from '../../internal/valley/web/js/forest.js';
 import { growTrees, random } from '../../internal/valley/web/js/grow.js';
 import { gum } from '../../internal/valley/web/js/leaves.js';
 
-const gums = growTrees().filter(({ form }) => [FORM.dryGum, FORM.tallGum, FORM.openGum, FORM.snowGum].includes(form));
+const shapes = growTrees();
+const gums = shapes.filter(({ form }) => [FORM.dryGum, FORM.tallGum, FORM.openGum, FORM.snowGum].includes(form));
+
+function crown({ position, bend }) {
+  let foot = Infinity, top = 0, radius = 0;
+  for (let i = 0; i < position.length / 3; i++) {
+    if (bend[4 * i + 2] < 128) continue;
+    foot = Math.min(foot, position[3 * i + 1]);
+    top = Math.max(top, position[3 * i + 1]);
+    radius = Math.max(radius, Math.hypot(position[3 * i], position[3 * i + 2]));
+  }
+  return { foot, top, radius };
+}
+
+test('pine variants fit the existing tree texture and mesh budgets', () => {
+  assert.ok(shapes.length <= 32, 'fit the existing eight rows of four pictures');
+  for (const { form, lods } of shapes) {
+    if (form !== FORM.pine && form !== FORM.youngPine) continue;
+    assert.ok(lods[0].index.length / 3 <= 2600, 'at most 2600 triangles up close');
+    assert.ok(lods[1].index.length / 3 <= 600, 'at most 600 triangles in the simpler mesh');
+  }
+});
+
+test('both pine ages have distinct crown skirts that survive the switch to simpler meshes', () => {
+  for (const age of [FORM.pine, FORM.youngPine]) {
+    const skirts = [];
+    for (const { lods, height, radius } of shapes.filter(s => s.form === age)) {
+      const [near, far] = lods.map(crown);
+      for (const c of [near, far]) {
+        assert.ok(c.top >= 0.95 * height && c.top <= 1.06 * height);
+        assert.ok(c.radius < 1.4 * radius);
+      }
+      assert.ok(Math.abs(near.foot - far.foot) < 0.06 * height);
+      skirts.push(near.foot / height);
+    }
+    assert.ok(Math.max(...skirts) - Math.min(...skirts) >= 0.1, 'vary the bare trunk by at least a tenth of the tree');
+  }
+});
 
 test('painted gum sprays carry each blade on a connected twig', () => {
   const branches = [], leaves = [];
