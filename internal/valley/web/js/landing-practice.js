@@ -34,12 +34,23 @@ export class LandingPractice {
     e.viewer.setWeather(this.weather);
     // Go through the normal mode change so the old wing, stick, sound
     // and landing camera are released even on a mid-flight retry.
+    this.pilot = null;
     e.jump(STARTS[stage], 'fly');
     e.release();
     e.startGlide();
     this.pilot = e.pilot;
     e.glideView.open(true);
     e.glideView.follow(this.pilot, 0, e.calm.matches, this.weather);
+  }
+
+  keepsWeather(previousMode) {
+    // A retry passes through Fly and Glide before the new pilot is ready.
+    // Restoring valley weather here would rebake the trees twice.
+    if (!this.pilot) return true;
+    // After a collision we descend through Fly before reaching Walk.
+    const { result } = this.pilot;
+    if (previousMode === 'glide' && (result === 'trees' || result === 'building')) return true;
+    return Boolean(result) && this.explorer.mode === 'walk';
   }
 
   close() {

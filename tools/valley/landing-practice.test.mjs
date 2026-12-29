@@ -160,3 +160,26 @@ test('a retry keeps the selected landing lesson and clears stale launch and pilo
     assert.ok(!e.pilot.result && !e.launch && !e.pilot.touchdown);
   }
 });
+
+test('retrying in flight, during runout or after Walk keeps the summer sky until departure', () => {
+  const { e, landing } = lesson();
+  let previous = e.mode;
+  const exits = [];
+  e.dispatchEvent = ({ type }) => {
+    if (type !== 'mode') return;
+    if (!landing.keepsWeather(previous)) exits.push(e.mode);
+    previous = e.mode;
+  };
+  fly(landing, 90);
+  landing.start();
+  fly(landing, 600);
+  assert.equal(landing.pilot.result, 'landed');
+  assert.equal(e.mode, 'glide');
+  landing.start();
+  fly(landing, 720);
+  assert.equal(e.mode, 'walk');
+  landing.start(1);
+  assert.deepEqual(exits, []);
+  e.takeOff();
+  assert.deepEqual(exits, ['fly']);
+});

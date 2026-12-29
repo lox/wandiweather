@@ -195,7 +195,7 @@ async function boot() {
   let practice = null, landing = null;
   const practiceControls = () => {
     const on = Boolean(practice);
-    const label = landing ? (landing.pilot.result ? 'Continue' : 'Exit') : on ? 'Valley weather' : 'Sunny practice';
+    const label = landing ? (landing.pilot?.result ? 'Continue' : 'Exit') : on ? 'Valley weather' : 'Sunny practice';
     const button = $('practice');
     button.hidden = !explorer.pilot && !landing;
     press(button, on);
@@ -229,12 +229,9 @@ async function boot() {
     practiceControls();
   };
   const beginLanding = () => {
-    const next = landing ?? new LandingPractice(explorer);
-    // A restart passes through Fly. Keep the lesson while the old pilot leaves.
-    landing = null;
-    next.start($('lesson').selectedIndex);
-    landing = next;
-    setPractice(next.weather);
+    landing ??= new LandingPractice(explorer);
+    landing.start($('lesson').selectedIndex);
+    setPractice(landing.weather);
     canvas.focus();
   };
   $('landing').addEventListener('click', beginLanding);
@@ -369,12 +366,8 @@ async function boot() {
   let previousMode = explorer.mode;
   const modes = () => {
     const gliding = explorer.mode === 'glide';
-    // Clipping a tree or building passes through Fly on the way to Walk.
-    // Keep the result for that descent, then leave practice on departure.
-    const result = landing?.pilot.result;
-    const collision = previousMode === 'glide' && (result === 'trees' || result === 'building');
+    if (!landing?.keepsWeather(previousMode)) setPractice(null);
     previousMode = explorer.mode;
-    if (!collision && !(result && explorer.mode === 'walk')) setPractice(null);
     for (const m of ['walk', 'fly', 'glide']) press($(m), explorer.mode === m);
     $('instruments').hidden = !gliding;
     practiceControls();
