@@ -97,7 +97,7 @@ vec2 contactShadows(ivec2 at, vec3 p, float reach, float invDepth, float noise) 
 `;
 
 export const VISIBILITY_GLSL = /* glsl */ `${SETTINGS}
-float contactVisibility(float alpha, vec2 p, ivec2 top, float reach) {
+float contactVisibility(float alpha, vec2 p, ivec2 top, float reach, float moving) {
   // A slightly wider footprint quiets the horizon samples. Reject
   // neighbours on other surfaces so a shadow ends with its receiver.
   vec2 contact = vec2(0.0);
@@ -112,6 +112,10 @@ float contactVisibility(float alpha, vec2 p, ivec2 top, float reach) {
     weight += w;
   }
   vec2 weights = vec2(mod(-alpha, 32.0), floor(-alpha / 32.0)) / 31.0;
-  return 1.0 - dot(weights, contact / max(weight, 1.0));
+  contact /= max(weight, 1.0);
+  // A boot can hide the same beam in both maps. Keep the stronger
+  // shadow while preserving the independent loss of skylight.
+  contact.y = max(contact.y, moving);
+  return 1.0 - dot(weights, contact);
 }
 `;

@@ -8,7 +8,7 @@ import { placeWing, wing } from './wing.js';
 export class GlideView {
   constructor(viewer) {
     this.viewer = viewer;
-    this.mesh = wing();
+    this.mesh = wing(null, undefined, viewer);
     this.aim = vec3();
     this.mesh.visible = false;
     this.updrafts = new Updrafts();
@@ -16,7 +16,7 @@ export class GlideView {
     // The fabric moves relative to the suspension lines. Reproject it
     // with the same local transform as the vertex shader.
     const { mesh } = this;
-    viewer.tracked = {
+    this.tracked = {
       get visible() { return mesh.visible; },
       matrixWorld: new THREE.Matrix4(),
     };
@@ -24,6 +24,8 @@ export class GlideView {
   }
 
   open() {
+    this.viewer.tracked = this.tracked;
+    this.viewer.subject = { mesh: this.mesh, span: 20, height: 0 };
     this.elapsed = 0;
     this.nextWisps = 0;
     this.pitch = this.viewer.pitch;
@@ -37,6 +39,7 @@ export class GlideView {
 
   close(p, eye) {
     const { viewer } = this;
+    viewer.subject = null;
     this.mesh.visible = false;
     this.updrafts.mesh.visible = false;
     viewer.roll = 0;
@@ -82,9 +85,11 @@ export class GlideView {
     const back = Math.max(19, 12 / camera.aspect) * chase;
     const dx = Math.sin(viewer.yaw), dz = Math.cos(viewer.yaw);
     mesh.visible = back > 5;
+    // The pilot still sees the wing's shadow from the harness.
+    viewer.subject.height = p.height;
+    placeWing(mesh, p);
     let offset = 0;
     if (mesh.visible) {
-      placeWing(mesh, p);
       const fabric = viewer.tracked.matrixWorld.multiplyMatrices(mesh.matrixWorld, mesh.material.uniforms.uFoil.value);
       // Centre the tips horizontally as the pilot swings under the wing.
       // Limit the pan so the harness stays in frame through a reversal.

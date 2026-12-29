@@ -159,7 +159,7 @@ export class Viewer {
     this.scene.add(this.stones.group);
     this.near.scene.add(this.stones.casters);
     this.meadow = new Meadow({
-      ...bank, ...this.near.mob.shared, ...this.wildlife.grazing, ...this.roots.shared, uAlbedo, uNormalCore,
+      ...bank, ...this.wildlife.grazing, ...this.roots.shared, uAlbedo, uNormalCore,
       uLeafInk, uLeafMean, uBarkA, uBarkN, uLeafTilt,
     }, structures.water, this.terrain, { ...manifest.cover, map }, bankHabitat(this.dem, manifest.cover, map));
     this.scene.add(this.meadow.group);
@@ -443,7 +443,9 @@ export class Viewer {
       }, 4);
     }
     // Clear the last pose even when the cloud cover stops the shadow pass.
-    this.near.mob.update(this.wildlife, camera.position, direct && !this.sky.useMoon ? frame.uSunDir.value : null);
+    const beam = direct && !this.sky.useMoon ? frame.uSunDir.value : null;
+    this.near.mob.update(this.wildlife, camera.position, beam);
+    this.near.moving.update(this.subject, beam);
     this.sky.uniforms.uPixel.value = Math.max(1, this.size.y / 1080);
     renderer.setRenderTarget(this.buffer);
     renderer.autoClear = false;

@@ -4,7 +4,7 @@ import { THREE, dataTexture, draw, pass, target, uniform, vec2, vec3, vec4 } fro
 import { clamp, lerp, smoothstep } from './maths.js';
 import { DEPTH_GLSL, EARTH_RADIUS, LIGHT_GLSL, NOISE_GLSL, pick } from './frame.js';
 import { ATMOSPHERE_GLSL } from './sky.js';
-import { CANOPY_GLSL, CLOUD_SUN_GLSL, MOB_GLSL } from './shadows.js';
+import { CANOPY_GLSL, CLOUD_SUN_GLSL, MOB_GLSL, MOVING_GLSL } from './shadows.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { PAINT_GLSL } from './ground.js';
 import { CONTACT_GLSL, VISIBILITY_GLSL } from './contact.js';
@@ -314,6 +314,7 @@ uniform float uFarZ, uDivide;
 uniform vec2 uPick;
 ${VISIBILITY_GLSL}
 ${MOB_GLSL}
+${MOVING_GLSL}
 out vec4 o;
 // How badly air measured to one distance suits another. Sky takes the haze off again
 // that it holds already, so its air suits nothing else.
@@ -343,17 +344,21 @@ void main() {
   // Only shade the surface. The air, mist and light shafts in front of
   // it are added below. Decode the sky and direct shares from contactLight.
   bool receiver = uContacts && surface.a < 0.0 && reach < CONTACT_RANGE;
-  float visibility = 1.0;
-  if (receiver && nearest < 0.06) {
-    visibility = contactVisibility(surface.a, p, ivec2(size) - 1, reach);
+  // Terrain already uses all 16 fragment samplers. Apply moving shadows
+  // here to the direct share of terrain and foliage, before adding haze.
+  bool subject = uMovingStrength > 0.0 && reach < 210.0;
+  bool mob = uMobStrength > 0.0 && reach < 140.0;
+  float moving = 0.0, direct = 0.0;
+  if (subject || mob) {
+    if (surface.a < 0.0) direct = floor(-surface.a / 32.0) / 31.0;
+    else if (surface.a > 1.0 && surface.a <= 1.5) direct = 2.0 * (surface.a - 1.0);
+    if (direct > 0.0) {
+      if (subject) moving = movingShade(uCamera + ray);
+      if (mob) moving = max(moving, mobShade(uCamera + ray));
+    }
   }
-  // Terrain already uses all 16 fragment samplers. Apply the shadow
-  // here to its direct share only, without stacking a second contact.
-  if (uMobStrength > 0.0 && surface.a <= -32.0 && reach < 140.0) {
-    float direct = floor(-surface.a / 32.0) / 31.0;
-    visibility = min(visibility, 1.0 - direct * mobShade(uCamera + ray));
-  }
-  c *= visibility;
+  if (receiver && nearest < 0.06) c *= contactVisibility(surface.a, p, ivec2(size) - 1, reach, moving);
+  else c *= 1.0 - direct * moving;
   // Sky between leaves, or a twig against it, can lie between samples of the
   // other: take the air from the closest place that is like it.
   for (int r = 1; r <= 16 && nearest > 0.5; r *= 2) for (int k = 0; k < 8; k++) {
@@ -429,7 +434,7 @@ ${MARCH}`,
     this.dry = pass({ ...march, defines: { STEPS: HAZE_STEPS, DRY: 1 } });
     this.compose = pass({
       fragment: DEPTH_GLSL + COMPOSE,
-      uniforms: { ...samples, ...near.mob?.shared, ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uFarZ'),
+      uniforms: { ...samples, ...near.mob?.shared, ...near.moving?.shared, ...pick('uInvViewProj', 'uDepthParams', 'uCamera', 'uFarZ'),
         uColour: uniform(null), uDepth: uniform(null), uAir: uniform(null), uWhere: uniform(null) },
     });
     this.divide = 2;

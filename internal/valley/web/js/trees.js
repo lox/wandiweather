@@ -41,6 +41,11 @@ uniform vec4 uLeaf; // leaf cover, autumn, fresh spring growth
 uniform sampler2D uAlbedo;
 vec2 spin(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(v.x * c - v.y * s, v.x * s + v.y * c); }
 bool sheds(int form) { return ${DECIDUOUS.map(f => 'form == ' + f).join(' || ')}; }
+// A broad spray turns more readily than a stiff cluster of needles.
+float leafTurn(int form, float wind) {
+  bool needles = form == ${FORM.pine} || form == ${FORM.youngPine} || form == ${FORM.cypress};
+  return (needles ? 0.13 : 0.32) * smoothstep(1.0, 13.0, wind);
+}
 // Leaf colour of one tree: its species, nudged by what the satellite saw there.
 vec3 leafColour(int form, vec2 xz, float h) {
   vec3 seen = textureLod(uAlbedo, (xz - vec2(-5120.0, -7680.0)) / vec2(10240.0, 17920.0), 1.0).rgb;
@@ -66,18 +71,22 @@ vec3 leafColour(int form, vec2 xz, float h) {
 `;
 
 export const LEAF_LIGHT_GLSL = /* glsl */ `${OBJECT_BOUNCE_GLSL}
-vec3 lightLeaf(vec3 albedo, vec3 n, vec3 toEye, float sun, float ao, vec2 look, vec3 bounce) {
+vec4 lightLeaf(vec3 albedo, vec3 n, vec3 toEye, float sun, float ao, vec2 look, vec3 bounce, vec3 extra) {
   float nl = dot(n, uSunDir);
   float front = clamp((nl + 0.1) / 1.1, 0.0, 1.0), back = clamp((0.1 - nl) / 1.1, 0.0, 1.0);
   float glow = pow(clamp(-dot(toEye, uSunDir), 0.0, 1.0), 4.0);
   // Light coming through a leaf is yellower and more saturated than light off it.
   vec3 through = pow(albedo, vec3(0.88)) * vec3(1.05, 1.15, 0.55) * look.y;
-  vec3 L = uSunLight / PI * sun * (albedo * front + through * (back + 0.75 * glow));
-  L += (albedo * skyLight(normalize(n + vec3(0.0, 0.35, 0.0)), bounce) + through * skyLight(normalize(vec3(0.0, 0.35, 0.0) - n), bounce)) * ao;
+  vec3 direct = uSunLight / PI * sun * (albedo * front + through * (back + 0.75 * glow));
+  vec3 sky = (albedo * skyLight(normalize(n + vec3(0.0, 0.35, 0.0)), bounce) + through * skyLight(normalize(vec3(0.0, 0.35, 0.0) - n), bounce)) * ao;
   vec3 h = normalize(toEye + uSunDir);
   float nh = max(dot(n, h), 0.0), f = 0.04 + 0.96 * pow(1.0 - max(dot(h, toEye), 0.0), 5.0);
-  L += uSunLight * sun * look.x * f * (pow(nh, 22.0) * 0.62) * max(nl, 0.0) * ao;
-  return L;
+  direct += uSunLight * sun * look.x * f * (pow(nh, 22.0) * 0.62) * max(nl, 0.0) * ao;
+  vec3 L = direct + sky + extra;
+  // Leaves receive the moving shadow but not screen-space contacts.
+  // Store their beam share between opaque (1) and tracked geometry (>1.5).
+  const vec3 luma = vec3(0.25, 0.60, 0.15);
+  return vec4(L, 1.0 + 0.5 * saturate(dot(direct, luma) / max(dot(L, luma), 1e-9)));
 }
 `;
 
@@ -128,14 +137,24 @@ uniform vec4 uWind; // direction it blows towards (x, z), speed, gust
 uniform vec2 uGusts;
 uniform float uTime;
 float windAt(vec2 xz) { return mix(uWind.z * 0.55, uWind.w, smoothstep(0.3, 0.8, valueNoise((xz - uGusts) * 0.022))); }
-vec3 sway(vec3 p, vec2 xz, float tall, vec4 bend, float h) {
-  float w = windAt(xz), lean = 0.00022 * w * w * tall, rate = 5.4 / sqrt(max(tall, 2.0));
+vec3 sway(vec3 p, float w, float tall, vec4 bend, float h) {
+  float lean = 0.00022 * w * w * tall, rate = 5.4 / sqrt(max(tall, 2.0));
   float beat = sin(uTime * rate + h * 40.0) + 0.5 * sin(uTime * rate * 1.73 + h * 90.0);
   p.xz += uWind.xy * lean * bend.x * (1.0 + 0.45 * beat);
   p.xz += vec2(-uWind.y, uWind.x) * lean * 0.3 * bend.x * sin(uTime * rate * 1.3 + h * 70.0);
   float t = uTime * (3.0 + 2.0 * bend.w) + bend.w * 60.0 + h * 20.0;
   p += vec3(sin(t), 0.6 * sin(t * 1.31 + 1.0), cos(t * 0.87)) * 0.011 * w * bend.y;
   return p;
+}
+`;
+
+// Wind lifts hanging sprays broadside to the flow, exposing more of
+// their surface to the sky. Edge-on sprays catch very little of it.
+const LEAF_TURN_GLSL = /* glsl */ `
+uniform vec4 uWind;
+vec3 turnLeaf(vec3 n, float turn) {
+  n.y += turn * abs(dot(n.xz, uWind.xy));
+  return normalize(n);
 }
 `;
 
@@ -195,7 +214,7 @@ uniform vec4 uRange; // this level of detail comes in over x..y and goes over z.
 uniform bool uMask;
 invariant gl_Position;
 out vec3 vWorld, vCoord; flat out int vLeaf;
-out vec4 vNormal; out vec3 vTone; flat out vec3 vLook; flat out float vHash; // normal and light left; look is gloss, thinness and the tree's height
+out vec4 vNormal; out vec3 vTone; flat out vec4 vLook; flat out float vHash; // gloss, thinness, height, leaf turn
 void main() {
   int form = int(build.w + 0.5);
   bool leaf = bend.z > 0.5;
@@ -211,7 +230,8 @@ void main() {
   float near = distance(uCamera, place.xyz + vec3(spin(p.xz, build.y), p.y).xzy);
   p -= round_ * (1.0 - smoothstep(1.3, 3.4, near)) * (1.0 - smoothstep(0.03, 0.08, length(round_)));
   p.xz = spin(p.xz, build.y);
-  p = sway(p, place.xz, place.w, vec4(bend.x, leaf ? bend.y : bend.z, bend.zw), build.z);
+  float w = windAt(place.xz);
+  p = sway(p, w, place.w, vec4(bend.x, leaf ? bend.y : bend.z, bend.zw), build.z);
   vWorld = place.xyz + p;
   gl_Position = uViewProj * vec4(fromCamera(vWorld), 1.0);
   vCoord = coord;
@@ -223,12 +243,12 @@ void main() {
   float under = smoothstep(2.0, 13.0, roof) * (1.0 - smoothstep(0.15, 1.0, p.y / max(roof, 1.0)));
   vNormal = vec4(vec3(spin(n.xz, build.y), n.y).xzy, normal.w * (1.0 - 0.68 * under));
   vHash = build.z;
-  vLook = vec3(uLeafLook[form], place.w);
+  vLook = vec4(uLeafLook[form], place.w, leafTurn(form, w));
   vTone = leaf ? leafColour(form, place.xz, build.z) : vec3(bend.w, p.y, 0.0);
 }`;
 
-const MESH_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LEAF_LIGHT_GLSL}${BARK_GLSL}${SHADOW_GLSL}
-in vec3 vWorld, vCoord, vTone; in vec4 vNormal; flat in vec3 vLook; flat in int vLeaf; flat in float vHash;
+const MESH_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LEAF_LIGHT_GLSL}${LEAF_TURN_GLSL}${BARK_GLSL}${SHADOW_GLSL}
+in vec3 vWorld, vCoord, vTone; in vec4 vNormal; flat in vec4 vLook; flat in int vLeaf; flat in float vHash;
 uniform sampler2DArray uLeafShape, uLeafInk, uLeafTilt, uBarkA, uBarkN;
 uniform vec3 uLeafMean[${LEAF_LAYERS}], uCamera;
 uniform float uFrame, uWet; uniform bool uMask;
@@ -252,7 +272,8 @@ void main() {
     vec4 t = texture(uLeafInk, vCoord, SHARP);
     vec3 tilt = texture(uLeafTilt, vCoord, SHARP).rgb;
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), n) + 1e-4), up = cross(n, right);
-    n = normalize(n + ((tilt.x - 0.5) * right + (tilt.y - 0.5) * up) * (vCoord.z > ${CLUSTER - 0.5} ? 3.4 : 2.6));
+    n += ((tilt.x - 0.5) * right + (tilt.y - 0.5) * up) * (vCoord.z > ${CLUSTER - 0.5} ? 3.4 : 2.6);
+    n = turnLeaf(n, vLook.w);
     albedo = pow(t.rgb, vec3(2.2)) / uLeafMean[int(vCoord.z + 0.5)] * vTone;
     ao = 0.12 + 0.88 * ao * (0.4 + 0.6 * tilt.b);
     within = mix(0.25, 1.0, smoothstep(0.3, 0.85, tilt.b)); // leaves behind stand in the shade of those in front
@@ -287,7 +308,7 @@ void main() {
     float near = nearSun(vWorld, n, eye, noise);
     sun *= vLeaf == 1 ? within * mix(0.5 * vNormal.w, 1.0, near) : near;
   }
-  if (vLeaf == 1) o = vec4(lightLeaf(albedo, n, toEye, sun, ao, vLook.xy * vec2(1.0 + uWet, 1.0), bounce), 1.0);
+  if (vLeaf == 1) o = lightLeaf(albedo, n, toEye, sun, ao, vLook.xy * vec2(1.0 + uWet, 1.0), bounce, vec3(0.0));
   else {
     vec3 direct = uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun, sky = skyLight(n, bounce) * ao;
     o = contactLight(albedo * (direct + sky), albedo * sky, albedo * direct);
@@ -355,8 +376,9 @@ void main() {
   vTone = leafColour(t.form, t.at.xz, t.h);
   vLook = uLeafLook[t.form];
   vTree = vec4(float(t.shape), t.turn, eye, t.tall);
+  // Fade the gust before the continuous canopy takes over from individual trees.
+  vShade = vec2(1.0, leafTurn(t.form, w) * (1.0 - smoothstep(1250.0, uShell.x, eye)));
   // Shade from neighbours, at the crown's foot and top, where no shadow map reaches.
-  vShade = vec2(1.0);
   if (eye > uNearReach * 0.75) {
     vec2 g = textureLod(uNormalCore, (t.at.xz - vec2(-5120.0, -7680.0)) / vec2(10240.0, 17920.0), 0.0).rg;
     vShade.x = canopySun(t.at.xz, t.tall * mix(0.35, 1.0, vUv.y), -g / sqrt(max(0.05, 1.0 - dot(g, g))), 0.5);
@@ -364,7 +386,7 @@ void main() {
   gl_Position = uViewProj * vec4(fromCamera(vWorld), 1.0);
 }`;
 
-const CARD_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LEAF_LIGHT_GLSL}${SHADOW_GLSL}${CARD_FRAGMENT_COMMON}
+const CARD_FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LEAF_LIGHT_GLSL}${LEAF_TURN_GLSL}${SHADOW_GLSL}${CARD_FRAGMENT_COMMON}
 in vec3 vWorld, vTone; in vec2 vUv; in vec4 vView; in vec2 vShade; flat in vec4 vTree; flat in vec2 vLook;
 uniform vec3 uCamera;
 uniform vec2 uCardRange, uShell;
@@ -386,15 +408,16 @@ void main() {
   vec2 e = b.xy * 2.0 - 1.0;
   vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
   if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-  n = normalize(n.xzy);
+  n = n.xzy;
   n.xz = spin(n.xz, vTree.y);
+  n = turnLeaf(n, b.a > 0.5 ? vShade.y : 0.0);
   vec3 toEye = normalize(uCamera - vWorld);
   float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, vTree.w * 0.5) * cloud;
   vec3 bounce = bounceAt(vWorld.xz, cloud, uWet);
   if (sun > 0.001) sun *= eye < uNearReach ? min(nearSun(vWorld, n, eye, noise), mix(1.0, vShade.x, smoothstep(0.75, 1.0, eye / max(uNearReach, 1.0)))) : vShade.x;
   vec3 c = a.rgb * a.rgb;
-  vec3 L = b.a > 0.5 ? lightLeaf(c / 0.35 * vTone, n, toEye, sun, b.z, vLook * vec2(1.0 + uWet, 1.0), bounce) : c * (1.0 - 0.45 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n, bounce) * b.z);
-  o = vec4(L, 1.0);
+  if (b.a > 0.5) o = lightLeaf(c / 0.35 * vTone, n, toEye, sun, b.z, vLook * vec2(1.0 + uWet, 1.0), bounce, vec3(0.0));
+  else o = vec4(c * (1.0 - 0.45 * uWet) * (uSunLight / PI * max(dot(n, uSunDir), 0.0) * sun + skyLight(n, bounce) * b.z), 1.0);
 }`;
 
 const BAKE_VERTEX = /* glsl */ `${HEADER}

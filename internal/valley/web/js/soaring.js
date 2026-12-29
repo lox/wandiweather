@@ -135,7 +135,7 @@ export class Soaring {
     this.eagles = new Eagles(explorer);
     let canopy;
     this.pilots = Array.from({ length: 8 }, (_, i) => {
-      const mesh = wing(COLOURS[i % COLOURS.length], canopy);
+      const mesh = wing(COLOURS[i % COLOURS.length], canopy, explorer.viewer);
       canopy = mesh.geometry;
       mesh.name = 'Paraglider';
       mesh.visible = false;

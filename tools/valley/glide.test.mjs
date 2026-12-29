@@ -32,6 +32,23 @@ function advance(e, seconds, weather = air) {
   }
 }
 
+test('the pilot keeps casting from the harness in first person and leaves no shadow in Fly', () => {
+  const e = visitor(12);
+  e.startGlide();
+  advance(e, 1);
+  const subject = e.viewer.subject;
+  assert.equal(subject.mesh, e.glideView.mesh);
+  const start = subject.mesh.position.clone();
+  e.switchView();
+  advance(e, 1);
+  assert.ok(!subject.mesh.visible);
+  assert.equal(subject.height, e.pilot.height);
+  assert.ok(subject.mesh.position.distanceTo(start) > 9);
+  assert.equal(subject.mesh.position.x, e.pilot.x);
+  e.takeOff();
+  assert.equal(e.viewer.subject, null);
+});
+
 test('Glide takes over here, facing the same way, and follows changing valley wind', () => {
   const e = visitor();
   e.tour([{ x: 0, z: 0 }]);

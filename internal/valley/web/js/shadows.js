@@ -160,6 +160,7 @@ export class NearShadows {
       uNearSign: uniform(reversed ? -1 : 1),
     };
     this.mob = new MobShadow(this);
+    this.moving = new MovingShadow(this);
   }
 
   // Redraw the affected maps next time the casters change.
@@ -235,6 +236,25 @@ vec4 castPosition(vec3 world) {
 }
 `;
 
+// Snap the light projection to whole texels so the shadow stays still
+// between steps. Leave room above the subject for a canopy and below it
+// for a long run down a slope at sunset.
+function drawShadow({ near, scene, rt }, matrix, centre, sun, span, depth) {
+  const right = vec3().crossVectors(sun.y > 0.99 ? vec3(1, 0, 0) : vec3(0, 1, 0), sun).normalize();
+  const up = vec3().crossVectors(sun, right);
+  const snap = axis => Math.round(centre.dot(axis) * rt.width / span) / rt.width;
+  matrix.set(
+    right.x / span, right.y / span, right.z / span, 0.5 - snap(right),
+    up.x / span, up.y / span, up.z / span, 0.5 - snap(up),
+    -sun.x / depth, -sun.y / depth, -sun.z / depth, (centre.dot(sun) + 12) / depth,
+    0, 0, 0, 1,
+  );
+  const { renderer, camera } = near;
+  renderer.setRenderTarget(rt);
+  renderer.clear(false, true, false);
+  renderer.render(scene, camera);
+}
+
 // Grazing mobs are hundreds of metres apart. Fit one small moving map
 // around the nearest, keeping all four forest cascades cached as we walk.
 class MobShadow {
@@ -286,21 +306,7 @@ class MobShadow {
     const centre = vec3();
     for (const a of nearest) centre.add(a);
     centre.multiplyScalar(1 / nearest.length);
-    const right = vec3().crossVectors(sun.y > 0.99 ? vec3(1, 0, 0) : vec3(0, 1, 0), sun).normalize();
-    const up = vec3().crossVectors(sun, right);
-    // Twenty metres across, snapped to whole texels. The long depth
-    // range leaves room for sunset shadows down a slope.
-    const snap = axis => Math.round(centre.dot(axis) * this.rt.width / 20) / this.rt.width;
-    uMobMatrix.value.set(
-      right.x / 20, right.y / 20, right.z / 20, 0.5 - snap(right),
-      up.x / 20, up.y / 20, up.z / 20, 0.5 - snap(up),
-      -sun.x / 64, -sun.y / 64, -sun.z / 64, (centre.dot(sun) + 12) / 64,
-      0, 0, 0, 1,
-    );
-    const { renderer, camera } = this.near;
-    renderer.setRenderTarget(this.rt);
-    renderer.clear(false, true, false);
-    renderer.render(this.scene, camera);
+    drawShadow(this, uMobMatrix.value, centre, sun, 20, 64);
   }
 }
 
@@ -316,6 +322,103 @@ float mobShade(vec3 p) {
   q.z -= 0.03 / 64.0;
   if (uMobReversed) q.z = 1.0 - q.z;
   return uMobStrength * (1.0 - texture(uMobDepth, q));
+}
+`;
+
+// Project the same animated vertices from the camera and from the Sun.
+export const SUBJECT_GLSL = /* glsl */ `
+#ifdef CASTING
+${CAST_GLSL}
+vec4 subjectPosition(vec3 p) { return castPosition(p); }
+#else
+vec4 subjectPosition(vec3 p) { return uViewProj * vec4(fromCamera(p), 1.0); }
+#endif
+`;
+
+// One small depth map follows the active mesh without invalidating
+// the cached forest cascades on every frame.
+class MovingShadow {
+  constructor(near) {
+    this.near = near;
+    this.scene = new THREE.Scene();
+    this.scene.matrixWorldAutoUpdate = false;
+    this.casters = new WeakMap();
+    this.shared = {
+      // Bind a valid shadow sampler even before the first flight.
+      uMovingDepth: uniform(near.rt.depthTexture), uMovingMatrix: uniform(new THREE.Matrix4()),
+      uMovingStrength: uniform(0), uMovingScale: uniform(0), uMovingReversed: uniform(near.reversed),
+    };
+  }
+
+  caster(mesh) {
+    if (this.casters.has(mesh)) return this.casters.get(mesh);
+    // The camera can hide or crop the subject in first person. Give the
+    // shadow its own draw range, sharing all buffers and animation.
+    const geometry = new THREE.BufferGeometry();
+    geometry.boundingSphere = mesh.geometry.boundingSphere;
+    for (const [name, attribute] of Object.entries(mesh.geometry.attributes)) geometry.setAttribute(name, attribute);
+    geometry.setIndex(mesh.geometry.index);
+    const caster = new THREE.Mesh(geometry, new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, side: THREE.DoubleSide, colorWrite: false,
+      defines: { ...mesh.material.defines, CASTING: 1 },
+      uniforms: { ...mesh.material.uniforms, uToLight: this.shared.uMovingMatrix, uLightDepth: this.near.toLight.uLightDepth },
+      vertexShader: mesh.material.vertexShader,
+      fragmentShader: mesh.userData.shadowFragment ?? `${HEADER}out vec4 o; void main() { o = vec4(1.0); }`,
+    }));
+    caster.frustumCulled = false;
+    this.casters.set(mesh, caster);
+    return caster;
+  }
+
+  update(subject, sun) {
+    const { uMovingMatrix, uMovingStrength, uMovingScale } = this.shared;
+    uMovingStrength.value = 0;
+    if (!subject || !sun || sun.y <= 0.01 || subject.height >= 120) return;
+    const { mesh, span, height } = subject;
+    const { size, reversed } = this.near;
+    if (!this.rt) {
+      this.rt = shadowTarget(size / 8, reversed);
+      this.shared.uMovingDepth.value = this.rt.depthTexture;
+    }
+    const caster = this.caster(mesh);
+    if (this.scene.children[0] !== caster) {
+      this.scene.clear();
+      this.scene.add(caster);
+    }
+    caster.matrixWorld.copy(mesh.matrixWorld);
+    uMovingScale.value = 1 / span;
+    uMovingStrength.value = smoothstep(120, 55, height) * smoothstep(0.01, 0.08, sun.y);
+    drawShadow(this, uMovingMatrix.value, mesh.position, sun, span, 192);
+  }
+}
+
+export const MOVING_GLSL = /* glsl */ `
+uniform highp sampler2DShadow uMovingDepth;
+uniform mat4 uMovingMatrix;
+uniform float uMovingStrength, uMovingScale;
+uniform bool uMovingReversed;
+float movingShade(vec3 p) {
+  vec3 q = (uMovingMatrix * vec4(p, 1.0)).xyz;
+  if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) return 0.0;
+  // The Sun's angular radius spreads the penumbra about 5 mm per
+  // metre. Keep contact sharp and merge fine lines at altitude.
+  float travel = max(0.0, q.z * 192.0 - 12.0);
+  float texel = 1.0 / float(textureSize(uMovingDepth, 0).x);
+  float spread = max(texel, 0.0047 * travel * uMovingScale);
+  q.z -= 0.015 / 192.0;
+  if (uMovingReversed) q.z = 1.0 - q.z;
+  float lit = 0.0;
+  // Keep the four comparisons in each patch one texel apart, even
+  // when the penumbra widens. This integrates the sail's transmission.
+  vec2 offset = vec2(0.85, 0.4) * spread;
+  for (int i = 0; i < 4; i++) {
+    for (int j = 0; j < 4; j++) {
+      vec2 cell = (vec2(j & 1, j >> 1) - 0.5) * texel;
+      lit += texture(uMovingDepth, vec3(q.xy + offset + cell, q.z));
+    }
+    offset = vec2(-offset.y, offset.x);
+  }
+  return uMovingStrength * (1.0 - smoothstep(65.0, 175.0, travel)) * (1.0 - lit / 16.0);
 }
 `;
 

@@ -62,17 +62,22 @@ test('only the kangaroo index prefix casts, reusing the animated vertex data and
   assert.equal(near.cascades[0].centre.x, 21);
 });
 
-test('the first shadow texture reaches both grass detail levels and the pre-haze terrain pass', () => {
+test('both grass detail levels send their direct light to the same shadow pass as the terrain', () => {
   const { near, update } = setup();
   const air = new Air({ render() {}, setRenderTarget() {} }, {
     near, sky: { uniforms: {} }, ridges: {}, floor: { data: new Uint16Array(1), size: 1 }, shared: noClouds(),
     ground: { paint: { shared: {} }, terrain: { demUniforms: {} } },
   });
-  const meadow = new Meadow(near.mob.shared);
+  const meadow = new Meadow({});
   update();
-  for (const pass of [air.compose, meadow.blades, meadow.sward]) {
-    assert.equal(pass.uniforms.uMobDepth.value, near.mob.rt.depthTexture);
-    assert.equal(pass.uniforms.uMobStrength.value, 1);
+  assert.equal(air.compose.uniforms.uMobDepth.value, near.mob.rt.depthTexture);
+  assert.equal(air.compose.uniforms.uMobStrength.value, 1);
+  assert.equal(air.compose.uniforms.uMovingDepth, near.moving.shared.uMovingDepth);
+  assert.match(air.compose.fragmentShader, /max\(moving, mobShade/);
+  for (const { mesh } of [meadow.blades, meadow.sward]) {
+    // Preserve the direct share in alpha, without shading the grass twice.
+    assert.match(mesh.material.fragmentShader, /o = lit\(/);
+    assert.doesNotMatch(mesh.material.fragmentShader, /mobShade/);
   }
 });
 
