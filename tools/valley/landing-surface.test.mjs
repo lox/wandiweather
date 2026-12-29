@@ -94,18 +94,19 @@ test('touchdown samples the current creek tile when the cached patch is still be
 });
 
 // A bank rises 1 in 4 across the direction of flight, starting 0.5 m
-// above the DEM. The camera's walking patch may be 19 m behind the feet.
+// above the DEM. The camera can trail the pilot by over half a tile.
 function onBank(behind, height) {
   const { viewer } = valley();
   const reads = [];
   const sample = (rt, x, z, w, h, values, face, attachment) => {
     if (attachment !== 1) return;
     for (let i = 0; i < w * h; i++) {
-      const east = (x + i % w + 0.5 - 512) * 0.125;
+      const east = paint.windows[0].x + (x + i % w + 0.5 - 512) * 0.125;
       values[i * 4] = THREE.DataUtils.toHalfFloat(0.5 + 0.25 * east);
     }
   };
   const renderer = {
+    getRenderTarget() { return null; }, setRenderTarget() {}, setClearColor() {}, clear() {}, render() {},
     readRenderTargetPixels(...args) {
       if (args[7] === 1) reads.push('sync');
       sample(...args);
@@ -117,9 +118,9 @@ function onBank(behind, height) {
   };
   const { paint } = new Ground(renderer, {}, { cover: { width: 1, height: 1 }, textures: { ground: { means: [] } } });
   viewer.ground.paint = paint;
-  Object.assign(paint.windows[0], { x: 0, z: 0 });
+  paint.update({ x: -behind, z: 0 });
   const values = new Uint16Array(24 * 24 * 4);
-  sample(null, 500 - behind * 8, 500, 24, 24, values, null, 1);
+  sample(null, 500 + (-behind - paint.windows[0].x) * 8, 500, 24, 24, values, null, 1);
   paint.patch = { window: [-behind - 1.5, -1.5], values };
   viewer.trees = { top: () => -Infinity, around() {} };
   viewer.footprints = [];
@@ -142,7 +143,27 @@ test('touchdown and runout use the same painted bank in pilot and chase view, ev
     assert.ok(reads.filter(r => r === 'sync').length <= 1, 'one sample covers the full contact and steps');
     return { hit, stride: p.stride };
   };
-  assert.deepEqual(land(19), land(0));
+  const pilot = land(0);
+  assert.deepEqual(land(19), pilot);
+  // 240 × 1360 puts the pilot beyond the chase camera's 128 m tile.
+  assert.deepEqual(land(12 / (240 / 1360)), pilot);
+  assert.deepEqual(land(63), pilot, 'the slope probes also need the fine tile');
+});
+
+test('the first footfall still finds the road after a narrow chase view redraws the ground', () => {
+  const { p, viewer } = onBank(68, 0.7);
+  p.fly(1 / 15, 0, 0, { wind: [0, 0] });
+  const { paint } = viewer.ground;
+  viewer.camera = { position: { x: -68, z: 0 } };
+  paint.update(viewer.camera.position);
+  const cameraTile = { ...paint.windows[0] };
+  paint.renderer.readRenderTargetPixels = (rt, x, z, width, height, values) => {
+    assert.deepEqual([width, height], [1, 1]);
+    assert.ok(Math.abs(p.x - paint.windows[0].x) < 4);
+    values.set([255, 0, 0, 255]);
+  };
+  assert.equal(landingSurface(viewer, p.touchdown), 'hard');
+  assert.deepEqual(paint.windows[0], cameraTile);
 });
 
 test('an ordinary final reads the bank ahead of contact without stalling on a GPU read', async () => {

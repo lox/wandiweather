@@ -65,12 +65,19 @@ export function sampleLanding(pilot, x, z, clearance) {
   // sudden arrival can also need the ground on the very first frame.
   const urgent = distance > 7 && (clearance < 1.25 || (pilot.readingFooting && clearance < 4));
   if (pilot.readingFooting && !urgent) return;
+  const tile = paint.windows?.[0];
+  if (!tile) return;
+  const cell = tile.extent / (paint.size / 2);
+  // In a narrow portrait view the chase camera can trail by more than
+  // half a tile. Centre the whole patch on the pilot for this read.
+  // The normal draw centres the tiles back on the camera afterwards.
+  const reach = (tile.extent - WIDTH * cell) / 2;
+  if (Math.max(Math.abs(x - tile.x), Math.abs(z - tile.z)) > reach) paint.update({ x, z });
   const pixel = finePixel(paint, x, z);
   if (!pixel) return;
-  const { u, v, size } = pixel;
-  const cell = paint.windows[0].extent / size;
-  const i = clamp(Math.round(u) - WIDTH / 2, 0, size - WIDTH);
-  const j = clamp(Math.round(v) - WIDTH / 2, 0, size - WIDTH);
+  const { u, v } = pixel;
+  const i = Math.round(u) - WIDTH / 2;
+  const j = Math.round(v) - WIDTH / 2;
   const values = new Uint16Array(WIDTH * WIDTH * 4);
   const patch = {
     x: x + (i + WIDTH / 2 - u) * cell,
@@ -128,5 +135,17 @@ export function landingSurface(viewer, pilot) {
   const bed = channel(viewer.current.water, x, z, paint, pixel, pilot.waterDepth);
   if (bed === 'water') return bed;
   if (pixel) return painted(paint, pixel) ?? bed ?? 'grass';
+  // Sound runs after the draw. A distant chase view may already have
+  // moved the road out of the fine tile again. Only do this at contact.
+  if (pilot.result === 'landed' && pilot.groundLift != null) {
+    const target = paint.renderer.getRenderTarget();
+    try {
+      paint.update(pilot);
+      return painted(paint, finePixel(paint, x, z)) ?? bed ?? 'grass';
+    } finally {
+      paint.update(viewer.camera.position);
+      paint.renderer.setRenderTarget(target);
+    }
+  }
   return bed ?? 'grass';
 }
