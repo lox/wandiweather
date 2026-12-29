@@ -111,7 +111,6 @@ export class Viewer {
     this.ridges = new TerrainShadow(this.renderer, this.terrain.demUniforms);
     this.sky = new Sky(this.renderer, new Ephemeris(manifest.origin.lat, manifest.origin.lon));
     this.post = new Post(this.renderer);
-    this.rain = new Rain();
     await this.sky.load(manifest.files);
     this.near = new NearShadows(this.renderer, this.pixels.shadow, this.reversed);
     this.ground = new Ground(this.renderer, this.terrain, manifest);
@@ -146,6 +145,7 @@ export class Viewer {
     this.built = new Built(structures, signs, { ...shared, uCanopy, uGroundA, uGroundMean });
     this.current = new Current(structures.water, structures.tiles);
     this.habitat = new Habitat(this, map, structures.tiles, structures.paddocks);
+    this.rain = new Rain(this.habitat);
     this.wildlife = new Wildlife(this, { ...shared, ...this.near.mob.shared, uCanopy });
     this.terrain.setCreeks(structures.water);
     this.water = waterMesh(structures.water, {

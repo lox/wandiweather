@@ -188,13 +188,16 @@ export class Habitat {
     return this.streams.get(key(cell(x), cell(z))) ?? [];
   }
 
+  nearbyRoofs(x, z) {
+    return this.roofs.get(key(cell(x), cell(z))) ?? [];
+  }
+
   sample(x, y, z) {
     const pool = source(), riffle = source(), canopy = source(), roof = source();
-    const k = key(cell(x), cell(z));
     for (const r of this.reaches(x, z)) waterAt(r, x, y, z, pool, riffle);
     forestAt(this.viewer, x, y, z, canopy);
     let sheltered = false;
-    for (const face of this.roofs.get(k) || []) if (roofAt(face, x, y, z, roof)) sheltered = true;
+    for (const face of this.nearbyRoofs(x, z)) if (roofAt(face, x, y, z, roof)) sheltered = true;
     for (const s of [pool, riffle, canopy, roof]) {
       s.x = s.gain ? s.x / s.gain : x;
       s.y = s.gain ? s.y / s.gain : y;
