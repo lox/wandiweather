@@ -179,10 +179,11 @@ class GroundPaint {
   }
 
   // Repaints any level the eye has moved away from the middle of.
-  update(eye) {
+  update(eye, { fineOnly = false } = {}) {
     const { rt, renderer } = this;
     const tile = this.size / 2;
     this.windows.forEach((w, k) => {
+      if (fineOnly && k !== 0) return;
       const snap = w.extent / 16;
       const x = Math.round(eye.x / snap) * snap;
       const z = Math.round(eye.z / snap) * snap;

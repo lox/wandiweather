@@ -70,9 +70,9 @@ export function sampleLanding(pilot, x, z, clearance) {
   const cell = tile.extent / (paint.size / 2);
   // In a narrow portrait view the chase camera can trail by more than
   // half a tile. Centre the whole patch on the pilot for this read.
-  // The normal draw centres the tiles back on the camera afterwards.
+  // The next camera draw restores the fine tile. Coarser levels stay put.
   const reach = (tile.extent - WIDTH * cell) / 2;
-  if (Math.max(Math.abs(x - tile.x), Math.abs(z - tile.z)) > reach) paint.update({ x, z });
+  if (Math.max(Math.abs(x - tile.x), Math.abs(z - tile.z)) > reach) paint.update({ x, z }, { fineOnly: true });
   const pixel = finePixel(paint, x, z);
   if (!pixel) return;
   const { u, v } = pixel;
@@ -140,10 +140,10 @@ export function landingSurface(viewer, pilot) {
   if (pilot.result === 'landed' && pilot.groundLift != null) {
     const target = paint.renderer.getRenderTarget();
     try {
-      paint.update(pilot);
+      paint.update(pilot, { fineOnly: true });
       return painted(paint, finePixel(paint, x, z)) ?? bed ?? 'grass';
     } finally {
-      paint.update(viewer.camera.position);
+      paint.update(viewer.camera.position, { fineOnly: true });
       paint.renderer.setRenderTarget(target);
     }
   }

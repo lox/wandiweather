@@ -95,13 +95,13 @@ test('touchdown samples the current creek tile when the cached patch is still be
 
 // A bank rises 1 in 4 across the direction of flight, starting 0.5 m
 // above the DEM. The camera can trail the pilot by over half a tile.
-function onBank(behind, height) {
+function onBank(behind, height, start = 0) {
   const { viewer } = valley();
   const reads = [];
   const sample = (rt, x, z, w, h, values, face, attachment) => {
     if (attachment !== 1) return;
     for (let i = 0; i < w * h; i++) {
-      const east = paint.windows[0].x + (x + i % w + 0.5 - 512) * 0.125;
+      const east = paint.windows[0].x - start + (x + i % w + 0.5 - 512) * 0.125;
       values[i * 4] = THREE.DataUtils.toHalfFloat(0.5 + 0.25 * east);
     }
   };
@@ -118,14 +118,15 @@ function onBank(behind, height) {
   };
   const { paint } = new Ground(renderer, {}, { cover: { width: 1, height: 1 }, textures: { ground: { means: [] } } });
   viewer.ground.paint = paint;
-  paint.update({ x: -behind, z: 0 });
+  const eye = start - behind;
+  paint.update({ x: eye, z: 0 });
   const values = new Uint16Array(24 * 24 * 4);
-  sample(null, 500 + (-behind - paint.windows[0].x) * 8, 500, 24, 24, values, null, 1);
-  paint.patch = { window: [-behind - 1.5, -1.5], values };
+  sample(null, 500 + (eye - paint.windows[0].x) * 8, 500, 24, 24, values, null, 1);
+  paint.patch = { window: [eye - 1.5, -1.5], values };
   viewer.trees = { top: () => -Infinity, around() {} };
   viewer.footprints = [];
   const e = Object.assign(Object.create(Explorer.prototype), { viewer });
-  const p = e.pilot = new Paraglider(e, { x: 0, z: 0, y: 11 + height, heading: Math.PI / 2 });
+  const p = e.pilot = new Paraglider(e, { x: start, z: 0, y: 11 + height, heading: Math.PI / 2 });
   return { p, viewer, reads };
 }
 
@@ -150,20 +151,27 @@ test('touchdown and runout use the same painted bank in pilot and chase view, ev
   assert.deepEqual(land(63), pilot, 'the slope probes also need the fine tile');
 });
 
-test('the first footfall still finds the road after a narrow chase view redraws the ground', () => {
-  const { p, viewer } = onBank(68, 0.7);
-  p.fly(1 / 15, 0, 0, { wind: [0, 0] });
+test('narrow chase view samples contact and road sound without repainting the coarse valley tiles', () => {
+  // From 188 to 256 m the camera and pilot straddle all four snap boundaries.
+  const { p, viewer } = onBank(68, 0.7, 256);
   const { paint } = viewer.ground;
-  viewer.camera = { position: { x: -68, z: 0 } };
+  viewer.camera = { position: { x: 188, z: 0 } };
+  const tiles = paint.windows.map(w => ({ ...w }));
+  const draws = [];
+  paint.renderer.render = () => draws.push(paint.texel.value);
+  p.fly(1 / 15, 0, 0, { wind: [0, 0] });
+  assert.equal(p.result, 'landed');
   paint.update(viewer.camera.position);
-  const cameraTile = { ...paint.windows[0] };
+  assert.deepEqual(draws, [0.125, 0.125], 'only the fine tile moves to the pilot and back');
+  draws.length = 0;
   paint.renderer.readRenderTargetPixels = (rt, x, z, width, height, values) => {
     assert.deepEqual([width, height], [1, 1]);
     assert.ok(Math.abs(p.x - paint.windows[0].x) < 4);
     values.set([255, 0, 0, 255]);
   };
   assert.equal(landingSurface(viewer, p.touchdown), 'hard');
-  assert.deepEqual(paint.windows[0], cameraTile);
+  assert.deepEqual(draws, [0.125, 0.125], 'the sound fallback also draws only the fine tile');
+  assert.deepEqual(paint.windows, tiles);
 });
 
 test('an ordinary final reads the bank ahead of contact without stalling on a GPU read', async () => {
