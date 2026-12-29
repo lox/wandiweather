@@ -424,9 +424,9 @@ export class Explorer extends EventTarget {
 
   // Height to stand at: the ground with its roads and creeks, or a floor or the deck
   // of a bridge that is not above the feet.
-  floor(x, z, feet) {
-    const { dem, ground, decks } = this.viewer;
-    let y = dem.at(x, z) + ground.paint.lift(x, z);
+  floor(x, z, feet, lift = this.viewer.ground.paint.lift(x, z)) {
+    const { dem, decks } = this.viewer;
+    let y = dem.at(x, z) + lift;
     for (let i = 0; i < decks.length; i += 7) {
       const ax = decks[i];
       const az = decks[i + 2];

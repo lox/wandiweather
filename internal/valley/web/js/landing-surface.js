@@ -4,8 +4,8 @@ import { creekBed, creekLevel } from './ribbons.js';
 
 // Project onto the full water mesh. Its margin lets shallows extend past
 // the nominal bank where the painted creek cut meets the valley floor.
-function channel({ data, index, bar }, x, z, paint, pixel) {
-  let bed, paintedDepth;
+function channel({ data, index, bar }, x, z, paint, pixel, paintedDepth) {
+  let bed;
   for (let i = 0; i < index.length; i += 3) {
     const a = index[i] * 7, b = index[i + 1] * 7, c = index[i + 2] * 7;
     if (x < Math.min(data[a], data[b], data[c]) || x > Math.max(data[a], data[b], data[c])) continue;
@@ -36,8 +36,8 @@ function channel({ data, index, bar }, x, z, paint, pixel) {
   return bed;
 }
 
-// Only a touchdown can read from the current fine tile. Keep fractional
-// coordinates for water, and use the containing texel for road material.
+// Keep fractional coordinates for height and water, and use the containing
+// texel for road material.
 function finePixel(paint, x, z) {
   const tile = paint.windows?.[0];
   if (!tile) return;
@@ -45,6 +45,55 @@ function finePixel(paint, x, z) {
   const u = ((x - tile.x) / tile.extent + 0.5) * size;
   const v = ((z - tile.z) / tile.extent + 0.5) * size;
   if (u >= 0 && u < size && v >= 0 && v < size) return { u, v, size };
+}
+
+// Glide needs the ground under the feet even when the camera is well
+// behind them. Read a 16 m square on final, keeping the outer half in
+// reserve while the next patch arrives. The fine tile scrolls with the
+// camera, so capture the world coordinates before starting the read.
+const WIDTH = 128;
+
+export function sampleLanding(pilot, x, z, clearance) {
+  const { explorer } = pilot;
+  if (explorer.pilot !== pilot || clearance > 10) return;
+  const paint = explorer.viewer.ground.paint;
+  const old = pilot.footing;
+  const distance = old ? Math.max(Math.abs(x - old.x), Math.abs(z - old.z)) : Infinity;
+  if (distance < 4) return;
+  // Most arrivals already have the whole slope in the patch. If a read
+  // lags on low final, leave room for a raised bank above the DEM. A
+  // sudden arrival can also need the ground on the very first frame.
+  const urgent = distance > 7 && (clearance < 1.25 || (pilot.readingFooting && clearance < 4));
+  if (pilot.readingFooting && !urgent) return;
+  const pixel = finePixel(paint, x, z);
+  if (!pixel) return;
+  const { u, v, size } = pixel;
+  const cell = paint.windows[0].extent / size;
+  const i = clamp(Math.round(u) - WIDTH / 2, 0, size - WIDTH);
+  const j = clamp(Math.round(v) - WIDTH / 2, 0, size - WIDTH);
+  const values = new Uint16Array(WIDTH * WIDTH * 4);
+  const patch = {
+    x: x + (i + WIDTH / 2 - u) * cell,
+    z: z + (j + WIDTH / 2 - v) * cell,
+    at(x, z, channel = 0) {
+      const a = (x - this.x) / cell + WIDTH / 2 - 0.5;
+      const b = (z - this.z) / cell + WIDTH / 2 - 0.5;
+      if (Math.min(a, b) < 0 || Math.max(a, b) >= WIDTH - 1) return;
+      const left = Math.floor(a), top = Math.floor(b);
+      const at = k => THREE.DataUtils.fromHalfFloat(values[((top * WIDTH + left) + k) * 4 + channel]);
+      return lerp(lerp(at(0), at(1), a - left), lerp(at(WIDTH), at(WIDTH + 1), a - left), b - top);
+    },
+  };
+  const args = [paint.rt, i, j, WIDTH, WIDTH, values, undefined, 1];
+  if (urgent) {
+    paint.renderer.readRenderTargetPixels(...args);
+    pilot.footing = patch;
+  } else {
+    pilot.readingFooting = true;
+    paint.renderer.readRenderTargetPixelsAsync(...args).then(() => {
+      if (pilot.footing === old) pilot.footing = patch;
+    }).finally(() => { pilot.readingFooting = false; });
+  }
 }
 
 // The cached patch may still be at the chase camera. Match the shader's
@@ -71,12 +120,12 @@ function painted(paint, { u, v }) {
 export function landingSurface(viewer, pilot) {
   const { x, z } = pilot;
   const { paint } = viewer.ground;
-  const floor = viewer.dem.at(x, z) + paint.lift(x, z);
+  const floor = viewer.dem.at(x, z) + (pilot.groundLift ?? paint.lift(x, z));
   // Only a deck can raise Explorer.floor above the painted terrain. Use
   // the floor the pilot stood on so a bridge overhead doesn't count.
   if (pilot.y - pilot.height > floor + 0.01) return 'wood';
   const pixel = pilot.result === 'landed' && finePixel(paint, x, z);
-  const bed = channel(viewer.current.water, x, z, paint, pixel);
+  const bed = channel(viewer.current.water, x, z, paint, pixel, pilot.waterDepth);
   if (bed === 'water') return bed;
   if (pixel) return painted(paint, pixel) ?? bed ?? 'grass';
   return bed ?? 'grass';

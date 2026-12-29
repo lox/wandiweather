@@ -93,6 +93,86 @@ test('touchdown samples the current creek tile when the cached patch is still be
   assert.equal(reads.length, 3);
 });
 
+// A bank rises 1 in 4 across the direction of flight, starting 0.5 m
+// above the DEM. The camera's walking patch may be 19 m behind the feet.
+function onBank(behind, height) {
+  const { viewer } = valley();
+  const reads = [];
+  const sample = (rt, x, z, w, h, values, face, attachment) => {
+    if (attachment !== 1) return;
+    for (let i = 0; i < w * h; i++) {
+      const east = (x + i % w + 0.5 - 512) * 0.125;
+      values[i * 4] = THREE.DataUtils.toHalfFloat(0.5 + 0.25 * east);
+    }
+  };
+  const renderer = {
+    readRenderTargetPixels(...args) {
+      if (args[7] === 1) reads.push('sync');
+      sample(...args);
+    },
+    async readRenderTargetPixelsAsync(...args) {
+      reads.push('async');
+      sample(...args);
+    },
+  };
+  const { paint } = new Ground(renderer, {}, { cover: { width: 1, height: 1 }, textures: { ground: { means: [] } } });
+  viewer.ground.paint = paint;
+  Object.assign(paint.windows[0], { x: 0, z: 0 });
+  const values = new Uint16Array(24 * 24 * 4);
+  sample(null, 500 - behind * 8, 500, 24, 24, values, null, 1);
+  paint.patch = { window: [-behind - 1.5, -1.5], values };
+  viewer.trees = { top: () => -Infinity, around() {} };
+  viewer.footprints = [];
+  const e = Object.assign(Object.create(Explorer.prototype), { viewer });
+  const p = e.pilot = new Paraglider(e, { x: 0, z: 0, y: 11 + height, heading: Math.PI / 2 });
+  return { p, viewer, reads };
+}
+
+test('touchdown and runout use the same painted bank in pilot and chase view, even before the next GPU read', () => {
+  const land = behind => {
+    const { p, viewer, reads } = onBank(behind, 0.7);
+    p.fly(1 / 15, 0, 0, { wind: [0, 0] });
+    assert.equal(p.result, 'landed');
+    const hit = p.touchdown;
+    assert.ok(Math.abs(hit.y - (11.5 + 0.25 * hit.x)) < 1e-6);
+    assert.ok(Math.abs(hit.impact - (1.1 + 10 * 0.25) / Math.hypot(1, 0.25)) < 1e-6);
+    assert.notEqual(landingSurface(viewer, hit), 'wood', 'a raised bank is not a bridge deck');
+    p.runOut(0.45);
+    assert.ok(p.stride > 2 && Math.abs(p.y - (11.5 + 0.25 * p.x)) < 1e-6);
+    assert.ok(reads.filter(r => r === 'sync').length <= 1, 'one sample covers the full contact and steps');
+    return { hit, stride: p.stride };
+  };
+  assert.deepEqual(land(19), land(0));
+});
+
+test('an ordinary final reads the bank ahead of contact without stalling on a GPU read', async () => {
+  const { p, reads } = onBank(19, 1.8);
+  for (let i = 0; i < 60 && !p.result; i++) {
+    p.fly(1 / 60, 0, 0, { wind: [0, 0] });
+    await new Promise(setImmediate);
+  }
+  assert.equal(p.result, 'landed');
+  assert.ok(Math.abs(p.touchdown.slope[0] - 0.25) < 1e-6);
+  assert.ok(reads.includes('async') && !reads.includes('sync'));
+});
+
+test('a late camera or approach read cannot replace the ground under the runner', async () => {
+  const { p, viewer, reads } = onBank(19, 1.8);
+  const { paint } = viewer.ground;
+  let finish;
+  paint.renderer.readRenderTargetPixelsAsync = () => new Promise(resolve => { finish = resolve; });
+  p.fly(1 / 60, 0, 0, { wind: [0, 0] });
+  assert.equal(typeof finish, 'function');
+  for (let i = 0; i < 30 && !p.result; i++) p.fly(1 / 60, 0, 0, { wind: [0, 0] });
+  assert.equal(p.result, 'landed');
+  paint.patch = null;
+  finish();
+  await new Promise(setImmediate);
+  p.runOut(0.3);
+  assert.ok(p.stride > 2 && Math.abs(p.y - (11.5 + 0.25 * p.x)) < 1e-6);
+  assert.deepEqual(reads, ['sync']);
+});
+
 test('the actual floor separates a timber deck from the creek below on landing and launch', () => {
   const { at, viewer } = valley();
   viewer.decks = new Float32Array([-6, 14, 5, 6, 16, 5, 1]);

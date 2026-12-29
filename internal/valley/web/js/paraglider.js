@@ -1,5 +1,6 @@
 // Gliding over the valley. Positions are metres east, above sea
 // level (at the pilot's feet) and south. Positive bank turns clockwise.
+import { sampleLanding } from './landing-surface.js';
 import { clamp, lerp, smoothstep } from './maths.js';
 import { wake, windAt } from './wind.js';
 
@@ -82,8 +83,9 @@ function grade(before, centre, after) {
 
 function touchdown(p) {
   const { explorer, x, y, z, height, result, speed, forwardSpeed, course, wind, climb } = p;
-  const sx = grade(explorer.floor(x - FOOTING, z, y), y, explorer.floor(x + FOOTING, z, y));
-  const sz = grade(explorer.floor(x, z - FOOTING, y), y, explorer.floor(x, z + FOOTING, y));
+  const floor = (x, z) => explorer.floor(x, z, y, p.footing?.at(x, z));
+  const sx = grade(floor(x - FOOTING, z), y, floor(x + FOOTING, z));
+  const sz = grade(floor(x, z - FOOTING), y, floor(x, z + FOOTING));
   const vx = forwardSpeed * Math.sin(course) + (wind?.[0] ?? 0);
   const vz = -forwardSpeed * Math.cos(course) + (wind?.[1] ?? 0);
   // Resolve the incoming world velocity against the upward normal
@@ -94,6 +96,7 @@ function touchdown(p) {
   const groundSpeed = Math.hypot(tx, climb + closing / length, tz);
   return {
     x, y, z, height, result, speed, groundSpeed, impact: Math.max(0, closing), slope: [sx, sz],
+    groundLift: p.footing?.at(x, z), waterDepth: p.footing?.at(x, z, 2),
     dx: groundSpeed ? tx / groundSpeed : 0, dz: groundSpeed ? tz / groundSpeed : 0,
   };
 }
@@ -298,7 +301,8 @@ export class Paraglider {
   step(distance, launch) {
     const x = this.x + (this.touchdown?.dx ?? Math.sin(this.heading)) * distance;
     const z = this.z + (this.touchdown?.dz ?? -Math.cos(this.heading)) * distance;
-    const y = this.explorer.floor(x, z, this.y);
+    if (this.touchdown) sampleLanding(this, x, z, 0);
+    const y = this.explorer.floor(x, z, this.y, this.footing?.at(x, z));
     if (launch && y < this.y && this.takeOff(launch)) return true;
     if (Math.abs(y - this.y) > MAX_STEP || this.explorer.viewer.trees.top(x, z, 2) > y + 1) return false;
     const point = { x, y: y + 1.7, z };
@@ -513,7 +517,10 @@ export class Paraglider {
     }
     const { x, z } = this;
     let ground = dem.at(x, z);
-    if (this.y - ground < 40) ground = explorer.floor(x, z, this.y);
+    if (this.y - ground < 40) {
+      sampleLanding(this, x, z, this.y - ground);
+      ground = explorer.floor(x, z, this.y, this.footing?.at(x, z));
+    }
     const descent = lost / dt;
     // A change in lift loads the canopy first. Let the harness follow
     // over a fraction of a second, without adding energy in steady air.
