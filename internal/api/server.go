@@ -13,7 +13,6 @@ import (
 	"github.com/lox/wandiweather/internal/ecowitt"
 	"github.com/lox/wandiweather/internal/imagegen"
 	"github.com/lox/wandiweather/internal/store"
-	"github.com/lox/wandiweather/internal/valley"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	_ "github.com/lox/wandiweather/internal/metrics" // Register metrics
@@ -112,8 +111,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/privacy", s.handlePrivacy)
 	mux.HandleFunc("/support", s.handleSupport)
 	mux.HandleFunc("/app", s.handleApp)
-	mux.Handle("/valley", valley.Handler())
-	mux.Handle("/valley/", valley.Handler())
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("GET /health/ecowitt", s.handleEcowittHealth)
 
