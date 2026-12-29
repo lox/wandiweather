@@ -125,6 +125,42 @@ test('temporal filtering follows the banking wing instead of smearing it across 
   assert.ok(point.distanceTo(new THREE.Vector3(4, -10, -20)) < 1e-6);
 });
 
+test('portrait focus uses the overlay buffer without blurring history or adding work to ordinary frames', () => {
+  const gpu = renderer();
+  const post = new Post(gpu);
+  post.resize(96, 48);
+  const depth = new THREE.DepthTexture(64, 32);
+  const draw = (focus, overlay) => {
+    gpu.draws = 0;
+    post.run({
+      focus, overlay, depth, camera: new THREE.Vector3(), cloudDrift: new THREE.Vector2(), viewProj: new THREE.Matrix4(),
+      size: new THREE.Vector2(64, 32), jitter: new THREE.Vector2(0.25, -0.25), time: 0, dt: 1 / 60, night: 0, dusk: 0, low: 0, murk: 0,
+    });
+    return gpu.draws;
+  };
+  const ordinary = draw();
+  assert.equal(post.finish.uniforms.uColour.value, post.history[1].texture);
+  for (const reversed of [false, true]) {
+    const projection = new THREE.Matrix4().makePerspective(-1, 1, 1, -1, 0.15, 1000, THREE.WebGLCoordinateSystem, reversed);
+    const p = projection.elements, scale = reversed ? 1 : 2, bias = reversed ? 0 : -1;
+    post.temporal.uniforms.uDepthParams = { value: new THREE.Vector4(p[10], p[14], scale, bias) };
+    assert.equal(draw(8), ordinary + 1);
+    const { uFrom, uDepth, uDefocus } = post.portrait.uniforms;
+    assert.equal(uFrom.value, post.history[1].texture);
+    assert.equal(uDepth.value, depth);
+    assert.equal(post.finish.uniforms.uColour.value, post.over.texture);
+    for (const z of [4, 8, 80]) {
+      const stored = (new THREE.Vector3(0, 0, -z).applyMatrix4(projection).z - bias) / scale;
+      assert.ok(Math.abs(stored * uDefocus.value.x + uDefocus.value.y - (1 - 8 / z)) < 1e-6);
+    }
+  }
+  let rain;
+  assert.equal(draw(4, target => { rain = target; }), ordinary + 1);
+  assert.equal(rain, post.over);
+  assert.equal(draw(0), ordinary);
+  assert.equal(post.finish.uniforms.uColour.value, post.history[1].texture);
+});
+
 test('a steady sky reuses its table, but time, height and haze each refresh it', async () => {
   const gpu = renderer();
   const sky = new Sky(gpu, new Ephemeris(-36.7, 147));

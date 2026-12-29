@@ -121,3 +121,75 @@ test('a bird perches in a nearby crown and stays there as the eye and tree itera
   assert.equal(point.z, 2);
   assert.ok(point.y > 311 && point.y < 321);
 });
+
+test('a moving bird keeps its call, and the bill closes in the gaps between notes', async () => {
+  const { billMotion } = await import('../../internal/valley/web/js/soundscape.js');
+  const bird = { x: 3, y: 5, z: -2 };
+  const viewer = { wildlife: { birds: { singer: name => name === 'kookaburra' ? bird : undefined } } };
+  const point = callPoint('kookaburra', viewer, bank, [0, 0]);
+  bird.z += 0.4;
+  assert.equal(point.z, -1.6);
+  const samples = new Float32Array(4000);
+  samples.fill(0.3, 1000, 2000);
+  const bill = billMotion({ sampleRate: 4000, getChannelData: () => samples });
+  assert.equal(bill(0), 0);
+  assert.ok(bill(0.4) > 0.8);
+  assert.equal(bill(0.8), 0);
+  assert.equal(bill(1.1), 0);
+});
+
+test('the chorus favours the nearest visible singer whose recording is ready', () => {
+  const flock = {
+    singer: species => ({ species, distance: { magpie: 30, currawong: 4, kookaburra: 2 }[species] }),
+  };
+  for (const [ready, expected] of [
+    [['magpie', 'currawong', 'kookaburra'], 'kookaburra'],
+    [['magpie', 'currawong'], 'currawong'],
+    [['magpie'], 'magpie'],
+  ]) {
+    const next = chorus(() => 0);
+    const recordings = new Set(ready);
+    next(0, mix(), recordings, flock);
+    assert.deepEqual(next(5, mix(), recordings, flock), [expected]);
+  }
+});
+
+test('a close cockatoo leads the chorus, but an absent one never calls from a random branch', () => {
+  for (const species of ['sulphur', 'ganggang', 'galah', 'yellowtail']) {
+    const next = chorus(() => 0.75);
+    const ready = new Set(['magpie', species]);
+    const flock = { singer: name => ({ species: name, distance: name === species ? 6 : 14 }) };
+    next(0, mix(), ready, flock);
+    assert.deepEqual(next(6, mix(), ready, flock), [species]);
+    flock.singer = () => undefined;
+    assert.deepEqual(next(50, mix(), ready, flock), ['magpie']);
+    ready.delete('magpie');
+    assert.deepEqual(next(100, mix(), ready, flock), []);
+    assert.deepEqual(next(150, mix(), ready), []);
+  }
+});
+
+test('one takeoff call interrupts the wait, even if several cockatoos lift together', () => {
+  const next = chorus(() => 0);
+  const ready = new Set(['sulphur', 'galah']);
+  const flock = { singer: name => name === flock.takeoff?.species ? flock.takeoff : undefined };
+  flock.takeoff = { species: 'sulphur', distance: 4 };
+  assert.deepEqual(next(0, mix(), ready, flock), ['sulphur']);
+  assert.deepEqual(next(0.2, mix(), ready, flock), []);
+  flock.takeoff = { species: 'galah', distance: 5 };
+  assert.deepEqual(next(1, mix(), ready, flock), []);
+  flock.takeoff = null;
+  assert.deepEqual(next(4, mix(), ready, flock), []);
+  flock.takeoff = { species: 'galah', distance: 6 };
+  assert.deepEqual(next(8, mix(), ready, flock), ['galah']);
+});
+
+test('takeoff calls respect muted wildlife, sleeping birds, storms and missing recordings', () => {
+  const takeoff = { species: 'ganggang', distance: 6 };
+  const flock = { takeoff, singer: () => takeoff };
+  const ready = new Set(['ganggang']);
+  for (const frame of [{ ...mix(), ganggang: 0 }, mix({ sun: { altitude: -8 } }), mix({}, { storm: true }), mix({ clearance: 140 })]) {
+    assert.deepEqual(chorus()(0, frame, ready, flock), []);
+  }
+  assert.deepEqual(chorus()(0, mix(), new Set(), flock), []);
+});

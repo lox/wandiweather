@@ -179,6 +179,7 @@ async function boot() {
   labels = new Labels($('labels'), viewer);
   const explorer = new Explorer(viewer, canvas);
   const preview = new WeatherPreview(viewer, explorer);
+  addEventListener('resize', () => preview.resize());
   const soaring = new Soaring(explorer);
   const vario = new Vario();
   let varioEnabled = false;
@@ -523,6 +524,7 @@ async function boot() {
     if (!paused) explorer.update(dt, air);
     if (varioEnabled && explorer.pilot && !paused && document.hasFocus()) vario.update(explorer.pilot.climb);
     soaring.update(dt, air, viewer.time);
+    viewer.wildlife.update(dt, sun, state, explorer.calm.matches);
     draw(now, dt);
     sound.update(now, state, explorer, soaring.pilots);
     labels.update(!preview.scene && !practice);

@@ -1,5 +1,13 @@
-// Place the sounds of water, leaves and rain on the same geometry as the viewer.
+// Place wildlife and sound on the same geometry as the viewer.
 import { clamp, lerp, smoothstep } from './maths.js';
+
+// Centres of clear grazing patches, east and south in metres. Each has
+// 37 m of open grass to bound across, with a tree line within 60 m.
+export const PADDOCKS = [
+  [75, -295], [-235, -1225], [105, -2255], [105, -3435], [-505, -3885],
+  [45, 345], [-85, 1115], [-205, 2235], [-875, 3145], [-565, 4355], [195, 5895],
+  [-3045, -6165], [-3955, -6845], [905, -6325], [3195, -4655], [4065, -5615],
+];
 
 const WATER = 112, ROOF = 24;
 const cell = v => Math.floor(v / 128);
@@ -103,8 +111,25 @@ function roofAt(face, x, y, z, roof) {
 }
 
 export class Habitat {
-  constructor(viewer) {
+  constructor(viewer, map, tiles = [], extra = []) {
     this.viewer = viewer;
+    // Keep the established families and their preview poses first.
+    this.paddocks = PADDOCKS.concat(extra);
+    // The full ground texture and fence buffers are released on upload.
+    // Keep one byte per 10 m square and only the timber post tops.
+    if (map) {
+      this.land = new Uint8Array(map.length / 4);
+      for (let i = 0; i < this.land.length; i++) this.land[i] = map[i * 4];
+    }
+    this.fences = new Map();
+    for (const { posts: p } of tiles) {
+      for (let i = 0; i < p.length; i += 4) {
+        if (p[i + 3] >= 1) continue;
+        const k = key(cell(p[i]), cell(p[i + 2]));
+        if (!this.fences.has(k)) this.fences.set(k, []);
+        this.fences.get(k).push(p[i], p[i + 1] + p[i + 3] * 10, p[i + 2]);
+      }
+    }
     this.streams = new Map();
     this.roofs = new Map();
     const { current: { water }, roofs, verandas, footprints } = viewer;
@@ -117,7 +142,8 @@ export class Habitat {
       const length = Math.hypot(dx, dz);
       if (!length) continue;
       index(this.streams, ax + dx / 2, az + dz / 2, WATER + length / 2,
-        { ax, ay, az, dx, dy, dz, length, half: data[a + 5], speed: data[a + 6], end: data[b + 6] });
+        { ax, ay, az, dx, dy, dz, length, half: data[a + 5], speed: data[a + 6], end: data[b + 6],
+          bend: water.bar?.[a / 7] ?? 0, endBend: water.bar?.[b / 7] ?? 0 });
     }
     // Landmarks and lean-to verandas supply pitched faces. Main roofs of
     // ordinary buildings use the rotated footprint at ridge height.
@@ -138,10 +164,34 @@ export class Habitat {
     }
   }
 
+  cover(x, z) {
+    const { x0, y1, width, height, cell } = this.viewer.manifest.cover;
+    const i = Math.floor((x - x0) / cell), j = Math.floor((z + y1) / cell);
+    return i < 0 || j < 0 || i >= width || j >= height ? 0 : this.land[j * width + i];
+  }
+
+  posts(x, z, radius) {
+    const found = [];
+    for (let j = cell(z - radius); j <= cell(z + radius); j++) {
+      for (let i = cell(x - radius); i <= cell(x + radius); i++) {
+        const p = this.fences.get(key(i, j));
+        if (!p) continue;
+        for (let k = 0; k < p.length; k += 3) {
+          if ((p[k] - x) ** 2 + (p[k + 2] - z) ** 2 <= radius * radius) found.push({ x: p[k], y: p[k + 1], z: p[k + 2] });
+        }
+      }
+    }
+    return found;
+  }
+
+  reaches(x, z) {
+    return this.streams.get(key(cell(x), cell(z))) ?? [];
+  }
+
   sample(x, y, z) {
     const pool = source(), riffle = source(), canopy = source(), roof = source();
     const k = key(cell(x), cell(z));
-    for (const r of this.streams.get(k) || []) waterAt(r, x, y, z, pool, riffle);
+    for (const r of this.reaches(x, z)) waterAt(r, x, y, z, pool, riffle);
     forestAt(this.viewer, x, y, z, canopy);
     let sheltered = false;
     for (const face of this.roofs.get(k) || []) if (roofAt(face, x, y, z, roof)) sheltered = true;

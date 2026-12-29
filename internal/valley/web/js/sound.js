@@ -3,9 +3,8 @@
 import { frame } from './frame.js';
 import { FlightSound, flightClips, flightLoops } from './flight-sound.js';
 import { gain, locate, settle, voice } from './sound-voice.js';
-import { Habitat } from './habitat.js';
 import { clamp } from './maths.js';
-import { acousticFrame, callPoint, chorus, gustAt, obstruction, relative, runningWater } from './soundscape.js';
+import { acousticFrame, billMotion, birdClips, callPoint, chorus, gustAt, obstruction, relative, runningWater } from './soundscape.js';
 
 // Group, acoustic centre, horizontal focus. Diffuse wind and rain keep
 // their original stereo image. Water gets narrower as it recedes.
@@ -21,7 +20,7 @@ const beds = {
   cicada: ['wildlife', 'canopy', 0.81],
   crickets: ['wildlife', null, 0],
 };
-const valleyClips = [...Object.keys(beds), 'magpie', 'currawong', 'kookaburra', 'frog', 'thunder'];
+const valleyClips = [...Object.keys(beds), ...birdClips, 'frog', 'thunder'];
 export const clips = [...valleyClips, ...flightClips];
 
 // Trim decoder padding, then fold the beginning into the tail at equal
@@ -38,6 +37,22 @@ export function crossfade(buffer) {
     for (const data of tracks) data[end - count + i] = a * data[end - count + i] + b * data[pad + i];
   }
   return { start: (pad + count) / rate, end: end / rate };
+}
+
+// Loading a tree tile can replace the roost mid-phrase. Stay with the
+// original bird while it's present, even if another bird moves closer.
+function followCall(v, flock, time) {
+  if (!flock.hasSinger(v.point)) {
+    v.point.call = 0;
+    const bird = flock.singer(v.point.species);
+    if (!bird) {
+      settle(v.level.gain, 0, time, 0.045);
+      return false;
+    }
+    v.point = bird;
+  }
+  v.point.call = v.bill((time - v.started) * v.source.playbackRate.value);
+  return true;
 }
 
 class Mix {
@@ -63,7 +78,8 @@ class Mix {
     const response = await fetch(url, { signal });
     if (!response.ok) throw Error('Failed to fetch ' + name + ' (' + response.status + ')');
     const buffer = await this.ctx.decodeAudioData(await response.arrayBuffer());
-    this.recordings.set(name, { buffer, loop: (beds[name] || flightLoops.includes(name)) && crossfade(buffer) });
+    this.recordings.set(name, { buffer, loop: (beds[name] || flightLoops.includes(name)) && crossfade(buffer),
+      bill: birdClips.includes(name) ? billMotion(buffer) : null });
   }
 
   sample(viewer, weather, habitat, time) {
@@ -73,12 +89,13 @@ class Mix {
     const sun = viewer.sky.ephemeris.sun(viewer.time);
     const month = new Date(viewer.time + 10 * 3600000).getUTCMonth() + 1;
     const levels = acousticFrame({ clearance: viewer.clearance, sun, month, breeze, seconds: time }, weather, near);
-    const calls = this.calls(time, levels, this.recordings);
+    if (weather.wildlife === false) for (const name of [...birdClips, 'frog']) levels[name] = 0;
+    const calls = this.calls(time, levels, this.recordings, viewer.wildlife.birds);
     for (const name of valleyClips) {
       const clip = this.recordings.get(name);
       if (!clip) continue;
       const [group, centre, focus] = beds[name] || [name === 'thunder' ? 'weather' : 'wildlife'];
-      const level = levels[name];
+      const level = group === 'wildlife' && weather.wildlife === false ? 0 : levels[name];
       let v = this.playing.get(name);
       // A dry day costs no rain voices. Give silent tails time to fade out.
       if (!v && (clip.loop ? level > 0.001 : calls.includes(name))) {
@@ -86,7 +103,14 @@ class Mix {
         this.playing.set(name, v);
         if (!clip.loop) {
           v.point = callPoint(name, viewer, near, weather.wind);
-          v.source.onended = () => this.playing.delete(name);
+          if (clip.bill && v.point.species) {
+            v.bill = clip.bill;
+            v.started = time;
+          }
+          v.source.onended = () => {
+            if (v.bill) v.point.call = 0;
+            this.playing.delete(name);
+          };
         }
       }
       if (!v) continue;
@@ -127,6 +151,7 @@ class Mix {
       this.nextSample = now + 180;
     }
     for (const [name, v] of this.playing) {
+      if (v.bill && !followCall(v, viewer.wildlife.birds, time)) continue;
       if (!v.point) {
         const side = -Math.cos(viewer.yaw) * weather.wind[0] - Math.sin(viewer.yaw) * weather.wind[1];
         settle(v.pan.pan, v.focus * side / Math.max(weather.speed, 1), time);
@@ -172,7 +197,6 @@ export class ValleySound {
     try {
       await ctx.resume();
       if (signal.aborted) return;
-      this.habitat ??= new Habitat(this.viewer);
       const mix = session.mix = new Mix(ctx, this.levels);
       const files = this.viewer.manifest.audio;
       // Time out only outstanding downloads. A mute retires the entire session,
@@ -202,6 +226,7 @@ export class ValleySound {
     if (!s) return;
     this.session = null;
     s.controller.abort();
+    if (s.mix) for (const v of s.mix.playing.values()) if (v.bill) v.point.call = 0;
     const close = () => s.ctx.close().catch(error => console.warn('Could not close valley audio', error));
     if (s.mix && s.ctx.state === 'running') {
       settle(s.mix.channels.volume.gain, 0, s.ctx.currentTime, 0.009);
@@ -225,7 +250,7 @@ export class ValleySound {
     const s = this.session;
     if (!s?.mix) return;
     try {
-      s.mix.update(now, this.viewer, weather, this.habitat, this.levels.flight > 0 ? explorer : null, pilots);
+      s.mix.update(now, this.viewer, weather, this.viewer.habitat, this.levels.flight > 0 ? explorer : null, pilots);
     } catch (error) {
       this.fail(s, error); // an audio error must never stop the drawing loop
     }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readdirSync } from 'node:fs';
+import { Birds } from '../../internal/valley/web/js/birds.js';
 import { clips, crossfade, ValleySound } from '../../internal/valley/web/js/sound.js';
 
 test('each sound in the mix has an independently served recording', () => {
@@ -49,13 +50,13 @@ test('cancelling during browser resume cannot start a stale mixer or fetch sound
   assert.equal(sound.enabled, false);
 });
 
-// The download path needs the output channels but never renders a frame.
+// Supply just the output channels by default. Playback tests add the voice nodes.
 function loadingSound(t, stalls) {
   class Context {
     resume() {}
     close() { return Promise.resolve(); }
     createDynamicsCompressor() { return { threshold: {}, knee: {}, ratio: {}, connect() {} }; }
-    createGain() { return { gain: {}, connect() {} }; }
+    createGain() { return { gain: { setTargetAtTime(value) { this.value = value; } }, connect() {} }; }
     decodeAudioData() {
       return { length: 1000, sampleRate: 100, numberOfChannels: 1, getChannelData: () => new Float32Array(1000) };
     }
@@ -80,6 +81,11 @@ test('all clips load without AbortSignal.any and the deadline is cleared on succ
   await sound.enable();
   assert.equal(signals.length, clips.length);
   assert.equal(sound.session.mix.recordings.size, clips.length);
+  for (const species of ['sulphur', 'ganggang', 'galah', 'yellowtail']) {
+    const clip = sound.session.mix.recordings.get(species);
+    assert.equal(typeof clip?.bill, 'function', species);
+    assert.ok(!clip.loop);
+  }
   t.mock.timers.tick(30000);
   assert.ok(signals.every(signal => !signal.aborted));
   sound.disable();
@@ -130,4 +136,63 @@ test('an audio permission failure closes the context and allows a fresh attempt'
     assert.equal(sound.enabled, false);
   }
   assert.equal(closed, 2);
+});
+
+test('resetting a perch mid-call transfers the same audio and bill timing to the new bird', async t => {
+  const { sound } = loadingSound(t, () => false);
+  await sound.enable();
+  const { ctx, mix } = sound.session;
+  const param = () => ({ setTargetAtTime(value) { this.value = value; } });
+  const connect = next => next;
+  Object.assign(ctx, {
+    state: 'running',
+    createBufferSource: () => ({ connect, playbackRate: param(), start() {} }),
+    createBiquadFilter: () => ({ connect, frequency: param(), Q: {} }),
+    createPanner: () => ({ connect, positionX: param(), positionY: param(), positionZ: param() }),
+  });
+  const old = { species: 'ganggang', distance: 2, x: 1, y: 2, z: 3, call: 0 };
+  const fresh = { ...old, x: 2 };
+  const roost = (...cockatoos) => Object.assign(new Birds({}, {}), { active: true, cockatoos });
+  const wildlife = { birds: roost(old) };
+  const viewer = { wildlife, camera: { position: { x: 0, y: 0, z: 0 } }, clearance: 2, yaw: 0, pitch: 0,
+    sky: { ephemeris: { sun: () => ({ altitude: 10, azimuth: 90 }) } } };
+  const quiet = { gain: 0, distance: 1 };
+  const habitat = { sample: () => ({ canopy: quiet, pool: quiet, roof: quiet, riffle: quiet }) };
+  const tick = ms => {
+    ctx.currentTime = ms / 1000;
+    mix.update(ms, viewer, { rain: 0, speed: 0, gust: 0 }, habitat);
+  };
+  mix.recordings = new Map([[old.species, { buffer: {}, bill: seconds => 0.1 + seconds }]]);
+  mix.calls = () => [old.species];
+  tick(0);
+  const v = mix.playing.get(old.species);
+  assert.equal(old.call, 0.1);
+  wildlife.birds = roost();
+  tick(40);
+  assert.equal(old.call, 0, 'the original singer stops even while the perch is loading');
+  wildlife.birds.cockatoos = [fresh];
+  tick(80);
+  assert.equal(v.point, fresh);
+  assert.equal(v.pan.positionX.value, fresh.x);
+  assert.equal(fresh.call, 0.1 + 0.08 * v.source.playbackRate.value);
+  wildlife.birds.cockatoos = [old, fresh];
+  tick(120);
+  assert.equal(v.point, fresh, 'walking past another singer cannot move a call');
+  // A late tree tile can replace a whole roost within the same Birds instance.
+  wildlife.birds.cockatoos = [old];
+  tick(160);
+  assert.equal(fresh.call, 0);
+  assert.equal(v.point, old);
+  assert.equal(v.pan.positionX.value, old.x);
+  assert.equal(old.call, 0.1 + 0.16 * v.source.playbackRate.value);
+  wildlife.birds.cockatoos = [];
+  tick(200);
+  assert.equal(old.call, 0);
+  assert.equal(v.level.gain.value, 0, 'fade the recording when the roost empties');
+  wildlife.birds.cockatoos = [fresh];
+  tick(400);
+  assert.ok(fresh.call > 0 && v.level.gain.value > 0);
+  v.source.onended();
+  assert.equal(fresh.call, 0);
+  sound.disable();
 });

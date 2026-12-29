@@ -64,9 +64,10 @@ void main() {
   // Only open sky should follow the wind.
   bool sky = abs(stored - uFarZ) < 1e-7;
   vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, stored * uDepthParams.z + uDepthParams.w, 1.0);
-  // Reserve -2 in history for the moving canopy. Uncovered ground
-  // and sky must not inherit the previous frame's canopy colour.
-  float cloud = tracked ? -2.0 : distant ? float(parallax > 0.0) : -1.0;
+  // Reserve -2 for moving animals and the tracked canopy. When they
+  // uncover grass or sky, discard their colour from the previous frame.
+  bool moving = tracked || soaring;
+  float cloud = moving ? -2.0 : distant ? float(parallax > 0.0) : -1.0;
   vec3 previous = p.xyz / p.w + uMoved;
   if (sky && cloud > 0.0 && uTrackClouds) previous = normalize(p.xyz) + uCloudMoved * (0.001 * parallax / total);
   vec4 q = uToPrevious * vec4(previous, 1.0);
@@ -104,8 +105,44 @@ void main() {
   // Birds and other wings move independently of both terrain and pilot.
   // Prefer this frame so a thin canopy stays visible against the sky.
   if (soaring) k = max(k, 0.7);
-  if (!tracked && recentCloud < -1.5) k = 1.0;
+  if (!moving && recentCloud < -1.5) k = 1.0;
   o = vec4(unsquash(max(toRgb(mix(old, now, k)), 0.0)), cloud);
+}`;
+
+// A fixed aperture for long-lens wildlife previews. Work in linear light
+// after temporal resolve so changing focus never feeds back into history.
+const PORTRAIT = /* glsl */ `
+uniform sampler2D uFrom, uDepth;
+uniform vec2 uSize, uOutput, uJitter, uDefocus;
+out vec4 o;
+float defocus(vec2 uv) {
+  return textureLod(uDepth, uv + uJitter / uSize, 0.0).r * uDefocus.x + uDefocus.y;
+}
+void main() {
+  vec3 centre = texture(uFrom, vUv).rgb;
+  // Keep the in-focus side of a mixed pixel, including the fine hairs
+  // that temporal resolve picked up along a moving silhouette.
+  vec2 h = 0.5 / uSize, k = vec2(h.x, -h.y);
+  float d = defocus(vUv);
+  float blur = min(abs(d), min(abs(defocus(vUv + h)), abs(defocus(vUv - h))));
+  blur = min(blur, min(abs(defocus(vUv + k)), abs(defocus(vUv - k))));
+  float radius = clamp(blur - 0.05, 0.0, d < 0.0 ? 0.35 : 1.0) * 0.012 * uOutput.y;
+  if (radius < 0.4) { o = vec4(centre, 1.0); return; }
+
+  // Rotate a sunflower disc per pixel, fixed across frames. Only gather
+  // from the same side of focus, so fur cannot bleed into the trees.
+  float angle = 6.283185 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec2 dir = vec2(cos(angle), sin(angle));
+  vec3 sum = centre * 0.5;
+  float total = 0.5;
+  for (int i = 0; i < 20; i++) {
+    vec2 uv = vUv + dir * (radius * sqrt((float(i) + 0.5) / 20.0)) / uOutput;
+    float w = smoothstep(0.06, clamp(blur, 0.12, 0.36), sign(d) * defocus(uv));
+    sum += textureLod(uFrom, uv, 0.0).rgb * w;
+    total += w;
+    dir = mat2(-0.737369, 0.675490, -0.675490, -0.737369) * dir;
+  }
+  o = vec4(mix(centre, sum / total, smoothstep(0.4, 1.2, radius)), 1.0);
 }`;
 
 const DOWN = /* glsl */ `
@@ -226,7 +263,7 @@ export class Post {
     this.height = height;
   }
 
-  run({ colour, depth, size, jitter, viewProj, camera, tracked, cloudDrift, time, night, dusk, low, murk, dt, overlay }) {
+  run({ colour, depth, size, jitter, viewProj, camera, tracked, cloudDrift, time, night, dusk, low, murk, dt, overlay, focus = 0 }) {
     const { renderer } = this;
     const [into, from] = this.history;
     // Resize only the destination. The source still holds the bank
@@ -264,10 +301,22 @@ export class Post {
     this.reset = false;
 
     let resolved = into;
-    if (overlay) {
-      this.copy.uniforms.uFrom.value = into.texture;
-      draw(renderer, this.copy, this.over);
-      overlay(this.over);
+    if (focus > 0 || overlay) {
+      let resolve = this.copy;
+      if (focus > 0) {
+        const { uDepth, uSize, uOutput, uJitter } = t;
+        this.portrait ??= pass({
+          fragment: PORTRAIT, uniforms: { uFrom: uniform(null), uDepth, uSize, uOutput, uJitter, uDefocus: uniform(vec2()) },
+        });
+        resolve = this.portrait;
+        // 1 - focus / eyeDistance is affine in stored depth in either
+        // projection. Keep its sign to distinguish near grass from trees.
+        const { x, y, z, w } = t.uDepthParams.value;
+        resolve.uniforms.uDefocus.value.set(-focus * z / y, 1 - focus * (w + x) / y);
+      }
+      resolve.uniforms.uFrom.value = into.texture;
+      draw(renderer, resolve, this.over);
+      if (overlay) overlay(this.over);
       resolved = this.over;
     }
     let source = resolved;

@@ -56,11 +56,37 @@ The weather sets cloud amount, height and drift. [`air.js`](../internal/valley/w
 
 Fog pools over the valley floor. Where the creek bed holds water, a thinner layer of mist rises and drifts with the wind. Its strength follows the same calm, damp conditions as valley fog. The exact banks of mist and gaps in the clouds are simulated. Shafts of light follow the shadows of clouds, ridges and nearby trees.
 
+## Wildlife
+
+Open **Places** and choose **Kangaroo paddock** at dawn or dusk, or **Kookaburra gum** during the day. Both keep the time and weather on the strip. Look for magpies stepping between patches of short grass, pairs of crimson rosellas in the gums and currawongs on bare limbs. In strong wind or heavy rain the birds sit out the weather.
+
+The animals and their locations are simulated. Kangaroos graze in 16 handpicked clearings and in additional [paddocks](../internal/valley/web/js/paddocks.js) identified from the map. Each new mob needs gently sloping grass near shelter and enough space to bound away clear of fences, roads, buildings and water. The same map gives the same territories on every visit.
+
+Press **F** and choose **Test weather** to try these views. **Reset view** brings the animals back. **Exit** restores your camera and time of day.
+
+| Scene | What to watch for |
+|---|---|
+| [Kookaburra](http://localhost:8081/valley?debug=birds) | Turn sound on and wait for the bird to call. Its bill follows the notes. Look for the blue wing tips and the claws gripping the sloping branch. |
+| [Crimson rosella](http://localhost:8081/valley?debug=rosella) | Look for the blue cheek patches, scalloped back and long tail. |
+| [Flock takeoff](http://localhost:8081/valley?debug=flock) | After a short pause, 30 white cockatoos lift from the trees and pasture. Listen for the lead bird as the flock crosses the clearing and banks back to land. |
+| [Sulphur-crested cockatoo](http://localhost:8081/valley?debug=sulphur) | Watch the yellow crest unfold and fold back down. |
+| [Gang-gang cockatoo](http://localhost:8081/valley?debug=ganggang) | Look for the male’s red head and curled crest. His mate has a grey head. |
+| [Galah](http://localhost:8081/valley?debug=galah) | Find the pink lookout on the branch and the rest of the flock feeding in the short grass. |
+| [Yellow-tailed black cockatoo](http://localhost:8081/valley?debug=yellowtail) | Look for the yellow cheek patch and long tail panels. |
+| [Morses Creek](http://localhost:8081/valley?debug=creeklife) | Watch for dragonflies over the pools and a pair of swallows banking along the creek. Fallen leaves drift with the current around rocks and sticks. |
+| [Kangaroos](http://localhost:8081/valley?debug=roos) | Watch a grazer brace on both hands and its tail, then swing both feet forward. Walk closer to see the mob bound away. |
+| [Eastern grey](http://localhost:8081/valley?debug=portrait) | Watch the lookout turn its ears and head before it returns to grazing. |
+| [Pouch joey](http://localhost:8081/valley?debug=joey) | Look below the mother's hands for the joey. It ducks back into the pouch as she leans down. |
+
+[Wildlife](../internal/valley/web/js/wildlife.js) runs on elapsed time, so speeding up the forecast keeps the animals moving at their usual pace. The viewer shares meshes across the flock and mob, adjusting detail to each animal's size on screen. Close to a mob it adds fine guard hairs and a moving shadow on the grass and soil. The grass parts under the animals as they shift their weight. The animal portraits soften the background while the animal is in view. The forest shadow maps can stay cached as the animals move. Reduced motion keeps the perched birds and grazing mobs still and skips the swallows, insects and falling leaves.
+
+Each of the 16 original clearings has a [cockatoo flock](../internal/valley/web/js/flocks.js). Approach the birds on foot or fly low over the paddock to see them take off. They follow individual paths around the clearing and return to their original branches or feeding spots. The portraits hold the flock at rest. If you turn on reduced motion during a flight, the birds return to their perches or feeding spots immediately.
+
 ## Listening to the valley
 
 Your first visit starts silent. Tap **Sound on** when the valley opens or use the speaker button to turn sound on and adjust the mix. You can also click or tab into the 3D view and press **M** to toggle sound while the view has focus. Your browser remembers your choice immediately, along with the overall volume and separate levels for creeks, wind and rain, wildlife and flight. If you left sound on, playback starts when you interact with the valley on your next visit.
 
-The 24 [sound files](VALLEY-SOUNDS.md) total about 2.9 MB. They load on demand and each has its own cache address. Hiding the tab suspends playback. Switching sound off cancels outstanding downloads and closes the audio context.
+The 28 [sound files](VALLEY-SOUNDS.md) total about 3.0 MB. They load on demand and each has its own cache address. Hiding the tab suspends playback. Switching sound off cancels outstanding downloads and closes the audio context.
 
 Try these scenes with headphones. Open **Test weather** in the debug panel to switch scenes. **Exit** restores your previous view and weather.
 
@@ -73,7 +99,7 @@ Try these scenes with headphones. Open **Test weather** in the debug panel to sw
 
 [`habitat.js`](../internal/valley/web/js/habitat.js) samples mapped water, tree crowns and roofs around the eye. It sums short stretches of creek by length, width, speed and distance. The quiet water and whitewater can come from different directions on a bend. [`soundscape.js`](../internal/valley/web/js/soundscape.js) follows the moving gust pattern used to bend the trees. It estimates shelter and muffles sounds behind intervening terrain. Wildlife follows the selected Sun and season, the weather and the habitat. The live feed currently reports rain without identifying thunderstorms, so you’ll hear thunder only in the storm preview.
 
-[`sound.js`](../internal/valley/web/js/sound.js) pans the broad layers in stereo and uses Web Audio's binaural filter for individual calls. A call stays in one place while the listener moves. The audio clock keeps its normal pace when the time strip plays faster. A failed recording leaves the others playing, with a warning in the sound panel.
+[`sound.js`](../internal/valley/web/js/sound.js) pans the broad layers in stereo and uses Web Audio's binaural filter for individual calls. A nearby call follows the bird, even if it takes flight. You can also hear distant birds beyond the visible flock. The audio clock keeps its normal pace when the time strip plays faster. A failed recording leaves the others playing, with a warning in the sound panel.
 
 ## Gliding
 

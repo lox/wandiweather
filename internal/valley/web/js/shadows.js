@@ -1,8 +1,9 @@
 // Shadows at three scales: ridges (a field of shadow heights over the whole
 // map), clouds (a sheet of transmittance) and nearby objects (cascades).
-import { THREE, dataTexture, draw, pass, target, uniform, vec2, vec3, vec4 } from './gpu.js';
+import { HEADER, THREE, dataTexture, draw, pass, target, unbounded, uniform, vec2, vec3, vec4 } from './gpu.js';
 import { HEIGHT_GLSL } from './dem.js';
 import { EARTH_RADIUS } from './frame.js';
+import { smoothstep } from './maths.js';
 
 // For a point on the ground, the field holds how far its line of sight to the
 // Sun is blocked: metres the blocking ridge rises above the ray (negative when
@@ -126,6 +127,15 @@ float ridgeSun(vec2 xz, float up) {
 const RADII = [26, 95, 340, 1250]; // metres around the view covered by each cascade
 const TALLEST = 46; // metres, no tree in the survey is higher
 
+function shadowTarget(size, reversed) {
+  const rt = target(size, size, { depth: true, filter: THREE.NearestFilter, format: THREE.RedFormat, type: THREE.UnsignedByteType });
+  const depth = rt.depthTexture = new THREE.DepthTexture(size, size, THREE.FloatType);
+  depth.format = THREE.DepthFormat;
+  depth.minFilter = depth.magFilter = THREE.LinearFilter;
+  depth.compareFunction = reversed ? THREE.GreaterEqualCompare : THREE.LessEqualCompare;
+  return rt;
+}
+
 // Shadows of trees and buildings: four depth maps of growing reach in one texture,
 // each redrawn only when the view or the Sun has moved enough to matter.
 export class NearShadows {
@@ -137,23 +147,19 @@ export class NearShadows {
     this.scene.matrixWorldAutoUpdate = false;
     this.camera = new THREE.Camera();
     this.camera.updateProjectionMatrix = () => {};
-    this.rt = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, format: THREE.RedFormat, type: THREE.UnsignedByteType });
-    const depth = new THREE.DepthTexture(size, size, THREE.FloatType);
-    depth.format = THREE.DepthFormat;
-    depth.minFilter = depth.magFilter = THREE.LinearFilter;
-    depth.compareFunction = reversed ? THREE.GreaterEqualCompare : THREE.LessEqualCompare;
-    this.rt.depthTexture = depth;
+    this.rt = shadowTarget(size, reversed);
     // At night no map is drawn, but a shadow sampler must still find a depth texture or nothing draws at all.
     renderer.initRenderTarget(this.rt);
     this.cascades = RADII.map((radius, k) => ({ radius, k, matrix: new THREE.Matrix4(), centre: vec3(NaN, 0, 0), sun: vec3(), on: false }));
     this.toLight = { uToLight: uniform(new THREE.Matrix4()), uLightDepth: uniform(reversed ? vec2(-1, 1) : vec2(2, -1)) };
     this.shared = {
-      uNear: uniform(depth),
+      uNear: uniform(this.rt.depthTexture),
       uNearMatrix: uniform(this.cascades.map((c) => c.matrix)),
       uNearOn: uniform(vec4()),
       uNearReach: uniform(0),
       uNearSign: uniform(reversed ? -1 : 1),
     };
+    this.mob = new MobShadow(this);
   }
 
   // Redraw the affected maps next time the casters change.
@@ -226,6 +232,90 @@ uniform vec2 uLightDepth;
 vec4 castPosition(vec3 world) {
   vec3 p = (uToLight * vec4(world, 1.0)).xyz;
   return vec4(p.xy * 2.0 - 1.0, clamp(p.z, 0.0, 1.0) * uLightDepth.x + uLightDepth.y, 1.0);
+}
+`;
+
+// Grazing mobs are hundreds of metres apart. Fit one small moving map
+// around the nearest, keeping all four forest cascades cached as we walk.
+class MobShadow {
+  constructor(near) {
+    this.near = near;
+    this.shared = {
+      // Bind a valid comparison texture until we first meet a mob.
+      uMobDepth: uniform(near.rt.depthTexture), uMobMatrix: uniform(new THREE.Matrix4()),
+      uMobStrength: uniform(0), uMobReversed: uniform(near.reversed),
+    };
+  }
+
+  create() {
+    this.rt = shadowTarget(this.near.size / 8, this.near.reversed);
+    this.shared.uMobDepth.value = this.rt.depthTexture;
+    this.scene = new THREE.Scene();
+    this.geometry = unbounded(new THREE.BufferGeometry());
+    const caster = new THREE.Mesh(this.geometry, new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, side: THREE.DoubleSide, colorWrite: false,
+      uniforms: { uToLight: this.shared.uMobMatrix, uLightDepth: this.near.toLight.uLightDepth },
+      vertexShader: `${HEADER}${CAST_GLSL}
+        in vec3 position;
+        void main() { gl_Position = castPosition(position); }`,
+      fragmentShader: `${HEADER}\nout vec4 o; void main() { o = vec4(1.0); }`,
+    }));
+    caster.frustumCulled = false;
+    this.scene.add(caster);
+  }
+
+  update({ batch, kangaroos }, eye, sun) {
+    const { uMobMatrix, uMobStrength } = this.shared;
+    uMobStrength.value = 0;
+    if (!batch.kangarooCount || !sun || sun.y <= 0.01) return;
+    let nearest, range = 72;
+    for (const mob of kangaroos.mobs) for (const a of mob) {
+      const d = Math.hypot(a.x - eye.x, a.y - eye.y, a.z - eye.z);
+      if (d < range) { range = d; nearest = mob; }
+    }
+    if (!nearest) return;
+    if (!this.rt) this.create();
+    uMobStrength.value = smoothstep(72, 48, range);
+    // Share animated world-space vertices without changing the main draw
+    // range, which also includes birds. No second pose or GPU upload.
+    const skin = batch.skin.mesh.geometry;
+    this.geometry.setAttribute('position', skin.attributes.position);
+    this.geometry.setIndex(skin.index);
+    this.geometry.setDrawRange(0, batch.kangarooCount);
+
+    const centre = vec3();
+    for (const a of nearest) centre.add(a);
+    centre.multiplyScalar(1 / nearest.length);
+    const right = vec3().crossVectors(sun.y > 0.99 ? vec3(1, 0, 0) : vec3(0, 1, 0), sun).normalize();
+    const up = vec3().crossVectors(sun, right);
+    // Twenty metres across, snapped to whole texels. The long depth
+    // range leaves room for sunset shadows down a slope.
+    const snap = axis => Math.round(centre.dot(axis) * this.rt.width / 20) / this.rt.width;
+    uMobMatrix.value.set(
+      right.x / 20, right.y / 20, right.z / 20, 0.5 - snap(right),
+      up.x / 20, up.y / 20, up.z / 20, 0.5 - snap(up),
+      -sun.x / 64, -sun.y / 64, -sun.z / 64, (centre.dot(sun) + 12) / 64,
+      0, 0, 0, 1,
+    );
+    const { renderer, camera } = this.near;
+    renderer.setRenderTarget(this.rt);
+    renderer.clear(false, true, false);
+    renderer.render(this.scene, camera);
+  }
+}
+
+export const MOB_GLSL = /* glsl */ `
+uniform highp sampler2DShadow uMobDepth;
+uniform mat4 uMobMatrix;
+uniform float uMobStrength;
+uniform bool uMobReversed;
+float mobShade(vec3 p) {
+  if (uMobStrength == 0.0) return 0.0;
+  vec3 q = (uMobMatrix * vec4(p, 1.0)).xyz;
+  if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) return 0.0;
+  q.z -= 0.03 / 64.0;
+  if (uMobReversed) q.z = 1.0 - q.z;
+  return uMobStrength * (1.0 - texture(uMobDepth, q));
 }
 `;
 

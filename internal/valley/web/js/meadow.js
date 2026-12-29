@@ -8,7 +8,7 @@ import { BRACKEN_GLSL, PAINT_GLSL, ROOT_GLSL } from './ground.js';
 import { BRAMBLE, FERN, LEAF_LAYERS, TUSSOCK } from './leaves.js';
 import { Litter } from './litter.js';
 import { sedge } from './sedge.js';
-import { CAST_GLSL, SHADOW_GLSL } from './shadows.js';
+import { CAST_GLSL, MOB_GLSL, SHADOW_GLSL } from './shadows.js';
 import { LEAF_LIGHT_GLSL, WIND_GLSL } from './trees.js';
 
 const STRIP = 4; // short runs keep fewer off-screen cells attached to visible ones
@@ -109,6 +109,7 @@ float bankStep(Spot s, vec2 xz) {
 `;
 
 const PLANT_FRAGMENT_HEAD = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${LAMP_GLSL}${LEAF_LIGHT_GLSL}${SHADOW_GLSL}
+${MOB_GLSL}
 in vec3 vWorld, vNormal, vTone; in vec4 vCoord; // texture place and layer, shade
 uniform vec3 uCamera; uniform float uFrame, uWet;
 out vec4 o;
@@ -116,12 +117,53 @@ vec3 lit(vec3 albedo, vec3 n, float ao, float noise) {
   vec3 toEye = normalize(uCamera - vWorld);
   float cloud = cloudSun(vWorld), sun = ridgeSun(vWorld.xz, 0.2) * cloud;
   vec3 bounce = bounceAt(vWorld.xz, cloud, uWet);
-  if (sun > 0.001) sun *= nearSun(vWorld, n, distance(uCamera, vWorld), noise);
+  if (sun > 0.001) sun *= nearSun(vWorld, n, distance(uCamera, vWorld), noise) * (1.0 - mobShade(vWorld));
   return lightLeaf(albedo * (1.0 - 0.2 * uWet), n, toEye, sun, ao, vec2(0.25 + 0.6 * uWet, 0.55), bounce) + albedo * ao * lampLight(vWorld, n);
 }
 `;
 
+// Three vec4s per animal in the nearest mob. Project the grass root into
+// its pose once per vertex, so both card and blade detail stay in contact.
+// Use the plant's unbent root to keep the effect steady in strong wind.
+const GRAZE_GLSL = /* glsl */ `
+uniform int uGrazerCount;
+uniform vec4 uGrazers[15];
+uniform vec3 uForage;
+float graze(vec2 root, inout float tall, inout vec2 lean) {
+  // Short turf at the feeding patch, including while the birds circle.
+  // The existing sward noise still varies each clump and individual blade.
+  if (uForage.z > 0.0) {
+    vec2 d = root - uForage.xy;
+    tall *= 1.0 - 0.71 * uForage.z * (1.0 - smoothstep(64.0, 225.0, dot(d, d)));
+  }
+  for (int i = 0; i < uGrazerCount; i++) {
+    vec4 frame = uGrazers[3 * i];
+    vec2 d = root - frame.xy;
+    if (dot(d, d) > 3.0) continue;
+    vec2 side = vec2(-frame.w, frame.z);
+    float f = dot(d, frame.zw), w = dot(d, side);
+    vec4 back = uGrazers[3 * i + 1], front = uGrazers[3 * i + 2];
+    float foot = f - back.x, tail = f - back.z;
+    vec2 toes = vec2(foot - clamp(foot, -0.13, 0.23), abs(w) - 0.114);
+    vec2 rest = vec2(tail - clamp(tail, -1.19, -0.62), w);
+    vec2 paw = vec2(f - front.x, abs(w) - 0.117);
+    vec2 nose = vec2(f - front.z, w);
+    float pressure = max(
+      max(back.y * (1.0 - smoothstep(0.001, 0.031, dot(toes, toes))),
+          back.w * (1.0 - smoothstep(0.001, 0.036, dot(rest, rest)))),
+      max(front.y * (1.0 - smoothstep(0.001, 0.024, dot(paw, paw))),
+          front.w * (1.0 - smoothstep(0.003, 0.048, dot(nose, nose)))));
+    if (pressure <= 0.0) continue;
+    lean += side * clamp(w * 16.0, -1.0, 1.0) * (pressure * tall * 0.48);
+    tall *= 1.0 - 0.72 * pressure;
+    return 1.0 - pressure * 0.48;
+  }
+  return 1.0;
+}
+`;
+
 const BLADE_VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${HEIGHT_GLSL}${PAINT_GLSL}${WIND_GLSL}${SPOT_GLSL}
+${GRAZE_GLSL}
 in vec3 position; // side, share of height, which blade
 in vec4 blade; // offset in the cell, facing, height
 uniform float uPerRadian; uniform vec4 uLeaf;
@@ -148,6 +190,7 @@ void main() {
   vec2 bend = lean * (0.22 + 0.35 * fract(blade.w * 7.0)) * (seed ? 0.5 : 1.0) + uWind.xy * gust * (0.8 + 0.35 * beat);
   float over = length(bend);
   bend *= tall / max(1.0, over * 0.9);
+  float contact = graze(p.xz, tall, bend);
   p.xz += bend * t * t;
   p.y += tall * t * (1.0 - 0.32 * min(over * over, 1.4) * t);
   vec3 to = normalize(uCamera - p), side = normalize(mix(vec3(-lean.y, 0.0, lean.x), normalize(cross(vec3(0.0, 1.0, 0.0), to)), 0.55));
@@ -162,7 +205,7 @@ void main() {
   vTone = mix(fresh, old, step(dry, 0.16 + 0.5 * straw)) * (0.80 + 0.45 * blade.w) * mix(1.35, 1.75, s.canopy);
   vTone = bankTone(s, vTone);
   if (seed) vTone = mix(vTone, mix(vec3(0.21, 0.155, 0.070), vec3(0.17, 0.110, 0.068), s.r.y), t < 0.7 ? 0.35 : 1.0);
-  vCoord = vec4(0.0, t, 0.0, mix(0.5, 1.0, t) * (1.0 - 0.35 * s.canopy));
+  vCoord = vec4(0.0, t, 0.0, contact * mix(0.5, 1.0, t) * (1.0 - 0.35 * s.canopy));
   gl_Position = uViewProj * vec4(fromCamera(p), 1.0);
 }`;
 
@@ -400,6 +443,7 @@ void main() {
 }`;
 
 const TUFT_VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}${NOISE_GLSL}${HEIGHT_GLSL}${PAINT_GLSL}${WIND_GLSL}${SPOT_GLSL}
+${GRAZE_GLSL}
 in vec3 position; // side, up, which card
 uniform float uInner; // nothing nearer than this
 out vec3 vWorld, vNormal, vTone; out vec4 vCoord;
@@ -419,15 +463,17 @@ void main() {
   float a = s.r.x * 6.2832 + position.z * 1.5708;
   vec2 dir = vec2(cos(a), sin(a));
   float w = windAt(s.at.xz), lean = min(w * 0.05, 0.8) * (0.85 + 0.3 * sin(uTime * 3.1 + s.at.x * 1.3 + s.at.z)) * tall;
+  vec2 wind = uWind.xy * lean;
+  float contact = graze(s.at.xz, tall, wind);
   vec3 p = s.at + vec3(dir.x, 0.0, dir.y) * position.x * (tall * 0.7 + 0.16 + 0.42 * (uCell - 0.42)) * (s.kind >= 5 && s.kind < 10 ? 0.6 : 1.0) + vec3(0.0, position.y * tall * 1.08 - 0.02, 0.0);
   p.y += bankStep(s, p.xz);
-  p.xz += uWind.xy * lean * position.y * position.y;
+  p.xz += wind * position.y * position.y;
   p.y -= dot(p.xz - s.at.xz, s.up.xz) / s.up.y * (1.0 - position.y);
   vWorld = p; vNormal = normalize(s.up + 0.3 * vec3(-dir.y, 0.0, dir.x));
   float straw = smoothstep(0.86, 1.5, s.tone.r / max(s.tone.g, 1e-3));
   vTone = s.tone * mix(vec3(0.88, 1.10, 0.80), vec3(1.14, 1.08, 0.82), step(fract(s.r.y * 7.0), 0.12 + 0.5 * straw)) * mix(1.3, 1.7, s.canopy);
   vTone = bankTone(s, vTone);
-  vCoord = vec4(position.x * 0.5 + 0.5, 1.0 - position.y, ${TUSSOCK}.0, mix(0.55, 1.0, position.y) * (1.0 - 0.35 * s.canopy));
+  vCoord = vec4(position.x * 0.5 + 0.5, 1.0 - position.y, ${TUSSOCK}.0, contact * mix(0.55, 1.0, position.y) * (1.0 - 0.35 * s.canopy));
   gl_Position = uViewProj * vec4(fromCamera(p), 1.0);
 }`;
 

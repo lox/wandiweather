@@ -420,6 +420,21 @@ function snags(nodes, rnd) {
   return limbs;
 }
 
+// Round the snag at its joint only. The last half of the limb, where
+// the feet sit, keeps the same slope and taper at both detail levels.
+function perchBend(limb) {
+  if (limb.length !== 3) return limb;
+  const [base, joint, tip] = limb;
+  const bend = [base];
+  for (let i = 0; i <= 4; i++) {
+    const t = i / 4;
+    const a = 0.36 * (1 - t) ** 2, b = 0.3 * t * t;
+    bend.push(joint.map((v, k) => v + a * (base[k] - v) + b * (tip[k] - v)));
+  }
+  bend.push(tip);
+  return bend;
+}
+
 // Slender shoots arch out of the crown and turn down. Keep the same
 // endpoints in the coarser mesh, with fewer sprays along each shoot.
 function weepingShoots(m, s, clumps, shade, detail) {
@@ -449,10 +464,18 @@ function weepingShoots(m, s, clumps, shade, detail) {
   }
 }
 
-function leafy(s, rnd) {
+function leafy(s, rnd, perches) {
   const { clumps, nodes } = (s.forks ? branching : filling)(s, rnd);
   const lines = limbs(nodes);
   const broken = s.forks ? snags(nodes, rnd) : [];
+  // A bare snag gives a clear view below the crown. Keep the centreline
+  // and tangent so both feet follow the slope of the bark.
+  for (const limb of broken) {
+    const elbow = limb.at(-2), tip = limb.at(-1);
+    const t = Math.min(0.5, 0.28 / len(sub(tip, elbow)));
+    const perch = tip.map((v, i) => v + t * (elbow[i] - v));
+    if (perch[3] > 0.012 && Math.hypot(perch[0], perch[2]) > 0.3) perches.push([...perch, ...sub(tip, elbow)]);
+  }
   // Half the leaf in a clump faces any one way.
   const sky = skyThrough(clumps, s.flat, (0.5 * 0.35 * s.cards * s.card ** 2) / (4.19 * s.clump ** 3 * s.flat));
   const shade = (p) => 0.25 + 0.7 * sky(p);
@@ -474,10 +497,21 @@ function leafy(s, rnd) {
       const sides = detail === 1 ? (line[0] === 0 ? 5 : 3) : thick > s.trunk * 0.5 ? 9 : thick > s.trunk * 0.2 ? 6 : 4;
       const fluted = s.forks && line[0] === 0;
       const path = detail === 1 ? pts.filter((_, i) => i % 2 === 0 || i === pts.length - 1) : pts;
+      if (detail && s.forks && !fluted && perches.length < 4) {
+        for (let i = 2; i + 1 < path.length; i++) {
+          const [x, y, z, r] = path[i], [a, b, c] = path[i + 1];
+          if (r > 0.02 && y > 1 && Math.hypot(x, z) > 0.65 && Math.abs(y - b) < 0.7 * Math.hypot(x - a, z - c)) {
+            perches.push([...path[i], ...sub(path[i + 1], path[i])]);
+            break;
+          }
+        }
+      }
       if (fluted) path.splice(1, 0, [0, 0, 0, s.trunk * 1.45]);
       m.tube(detail === 0 && thick > s.trunk * 0.18 ? supple(path) : path, sides, s.bark, shade, { fluted });
     }
-    for (const limb of broken) m.tube(limb, detail === 0 ? 7 : 4, s.bark, shade, { broken: true });
+    for (const limb of broken) {
+      m.tube(detail === 0 ? perchBend(limb) : limb, detail === 0 ? 7 : 4, s.bark, shade, { broken: true });
+    }
     if (detail === 0) {
       if (s.bark === BARK.smooth) {
         const joints = nodes.filter((n) => n.trunk && n.p[1] > 0.5);
@@ -582,7 +616,8 @@ function conifer(s, rnd) {
 export function growTrees() {
   return Object.entries(SPECIES).flatMap(([form, s]) => [s, ...(s.slim ? [{ ...s, ...s.slim }] : [])].flatMap((build, slim) => Array.from({ length: build.variants }, (_, v) => {
     const rnd = random(1000 + form * 97 + v * 13 + slim * 41);
-    const lods = (s.conifer ? conifer : leafy)(build, rnd);
-    return { form: Number(form), height: build.height, radius: build.radius, trunk: build.trunk, bark: build.bark, below: slim ? s.slim.below : 0, lods };
+    const perches = [];
+    const lods = (s.conifer ? conifer : leafy)(build, rnd, perches);
+    return { form: Number(form), height: build.height, radius: build.radius, trunk: build.trunk, bark: build.bark, below: slim ? s.slim.below : 0, lods, perches };
   })));
 }
