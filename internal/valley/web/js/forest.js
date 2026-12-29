@@ -24,7 +24,7 @@ const UNDER = {
 // width in metres of the strip just outside the forest.
 const EDGE = {
   1: { chance: 0.15, count: 2, width: 2 }, // grass
-  6: { chance: 0.62, count: 3, width: 5.5 }, // clearfell
+  6: { chance: 0.62, count: 3, width: 8.5 }, // clearfell, beyond the gap left for mature trees
   12: { chance: 0.3, count: 2, width: 5.5 }, // scrub
 };
 
@@ -155,7 +155,8 @@ function creekGums({ creeks, landmarks: { ground } }, cover, made, decks, blocke
   return blocks;
 }
 
-// Two-metre cells. Keep a wider gap to a tall tree than to a sapling.
+// Search the full clearance of a tall tree, even when planting a sapling.
+const TALL_GAP = 3; // two-metre cells
 function gapPlanter(taken, extra, x0, z0, raw, counts, n) {
   taken.fill(0);
   const cell = (x, z) => Math.floor((x - x0) / 2) + Math.floor((z - z0) / 2) * 512;
@@ -165,18 +166,18 @@ function gapPlanter(taken, extra, x0, z0, raw, counts, n) {
     for (const end = i + counts[t]; i < end; i++) {
       const k = cell(tx + raw[64 + i], tz + raw[64 + n + i]);
       const height = raw[64 + 2 * n + i] / 4;
-      taken[k] = Math.max(taken[k], height < 7 ? 1 : height < 12 ? 2 : 3);
+      taken[k] = Math.max(taken[k], height < 7 ? 1 : height < 12 ? 2 : TALL_GAP);
     }
-    for (const [x, z] of extra[t]) taken[cell(x, z)] = 3;
+    for (const [x, z] of extra[t]) taken[cell(x, z)] = TALL_GAP;
   }
   return (tree, space) => {
     const [x, z] = tree;
     const u = x - x0, v = z - z0;
     // A neighbouring block may not have arrived yet.
-    if (Math.min(u, v, 1024 - u, 1024 - v) <= 2 * space) return;
+    if (Math.min(u, v, 1024 - u, 1024 - v) <= 2 * TALL_GAP) return;
     const k = cell(x, z);
-    for (let r = -space; r <= space; r++) {
-      for (let c = -space; c <= space; c++) {
+    for (let r = -TALL_GAP; r <= TALL_GAP; r++) {
+      for (let c = -TALL_GAP; c <= TALL_GAP; c++) {
         if (taken[k + r * 512 + c] >= Math.max(1, Math.abs(r), Math.abs(c))) return;
       }
     }
@@ -251,7 +252,7 @@ export async function unpackForest({ manifest, features, cover, from }, part) {
     const n = counts.reduce((a, b) => a + b, 0);
     const extra = Array.from({ length: 16 }, (_, t) => planted.get(`${bx * 4 + (t & 3)},${by * 4 + (t >> 2)}`) || []);
     const plant = gapPlanter(taken, extra, x0, z0, raw, counts, n);
-    for (const gum of gums.get(`${bx},${by}`) || []) plant(gum, 3);
+    for (const gum of gums.get(`${bx},${by}`) || []) plant(gum, TALL_GAP);
     forestEdges(cover, x0, z0, clearEdge, plant);
     const data = new Uint16Array((3 * n + extra.reduce((a, e) => a + e.length, 0)) * 4);
     const starts = new Uint32Array(17);

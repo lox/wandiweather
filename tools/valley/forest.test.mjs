@@ -66,11 +66,11 @@ test('regrowth tapers into the clearing in broken groups, independent of block a
   assert.ok(first.some((p, i) => i && p.x - first[i - 1].x > 35));
   assert.ok(first.some(p => p.form === FORM.youngPine));
   assert.ok(first.some(p => p.form === FORM.shrub));
-  assert.ok(first.every(p => p.height < 7 && p.z > z + 510 && p.z < z + 517));
+  assert.ok(first.every(p => p.height < 7 && p.z > z + 510 && p.z < z + 520));
   assert.ok(first.some(p => p.x < PACK.x0 + 1024) && first.some(p => p.x > PACK.x0 + 1024));
   assert.equal(new Set(first.map(p => [p.x, p.z].join())).size, first.length);
   const averageHeight = trees => trees.reduce((sum, p) => sum + p.height, 0) / trees.length;
-  const inner = first.filter(p => p.z < z + 512), outer = first.filter(p => p.z > z + 514);
+  const inner = first.filter(p => p.z < z + 513), outer = first.filter(p => p.z > z + 517);
   assert.ok(averageHeight(inner) > averageHeight(outer) + 1, 'smaller regrowth farther into the clearing');
 });
 
@@ -85,6 +85,27 @@ test('edge plants leave room for surveyed and hand-planted trees and each other'
   }
 });
 
+test('saplings respect the wider clearance of tall trees, including across unloaded blocks', async t => {
+  const options = { cover: margin(), creeks: [] };
+  const edge = await forest(t, options);
+  const border = PACK.x0 + 1024;
+  const pine = edge.find(p => p.form === FORM.youngPine && p.x > PACK.x0 + 12 && p.x < border - 12);
+  assert.ok(pine);
+  const gumX = pine.x + 4;
+  const plants = [[gumX, pine.z, 19, FORM.openGum, 5, true]];
+  const planted = await forest(t, { ...options, plants });
+  assert.ok(planted.every(p => Math.hypot(p.x - gumX, p.z - pine.z) >= 6));
+  assert.ok(edge.every(p => Math.abs(p.x - border) > 6));
+  assert.ok(edge.some((p, i) => edge.slice(0, i).some(q => Math.hypot(p.x - q.x, p.z - q.z) < 6)));
+});
+
+test('dense stands still leave room for regrowth in the first harvested cell', async t => {
+  const plants = Array.from({ length: 510 }, (_, i) => [PACK.x0 + 4 * i, z + 509.5, 19, FORM.openGum, 5, true]);
+  const edge = await forest(t, { cover: margin(), creeks: [], plants });
+  assert.ok(edge.some(p => p.form === FORM.youngPine && p.z > z + 517));
+  assert.ok(edge.every(p => p.z >= z + 516 && p.z < z + 520));
+});
+
 test('forest margins respect land use, roads, water and the outside of the cover map', async t => {
   const grow = cover => forest(t, { cover, creeks: [] });
   for (const land of [2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14]) assert.deepEqual(await grow(margin(land)), []);
@@ -94,7 +115,8 @@ test('forest margins respect land use, roads, water and the outside of the cover
   const grass = await grow(margin(1, 8));
   assert.ok(grass.length > 0 && grass.length < scrub.length);
   assert.ok(grass.every(p => p.form === FORM.shrub && p.z < z + 513));
-  const across = { p: [PACK.x0 * 10, -(z + 513) * 10, 20400, 0], z: [3000, 0], w: 140 };
+  // Centre the five-metre power easement on the full ten-metre cover cell.
+  const across = { p: [PACK.x0 * 10, -(z + 515) * 10, 20400, 0], z: [3000, 0], w: 140 };
   assert.deepEqual(await forest(t, { cover: margin(), roads: [across], creeks: [] }), []);
   assert.deepEqual(await forest(t, { cover: margin(), creeks: [across] }), []);
   assert.deepEqual(await forest(t, { cover: margin(), creeks: [], power: [across] }), []);
