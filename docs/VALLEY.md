@@ -127,6 +127,8 @@ To try it above Bright, open `/valley?paraglide=practice#-155,3872,450,330,-7`. 
 
 Just before touchdown, press **Shift + S** or drag all the way down to flare. The wing trades speed for a softer landing. Brake too early and the effect wears off before touchdown. The pilot runs a few steps as the wing settles, then you’re back in **Walk**.
 
+At contact the [wing physics](../internal/valley/web/js/paraglider.js) measure speed into the local slope and speed along it before resetting the pilot. A harder impact bends the knees further, pitches the harness forward and gives a heavier first footfall. Speed along the slope carries the pilot into the run. The boots and sound follow the distance covered. The chase view stays back through the run and fades into Walk. With reduced motion it cuts directly to Walk. In pilot view you’re already at eye height.
+
 A sudden loss of airflow under one tip can fold it under. The pilot rolls and turns towards that side, and the lines go slack. When the centre and both tips unload together, the leading edge can fold across the span. The wing slows, then surges as it fills. Using the speed bar makes a collapse more likely in rough air. Listen for the fabric rustling and the snap as it reopens.
 
 Beyond the detailed walking map you return to **Fly**. Saved views open hovering. The old `/valley?paraglide` shortcut opens a wing at the starting view.
@@ -135,9 +137,17 @@ For a listening flight, turn on the top speaker, choose **Glide** and press **V*
 
 [`flight-sound.js`](../internal/valley/web/js/flight-sound.js) follows airspeed, bank and changes in rising air. The canopy flutters as you enter and leave a thermal and quietens in steady lift. On touchdown, [`landing-surface.js`](../internal/valley/web/js/landing-surface.js) checks the ground and channel under the pilot's feet to choose between footsteps and splashes. Raised decks sound like timber, and hard ground uses shorter, higher-pitched steps.
 
+Choose **Landing practice** from Glide or open `/valley?paraglide=landing`. The [lessons](../internal/valley/web/js/landing-practice.js) all finish at the windsock paddock near Mystic.
+
+- **Flare** starts 10 m up, lined up with the field. At **Flare now**, hold **Shift + S** or drag fully down until touchdown. Compare your flare height and impact speed after each attempt.
+- **Approach** starts 80 m up and off to one side. Use the arrow to line up with the field.
+- **Full landing** starts 250 m above the paddock. Fly downwind until the arrow points back to the field.
+
+**Try again** or **R** restarts the chosen approach, even mid-flight. Each attempt begins with the same open wing, light northerly and gust pattern. During the lesson the wind and wing advance together at 60 steps per second and thermals are off. Choose **Continue** after landing or **Exit** in the air to restore valley weather.
+
 Wind and sunlight follow the valley’s time strip. **Sunny practice** temporarily sets a sunny summer afternoon with a light northerly. Choose **Valley weather** or leave Glide to return to the previous time and season.
 
-To try a short approach near Mystic, open `/valley?paraglide=practice#-1456,2640,160,325,-7`. In practice, the orange arrow gives the heading to a nearby thermal, allowing for drift. Let go of W and S. At **Gentle right**, hold **D** or drag partway right to circle in the thermal. The practice strip shows how much height you’ve gained since entering the turn.
+To try a short approach near Mystic, open `/valley?paraglide=practice#-1456,2640,160,325,-7`. In Sunny practice, the orange arrow gives the heading to a nearby thermal, allowing for drift. Let go of W and S. At **Gentle right**, hold **D** or drag partway right to circle in the thermal. The practice strip shows how much height you’ve gained since entering the turn.
 
 Two **Gusty practice** links use a simulated northwesterly at 36 km/h gusting to 63 km/h. Leave the controls centred to fly through the same patch of broken air from different angles. The wing responds to the terrain and moving wind, so steering or changing speed can change the outcome.
 

@@ -21,6 +21,8 @@ const FIELDS = [
   { x: -135, z: -1245, bearing: 320, via: [NOSE, SPUR, VALLEY] },
 ];
 
+export const PADDOCK = FIELDS[0];
+
 function population(air) {
   const speed = Math.hypot(...air.wind);
   if (air.day < 0.2 || air.base < 870 || air.rain >= 0.1 || air.wet > 0.8 ||

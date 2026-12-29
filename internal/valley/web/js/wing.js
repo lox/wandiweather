@@ -2,7 +2,8 @@
 // The pilot looks down -Z. The mesh follows the suspension lines.
 import { HEADER, THREE, settled, uniform, vec2, vec3, vec4 } from './gpu.js';
 import { CAMERA_GLSL, LIGHT_GLSL, pick } from './frame.js';
-import { lerp, smoothstep } from './maths.js';
+import { clamp, lerp, smoothstep } from './maths.js';
+import { STEP_LENGTH } from './paraglider.js';
 import { Place, cloth, paint as trim } from './joinery.js';
 import { MATERIAL, Solid } from './solid.js';
 
@@ -324,6 +325,48 @@ function inflate(m, p, inflation) {
 const unswing = new THREE.Matrix4(), turn = new THREE.Matrix4();
 const crown = section(0, 0, 1)[1];
 
+// Solve the forward knee as the intersection of two circles. Both
+// links keep their seated lengths as the ankle moves below the hip.
+function bendLeg(leg, y, z) {
+  const thigh2 = 0.03 ** 2 + 0.43 ** 2, shin2 = 0.41 ** 2 + 0.14 ** 2;
+  const reach2 = y * y + z * z;
+  const along = 0.5 + (thigh2 - shin2) / (2 * reach2);
+  const bend = Math.sqrt(Math.max(0, thigh2 / reach2 - along ** 2));
+  leg.set(y * along - z * bend - 0.03, z * along + y * bend + 0.43, y + 0.38, z + 0.57);
+}
+
+function land(p, harness, legs, boots, gait, steps) {
+  const { heading, compression = 0, stumble = 0 } = p;
+  const { slope: [sx, sz], dx, dz } = p.touchdown;
+  // Run along the ground track even if a crosswind carried us sideways.
+  const track = dx || dz ? Math.atan2(dx, -dz) : heading;
+  const across = clamp(sx * Math.cos(track) + sz * Math.sin(track), -0.5, 0.5);
+  const behind = clamp(sz * Math.cos(track) - sx * Math.sin(track), -0.5, 0.5);
+  const grade = Math.hypot(1, behind);
+  const reach = 0.15 * STEP_LENGTH * gait / grade;
+  // Lower the pelvis to absorb the impact and keep the downhill boot
+  // within reach. The shoulders pitch forwards as the pilot stumbles.
+  const drop = Math.min(0.34, 0.22 * compression + 0.13 * stumble
+    + 0.06 * gait + 0.108 * Math.abs(across) + reach * Math.abs(behind));
+  const pitch = -0.18 * compression - 0.68 * stumble;
+  const c = Math.cos(pitch), s = Math.sin(pitch);
+  unswing.makeRotationZ(p.swing).multiply(turn.makeRotationX(p.surge));
+  harness.makeRotationY(heading - track).multiply(turn.makeRotationX(pitch)).setPosition(0, -drop, 0).premultiply(unswing);
+  for (let i = 0; i < 2; i++) {
+    // Plant on the same step boundary as the footfall. While planted,
+    // the boot travels back by exactly the distance the pilot advances.
+    const phase = (steps + i) % 2;
+    const swing = Math.PI * Math.max(0, phase - 0.3) / 1.7;
+    const lift = gait * Math.sin(swing) ** 2;
+    const z = reach * (phase < 0.3 ? phase / 0.15 - 1 : Math.cos(swing));
+    const y = -0.92 + drop + 0.085 * grade + (i ? 0.108 : -0.108) * across + z * behind + 0.15 * lift;
+    // Solve in the pitched harness frame to leave planted soles level
+    // with the field even while the rest of the body pitches forward.
+    bendLeg(legs[i], c * y + s * z, c * z - s * y);
+    boots.setComponent(i, -Math.atan(behind) - pitch - 0.4 * lift);
+  }
+}
+
 export function poseWing(mesh, p) {
   const { uStall, uFolds, uFoil, uFoilNormal, uHarness, uLegs, uBootTilt, uBrakes } = mesh.material.uniforms;
   const foil = uFoil.value, harness = uHarness.value;
@@ -355,12 +398,11 @@ export function poseWing(mesh, p) {
   }
   uFoilNormal.value.getNormalMatrix(foil);
 
-  // Place the ankle first, then solve the forward knee as the intersection
-  // of two circles. Both links keep their seated lengths throughout.
   const stand = p.standing ?? 0;
   const gait = p.running ? smoothstep(0, 4.5, p.groundSpeed ?? 7.5) : p.gait ?? 0;
-  const phase = (p.stride ?? 0) * 2 * Math.PI / 3.6;
-  const thigh2 = 0.03 ** 2 + 0.43 ** 2, shin2 = 0.41 ** 2 + 0.14 ** 2;
+  const steps = (p.stride ?? 0) / STEP_LENGTH;
+  if (p.touchdown) return land(p, harness, uLegs.value, uBootTilt.value, gait, steps);
+  const phase = steps * Math.PI;
   for (let i = 0; i < 2; i++) {
     const leg = uLegs.value[i];
     if (!stand) {
@@ -373,10 +415,7 @@ export function poseWing(mesh, p) {
     const lift = Math.max(0, -side * Math.cos(phase)) ** 2 * gait;
     const y = lerp(-0.38, -0.835 + 0.075 * swing ** 2 + 0.14 * lift, stand);
     const z = lerp(-0.57, 0.34 * swing, stand);
-    const reach2 = y * y + z * z;
-    const along = 0.5 + (thigh2 - shin2) / (2 * reach2);
-    const bend = Math.sqrt(Math.max(0, thigh2 / reach2 - along ** 2));
-    leg.set(y * along - z * bend - 0.03, z * along + y * bend + 0.43, y + 0.38, z + 0.57);
+    bendLeg(leg, y, z);
     uBootTilt.value.setComponent(i, -stand * (0.52 * lift + 0.22 * swing));
   }
 }

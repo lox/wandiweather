@@ -2,6 +2,7 @@
 import { Viewer } from './viewer.js';
 import { Explorer } from './explore.js';
 import { TRIM } from './paraglider.js';
+import { LandingPractice } from './landing-practice.js';
 import { LiftGuide } from './guidance.js';
 import { Soaring } from './soaring.js';
 import { Vario } from './vario.js';
@@ -191,26 +192,59 @@ async function boot() {
   for (const p of SUMMITS) labels.put(p.n, { name: p.n, detail: `${p.z} m`, x: p.x, z: -p.y, lift: 30, reach: 60000 });
 
   // Practice borrows the sky, leaving the visitor's time strip intact.
-  let practice = null;
-  const setPractice = (on, gusty = false) => {
-    if (Boolean(practice) === on) return;
-    practice = on ? practiceWeather(viewer.sky.ephemeris, gusty) : null;
+  let practice = null, landing = null;
+  const practiceControls = () => {
+    const on = Boolean(practice);
+    const label = landing ? (landing.pilot.result ? 'Continue' : 'Exit') : on ? 'Valley weather' : 'Sunny practice';
+    const button = $('practice');
+    button.hidden = !explorer.pilot && !landing;
+    press(button, on);
+    say(button.lastElementChild, label);
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    $('landing').hidden = !landing && (!explorer.pilot || on);
+    $('landing').title = landing ? 'Try again (R)' : 'Landing practice';
+    $('landing').setAttribute('aria-label', landing ? 'Try again' : 'Landing practice');
+    $('lesson').hidden = !landing;
+    $('timeline').classList.toggle('landing', Boolean(landing));
+  };
+  const setPractice = (weather) => {
+    if (practice === weather) return;
+    if (!weather && landing) {
+      landing.close();
+      landing = null;
+    }
+    practice = weather;
+    const on = Boolean(practice);
     soaring.resetAir();
-    explorer.guide = on ? new LiftGuide() : null;
+    explorer.guide = on && !landing ? new LiftGuide() : null;
     $('follow-lift').hidden = true;
-    press($('practice'), on);
-    const label = on ? 'Valley weather' : 'Sunny practice';
-    say($('practice').lastElementChild, label);
-    $('practice').title = label;
-    $('practice').setAttribute('aria-label', label);
     $('practice-time').hidden = !on;
+    $('practice-time').classList.remove('flare');
     $('play').hidden = $('clock').hidden = $('strip').parentElement.hidden = on;
     $('live').hidden = on || timeline.at == null;
     $('open-seasons').disabled = on || Boolean(preview.scene);
     viewer.setSeason(practice?.time ?? timeline.date(timeline.time));
     viewer.post.reset = true;
+    practiceControls();
   };
-  $('practice').addEventListener('click', () => setPractice(!practice));
+  const beginLanding = () => {
+    const next = landing ?? new LandingPractice(explorer);
+    // A restart passes through Fly. Keep the lesson while the old pilot leaves.
+    landing = null;
+    next.start($('lesson').selectedIndex);
+    landing = next;
+    setPractice(next.weather);
+    canvas.focus();
+  };
+  $('landing').addEventListener('click', beginLanding);
+  // Keep the select's arrows and space bar out of the flight controls.
+  $('lesson').addEventListener('keydown', e => e.stopPropagation());
+  $('lesson').addEventListener('change', beginLanding);
+  $('practice').addEventListener('click', () => {
+    setPractice(practice ? null : practiceWeather(viewer.sky.ephemeris));
+    canvas.focus();
+  });
   $('follow-lift').addEventListener('click', () => {
     const { guide } = explorer;
     if (guide?.source) guide.following = !guide.following;
@@ -293,6 +327,16 @@ async function boot() {
     say($('source').lastChild, source);
     $('source').classList.toggle('live', Boolean(now) && !timeline.shift);
   };
+  const guideLanding = () => {
+    const { action, detail, error, flare } = landing.cue(touch);
+    say($('lift-detail'), detail);
+    say($('lift-action'), action);
+    $('practice-time').classList.toggle('flare', Boolean(flare));
+    const arrow = $('lift-arrow');
+    arrow.toggleAttribute('hidden', error == null);
+    arrow.classList.remove('circle');
+    arrow.style.transform = error == null ? '' : 'rotate(' + error + 'rad)';
+  };
   const tell = (state) => {
     if (!preview.scene) report(state);
     labels.keepOff = panels.map((panel) => panel.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]);
@@ -322,15 +366,20 @@ async function boot() {
 
   // Getting about.
   const controls = canvas.getAttribute('aria-label');
+  let previousMode = explorer.mode;
   const modes = () => {
     const gliding = explorer.mode === 'glide';
+    // Clipping a tree or building passes through Fly on the way to Walk.
+    // Keep the result for that descent, then leave practice on departure.
+    const result = landing?.pilot.result;
+    const collision = previousMode === 'glide' && (result === 'trees' || result === 'building');
+    previousMode = explorer.mode;
+    if (!collision && !(result && explorer.mode === 'walk')) setPractice(null);
     for (const m of ['walk', 'fly', 'glide']) press($(m), explorer.mode === m);
-    $('instruments').hidden = $('practice').hidden = !gliding;
+    $('instruments').hidden = !gliding;
+    practiceControls();
     canvas.setAttribute('aria-label', gliding ? 'Gliding. Drag or use A and D to turn gently, W for half speed bar and S for light braking. Hold Shift for hard turns, full speed bar or full brakes. Use Shift and S to flare on landing. V switches views. M toggles valley sounds. Esc returns to Fly.' : controls);
-    if (!gliding) {
-      setPractice(false);
-      vario.silence();
-    }
+    if (!gliding) vario.silence();
   };
   modes();
   explorer.addEventListener('mode', modes);
@@ -352,7 +401,9 @@ async function boot() {
     canvas.focus();
   });
   addEventListener('keydown', (e) => {
-    if (!explorer.pilot || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('dialog[open]')) return;
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('dialog[open]')) return;
+    if (landing && e.code === 'KeyR') return beginLanding();
+    if (!explorer.pilot) return;
     if (e.code === 'KeyV') viewButton.click();
     if (e.code === 'Escape') explorer.takeOff();
   });
@@ -499,9 +550,12 @@ async function boot() {
     const url = new URL(location.href);
     url.searchParams.delete('paraglide');
     history.replaceState(null, '', url);
-    explorer.startGlide();
     const flight = params.get('paraglide');
-    if (flight === 'practice' || flight === 'gusts') setPractice(true, flight === 'gusts');
+    if (flight === 'landing') beginLanding();
+    else {
+      explorer.startGlide();
+      if (flight === 'practice' || flight === 'gusts') setPractice(practiceWeather(viewer.sky.ephemeris, flight === 'gusts'));
+    }
   }
   let last = performance.now();
   let told = 0;
@@ -517,11 +571,15 @@ async function boot() {
     }
     const state = show();
     const paused = explorer.pilot && (document.hidden || document.querySelector('dialog[open]'));
-    if (paused) explorer.pilot.resetAir();
+    if (paused && !landing) explorer.pilot.resetAir();
     const sun = viewer.sky.ephemeris.sun(viewer.time);
     viewer.thermals.update(dt, state, sun.dir, viewer.air, viewer.time);
-    const air = { ...state, thermals: viewer.thermals, gusts: viewer.blow(dt) };
-    if (!paused) explorer.update(dt, air);
+    const drill = landing && explorer.pilot;
+    const air = { ...state, thermals: viewer.thermals, gusts: drill ? landing.gusts : viewer.blow(dt) };
+    if (!paused) {
+      if (drill) landing.advance(dt);
+      else explorer.update(dt, air);
+    }
     if (varioEnabled && explorer.pilot && !paused && document.hasFocus()) vario.update(explorer.pilot.climb);
     soaring.update(dt, air, viewer.time);
     viewer.wildlife.update(dt, sun, state, explorer.calm.matches);
@@ -529,6 +587,8 @@ async function boot() {
     sound.update(now, state, explorer, soaring.pilots);
     labels.update(!preview.scene && !practice);
     quality.watch(dt);
+    // A flare lasts only a fraction of a second. Show the cue on that frame.
+    if (landing && (now - told >= 100 || explorer.pilot?.height < 5)) guideLanding();
     if (now - told < 100) return;
     told = now;
     tell(state);

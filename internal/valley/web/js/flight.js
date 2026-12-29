@@ -5,6 +5,8 @@ import { THREE, vec3 } from './gpu.js';
 import { Updrafts } from './updrafts.js';
 import { placeWing, wing } from './wing.js';
 
+const OPEN_TIME = 0.9; // seconds for the camera to ease out at launch
+
 export class GlideView {
   constructor(viewer) {
     this.viewer = viewer;
@@ -23,19 +25,34 @@ export class GlideView {
     this.firstPerson = false;
   }
 
-  open() {
-    this.elapsed = 0;
+  // Hold the chase shot through the last strides. Briefly dim the valley
+  // around a cut to eye height, leaving instruments and controls visible.
+  // Both halves follow runout time, including pauses and slow frames.
+  handoff(time = 0) {
+    const cut = 1.2;
+    const gap = Math.abs(time - cut);
+    const style = this.viewer.canvas?.style;
+    if (style) style.opacity = gap < 0.26 ? String(smoothstep(0.06, 0.26, gap)) : '';
+    return time >= cut;
+  }
+
+  open(ready = false) {
+    this.handoff();
+    // Practice starts with the wing flying and the view already framed.
+    this.elapsed = ready ? OPEN_TIME : 0;
     this.nextWisps = 0;
     this.pitch = this.viewer.pitch;
     this.viewer.post.reset = true;
   }
 
   switchView() {
+    this.handoff();
     this.firstPerson = !this.firstPerson;
     this.viewer.post.reset = true;
   }
 
   close(p, eye) {
+    this.handoff();
     const { viewer } = this;
     this.mesh.visible = false;
     this.updrafts.mesh.visible = false;
@@ -69,16 +86,24 @@ export class GlideView {
     const { viewer, mesh } = this;
     const { camera } = viewer;
     this.elapsed += dt;
-    const ease = calm ? 1 : smoothstep(0, 0.9, this.elapsed);
-    // Keep the runner and the wing visible until the last few steps.
-    const walking = p.result === 'landed' ? smoothstep(0.92, 1.5, p.runTime) : 0;
-    const chase = this.firstPerson ? 0 : ease * (1 - walking);
+    const ease = calm ? 1 : smoothstep(0, OPEN_TIME, this.elapsed);
+    const landed = p.result === 'landed';
+    const time = landed ? p.runTime : 0;
+    // Reduced motion stays put until Walk. Pilot view is already at the eye.
+    const atEye = landed && this.handoff(calm || this.firstPerson ? 0 : time);
+    if (atEye && mesh.visible) viewer.post.reset = true;
+    const chase = this.firstPerson || atEye ? 0 : ease;
+    const walking = smoothstep(0.35, 1.2, time);
     // Trail the path through the air so the wing can yaw across the view.
     // The pilot's eye and reduced-motion view stay aligned with the wing.
-    const slip = calm || p.running ? 0 : (p.course ?? p.heading) - p.heading;
-    viewer.yaw = p.heading + 0.65 * chase * Math.atan2(Math.sin(slip), Math.cos(slip));
-    const dive = calm || p.running ? 0 : p.spiral ?? 0;
-    const target = lerp(1.2 + 0.5 * p.standing, 4 - 1.2 * dive, chase);
+    const flying = calm || (p.running && !landed) ? 0 : 1 - smoothstep(0, 0.9, time);
+    const slip = (p.course ?? p.heading) - p.heading;
+    viewer.yaw = p.heading + 0.65 * chase * flying * Math.atan2(Math.sin(slip), Math.cos(slip));
+    const dive = flying * (p.spiral ?? 0);
+    // Follow the settling wing down to the runner without closing the gap.
+    const focus = 4 - 1.2 * dive - (calm ? 0 : 1.6 * walking);
+    const dip = this.firstPerson && !calm ? 0.18 * (p.compression ?? 0) + 0.1 * (p.stumble ?? 0) : 0;
+    const target = lerp(1.2 + 0.5 * p.standing - dip, focus, chase);
     const back = Math.max(19, 12 / camera.aspect) * chase;
     const dx = Math.sin(viewer.yaw), dz = Math.cos(viewer.yaw);
     mesh.visible = back > 5;

@@ -254,7 +254,8 @@ export class Explorer extends EventTarget {
       p.fly(dt, aside || steering, ahead, air);
     }
     if (!canWalk(p.x, p.z) && (p.running || p.result)) return this.setMode('fly');
-    if (!p.result || (p.result === 'landed' && !p.runOut(dt, air))) {
+    // The first touchdown frame has already spent dt in flight.
+    if (!p.result || (p.result === 'landed' && !p.runOut(p.running ? dt : 0))) {
       this.glideView.follow(p, dt, this.calm.matches, air);
       return;
     }

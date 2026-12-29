@@ -390,6 +390,105 @@ test('touchdown extends the legs, runs out and gathers the wing before Walk', ()
   assert.deepEqual(e.viewer.camera.position.toArray(), [p.x, 401.7, p.z]);
 });
 
+test('the chase camera sees the runout and hands off without flying through the pilot', () => {
+  for (const hz of [10, 15, 60]) {
+    for (const calm of [false, true]) {
+      const e = visitor(5);
+      const { viewer } = e;
+      const { camera, post } = viewer;
+      camera.aspect = hz === 15 ? 320 / 568 : 1.5;
+      viewer.canvas = { clientHeight: 568, style: {} };
+      e.calm.matches = calm;
+      e.startGlide();
+      const p = e.pilot;
+      advance(e, 4);
+      const back = p.x - camera.position.x;
+      let cuts = 0;
+      for (let i = 0; i < 3 * hz && e.pilot; i++) {
+        const wasBehind = viewer.tracked.visible;
+        post.reset = false;
+        e.update(1 / hz, air);
+        const behind = viewer.tracked.visible;
+        const opacity = Number(viewer.canvas.style.opacity || 1);
+        if (calm) assert.equal(opacity, 1);
+        if (behind) assert.ok(Math.abs(p.x - camera.position.x - back) < 1e-6);
+        else assert.equal(camera.position.x, p.x);
+        if (wasBehind && !behind) {
+          cuts++;
+          assert.ok(p.runTime > 1 && post.reset, 'change views after the wing settles');
+          if (!calm) assert.ok(opacity < 0.15, 'mask the cut even on a slow frame');
+          else assert.equal(e.mode, 'walk', 'reduced motion keeps the chase shot until Walk');
+        }
+      }
+      assert.equal(cuts, 1);
+      assert.equal(e.mode, 'walk');
+      assert.ok(!viewer.canvas.style.opacity);
+      assert.deepEqual(camera.position.toArray(), [p.x, p.y + 1.7, p.z]);
+      assert.equal(viewer.yaw, p.heading);
+      assert.equal(viewer.pitch, -0.14);
+    }
+  }
+});
+
+test('pilot view rises to walking height without a chase shot or a fade', () => {
+  const e = visitor(5);
+  const { viewer } = e;
+  viewer.canvas = { style: {} };
+  e.startGlide();
+  e.switchView();
+  const p = e.pilot;
+  advance(e, 4);
+  for (let i = 0; i < 90 && e.pilot; i++) {
+    const pitch = viewer.pitch;
+    advance(e, 1 / 30);
+    assert.equal(viewer.camera.position.x, p.x);
+    assert.ok(!viewer.tracked.visible && !viewer.canvas.style.opacity);
+    assert.ok(Math.abs(viewer.pitch - pitch) < 0.02);
+  }
+  assert.equal(e.mode, 'walk');
+  assert.deepEqual(viewer.camera.position.toArray(), [p.x, p.y + 1.7, p.z]);
+});
+
+test('a practice retry during the handoff clears the fade and opens on the full approach view', () => {
+  for (const action of ['retry', 'switch', 'exit']) {
+    const e = visitor(5);
+    const { viewer } = e;
+    const style = {};
+    viewer.canvas = { style };
+    e.startGlide();
+    advance(e, 5.7);
+    assert.ok(style.opacity && Number(style.opacity) < 0.5);
+    if (action === 'retry') {
+      e.pilot = new Paraglider(e, { x: 491, y: 410, z: 1121, heading: Math.PI / 2 });
+      e.glideView.open(true);
+      advance(e, 1 / 30);
+      assert.ok(viewer.tracked.visible && Math.abs(e.pilot.x - viewer.camera.position.x - 19) < 1e-6);
+    } else if (action === 'switch') e.switchView();
+    else e.takeOff();
+    assert.ok(!style.opacity);
+  }
+});
+
+test('only the moving pilot view dips with the knees at a hard touchdown', () => {
+  for (const calm of [false, true]) {
+    const e = visitor(8);
+    e.calm.matches = calm;
+    e.startGlide();
+    e.switchView();
+    key(e, 'ShiftLeft');
+    key(e, 'KeyS');
+    const p = e.pilot;
+    advance(e, 2.3);
+    assert.ok(p.compression > 0.5 && p.stumble > 0);
+    const eye = e.viewer.camera.position.y - p.y;
+    if (calm) assert.ok(Math.abs(eye - 1.7) < 1e-6);
+    else assert.ok(eye > 1.35 && eye < 1.6);
+    advance(e, 1.5);
+    assert.equal(e.mode, 'walk');
+    assert.equal(e.viewer.camera.position.y, p.y + 1.7);
+  }
+});
+
 function overLedge(drop = 20) {
   const e = visitor(1.7);
   e.velocity.fill(0);

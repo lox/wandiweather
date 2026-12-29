@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FlightSound, WingLoad, passingWing } from '../../internal/valley/web/js/flight-sound.js';
-import { BANK, Paraglider } from '../../internal/valley/web/js/paraglider.js';
+import { BANK, Paraglider, STEP_LENGTH } from '../../internal/valley/web/js/paraglider.js';
 import { Thermals } from '../../internal/valley/web/js/thermals.js';
 
 const pilot = (fields = {}) => ({ x: 0, y: 100, z: 0, height: 100, heading: 0, bank: 0, speed: 10, lift: 0, ...fields });
@@ -329,10 +329,58 @@ test('a running start and genuine touchdown get steps, opening in midair and lea
   tick();
   tick();
   assert.equal(cues.filter(n => n === 'settle').length, 1);
-  assert.ok(cues.filter(n => n === 'paddock').length >= 2);
+  assert.equal(cues.filter(n => n === 'paddock').length, 1, 'only impact if no strides follow');
 });
 
-test('landing sounds start on the first stride, at touchdown speed, and do not replay in Walk', () => {
+test('the first footfall reflects the impact into the ground even at the same speed', () => {
+  const hit = (impact, speed) => {
+    const { explorer, tick, mix } = listen();
+    explorer.glideView.elapsed = 3;
+    const p = explorer.pilot = pilot({ speed });
+    tick();
+    const events = [];
+    mix.shot = (name, amount, side, rate, delay = 0) => {
+      if (name === 'paddock') events.push({ amount, rate, delay });
+    };
+    p.result = 'landed';
+    p.touchdown = { ...p, y: 0, height: 0, impact, groundSpeed: 7 };
+    p.stride = 0;
+    tick();
+    tick();
+    assert.equal(events.length, 1, 'one impact, no distance covered');
+    return events[0];
+  };
+  const soft = hit(0.5, 10), hard = hit(5, 10);
+  assert.equal(hard.delay, 0);
+  assert.ok(hard.amount > soft.amount * 1.7 && hard.rate < soft.rate);
+  assert.deepEqual(hit(0.5, 14), soft);
+});
+
+test('footsteps wait for actual strides, alternate sides and stop at an obstacle', () => {
+  const { explorer, tick, mix } = listen();
+  explorer.glideView.elapsed = 3;
+  const p = explorer.pilot = pilot();
+  tick();
+  const steps = [];
+  mix.shot = (name, amount, pan, rate, delay = 0) => {
+    if (name === 'boardwalk') {
+      assert.equal(delay, 0, 'play when the boot lands');
+      steps.push(Math.sign(pan));
+    }
+  };
+  p.result = 'landed';
+  p.touchdown = { ...p, y: 1, height: 0, impact: 2, groundSpeed: 6 };
+  for (const stride of [0.1, 0.6, 1.3, STEP_LENGTH - 0.01, STEP_LENGTH, 3, STEP_LENGTH * 2, 3.7]) {
+    p.stride = stride;
+    tick();
+    assert.equal(steps.length, 1 + Math.floor(stride / STEP_LENGTH));
+  }
+  p.groundSpeed = 0;
+  for (let i = 0; i < 25; i++) tick();
+  assert.deepEqual(steps, [-1, 1, -1]);
+});
+
+test('landing sounds start on contact, follow the runout and do not replay in Walk', () => {
   const { cues, explorer, tick } = listen();
   const air = { wind: [0, 0] };
   const p = explorer.pilot = new Paraglider({
@@ -343,18 +391,21 @@ test('landing sounds start on the first stride, at touchdown speed, and do not r
   tick();
   p.fly(0.05, 0, 0, air);
   assert.equal(p.result, 'landed');
-  assert.equal(p.runOut(0.05, air), false);
+  assert.equal(p.runOut(0.05), false);
   tick();
-  assert.deepEqual(cues, ['paddock', 'paddock', 'paddock', 'paddock', 'settle']);
-  cues.length = 0;
+  assert.deepEqual(cues, ['paddock', 'settle']);
   for (let i = 0; i < 30; i++) {
-    if (p.runOut(0.05, air)) {
+    if (p.runOut(0.05)) {
       explorer.mode = 'walk';
       explorer.pilot = null;
     }
     tick();
+    assert.equal(cues.filter(name => name === 'paddock').length, 1 + Math.floor(p.stride / STEP_LENGTH));
   }
   assert.equal(explorer.mode, 'walk');
+  assert.deepEqual(cues, ['paddock', 'settle', 'paddock', 'paddock']);
+  cues.length = 0;
+  tick();
   assert.deepEqual(cues, []);
 });
 
@@ -392,12 +443,12 @@ test('leaving Walk for Fly fades and stops the queued landing sounds', () => {
   explorer.mode = 'walk';
   tick();
   tick();
-  assert.equal(mix.shots.size, 5);
+  assert.equal(mix.shots.size, 2);
   assert.deepEqual(stopped, []);
   explorer.mode = 'fly';
   tick();
   assert.equal(mix.shots.size, 0);
-  assert.deepEqual(stopped.map(s => s.name), ['paddock', 'paddock', 'paddock', 'paddock', 'settle']);
+  assert.deepEqual(stopped.map(s => s.name), ['paddock', 'settle']);
   assert.ok(stopped.every(s => s.at > mix.ctx.currentTime && s.at < mix.ctx.currentTime + 0.1));
 });
 

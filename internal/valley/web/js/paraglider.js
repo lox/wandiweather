@@ -6,10 +6,13 @@ import { wake, windAt } from './wind.js';
 export const AIR = 24000; // same horizontal limit as free flight
 export const TRIM_SINK = 1.1; // m/s with hands up
 export const TRIM = 10; // horizontal airspeed, m/s
+export const STEP_LENGTH = 1.8; // metres per footfall
 export const BANK = 0.54; // normal bank at full input, before the spiral develops
 export const CIRCLE_LIMIT = 0.78; // strongest sustained turn before spiral entry
 const INSIDE_BRAKE = 0.72; // fraction of travel used by steering alone
 const GRAVITY = 9.81;
+const FOOTING = 0.25; // metres between checks of the ground underfoot
+const MAX_STEP = 0.6; // largest change of height a runner can cross
 const HALF_SPAN = 5; // metres to the outer cells
 const LINES = 6.25; // seat to canopy, metres
 
@@ -67,6 +70,34 @@ function sink(speed, bank = 0) {
   return straight + 2.5 * Math.tan(bank) ** 2;
 }
 
+// Use the floor under the pilot, including creek banks and sloping decks.
+// Where the deck ends abruptly, use its continuous side. A uniformly
+// steep slope is still a slope even if it is too steep to run on.
+function grade(before, centre, after) {
+  const a = centre - before, b = after - centre;
+  if (Math.abs(a - b) <= MAX_STEP) return (a + b) / (2 * FOOTING);
+  const near = Math.abs(a) < Math.abs(b) ? a : b;
+  return Math.abs(near) <= MAX_STEP ? near / FOOTING : 0;
+}
+
+function touchdown(p) {
+  const { explorer, x, y, z, height, result, speed, forwardSpeed, course, wind, climb } = p;
+  const sx = grade(explorer.floor(x - FOOTING, z, y), y, explorer.floor(x + FOOTING, z, y));
+  const sz = grade(explorer.floor(x, z - FOOTING, y), y, explorer.floor(x, z + FOOTING, y));
+  const vx = forwardSpeed * Math.sin(course) + (wind?.[0] ?? 0);
+  const vz = -forwardSpeed * Math.cos(course) + (wind?.[1] ?? 0);
+  // Resolve the incoming world velocity against the upward normal
+  // (-sx, 1, -sz). Only its tangent carries the pilot into the run.
+  const length = Math.hypot(sx, 1, sz);
+  const closing = (sx * vx + sz * vz - climb) / length;
+  const tx = vx - sx * closing / length, tz = vz - sz * closing / length;
+  const groundSpeed = Math.hypot(tx, climb + closing / length, tz);
+  return {
+    x, y, z, height, result, speed, groundSpeed, impact: Math.max(0, closing), slope: [sx, sz],
+    dx: groundSpeed ? tx / groundSpeed : 0, dz: groundSpeed ? tz / groundSpeed : 0,
+  };
+}
+
 export class Paraglider {
   constructor(explorer, { x, y, z, heading }) {
     this.explorer = explorer;
@@ -85,7 +116,8 @@ export class Paraglider {
     this.sink = TRIM_SINK; // down through the airmass, m/s
     this.climb = 0;
     this.lift = 0;
-    this.result = null;
+    this.result = this.touchdown = null;
+    this.compression = this.stumble = 0;
     this.weight = this.leftBrake = this.rightBrake = 0;
     this.flare = null;
     this.standing = 0;
@@ -230,7 +262,6 @@ export class Paraglider {
       this.z -= step * this.groundSpeed * Math.cos(this.heading);
       this.y += step * this.climb;
       this.contact(this.explorer.floor(this.x, this.z, this.y));
-      if (this.result === 'landed') this.result = 'aborted';
       if (ready) {
         this.fallSpeed = 0;
         this.departing = true;
@@ -265,18 +296,18 @@ export class Paraglider {
 
   // Advance on foot, stopping short of walls, sharp drops and trees.
   step(distance, launch) {
-    const x = this.x + Math.sin(this.heading) * distance;
-    const z = this.z - Math.cos(this.heading) * distance;
+    const x = this.x + (this.touchdown?.dx ?? Math.sin(this.heading)) * distance;
+    const z = this.z + (this.touchdown?.dz ?? -Math.cos(this.heading)) * distance;
     const y = this.explorer.floor(x, z, this.y);
     if (launch && y < this.y && this.takeOff(launch)) return true;
-    if (Math.abs(y - this.y) > 0.6 || this.explorer.viewer.trees.top(x, z, 2) > y + 1) return false;
+    if (Math.abs(y - this.y) > MAX_STEP || this.explorer.viewer.trees.top(x, z, 2) > y + 1) return false;
     const point = { x, y: y + 1.7, z };
     this.explorer.bump(point, true);
     if (point.x !== x || point.z !== z) return false;
+    this.stride += this.touchdown ? Math.hypot(x - this.x, y - this.y, z - this.z) : distance;
     this.x = x;
     this.y = y;
     this.z = z;
-    this.stride += distance;
     return true;
   }
 
@@ -298,19 +329,21 @@ export class Paraglider {
 
   // Only the visitor runs out a landing. Other pilots end their flight
   // at the touchdown point so that traffic can reuse the wing.
-  runOut(dt, air) {
+  runOut(dt) {
+    const { groundSpeed, impact } = this.touchdown;
     if (!this.running) {
-      // The sound mix runs after the first stride has moved and slowed us.
-      const { x, y, z, height, speed, result } = this;
-      this.touchdown = { x, y, z, height, speed, result };
       this.running = true;
       this.runTime = 0;
-      const [east, south] = this.wind ?? air.wind;
-      this.groundSpeed = clamp(this.forwardSpeed * Math.cos(this.heading - this.course) + east * Math.sin(this.heading) - south * Math.cos(this.heading), 0, 7.5);
+      this.groundSpeed = groundSpeed;
       this.standing = 1;
       this.climb = this.bank = this.stride = 0;
     }
     this.runTime += dt;
+    // Knees yield first. A hard arrival puts the pilot off balance
+    // through the following steps, then they straighten up for Walk.
+    const t = this.runTime;
+    this.compression = clamp(impact / 5) * smoothstep(0, 0.1, t) * smoothstep(0.55, 0.1, t);
+    this.stumble = smoothstep(1.5, 5, impact) * smoothstep(0, 0.25, t) * smoothstep(1.25, 0.25, t);
     const settle = Math.exp(-dt * 6);
     this.swing *= settle;
     this.surge *= settle;
@@ -321,8 +354,19 @@ export class Paraglider {
     this.weight *= settle;
     this.leftBrake = this.rightBrake = 1;
     this.bodyRoll *= settle;
-    this.groundSpeed = Math.max(0, this.groundSpeed - dt * 10);
-    if (this.groundSpeed && !this.step(this.groundSpeed * dt)) this.groundSpeed = 0;
+    // Integrate only the moving part of the last frame. Even the
+    // fastest arrival comes to rest in a second as the wing settles.
+    const braking = Math.max(10, groundSpeed);
+    const moving = Math.min(dt, this.groundSpeed / braking);
+    const distance = moving * (this.groundSpeed - 0.5 * braking * moving);
+    this.groundSpeed = Math.max(0, this.groundSpeed - dt * braking);
+    const steps = Math.ceil(distance / FOOTING);
+    for (let i = 0; i < steps; i++) {
+      if (!this.step(distance / steps)) {
+        this.groundSpeed = 0;
+        break;
+      }
+    }
     this.forwardSpeed = this.groundSpeed;
     this.inflation = smoothstep(1.05, 0.24, this.runTime);
     return this.runTime >= 1.5;
@@ -405,7 +449,7 @@ export class Paraglider {
     // One flare per approach. Only a fresh brake pull converts lost
     // kinetic energy into metres of reduced sink. A long pull runs out.
     if (this.height <= 4 && initial > 8 && bar < -0.55 && this.flare == null) {
-      this.flare = { height: 0, active: true };
+      this.flare = { height: 0, active: true, from: this.height };
     }
     if (this.flare?.active) {
       this.flare.height -= 0.7 * spent;
@@ -500,7 +544,11 @@ export class Paraglider {
       else if (this.height <= 0) {
         this.height = 0;
         this.y = ground;
-        this.result = 'landed';
+        if (this.fallSpeed) this.result = 'aborted';
+        else {
+          this.result = 'landed';
+          this.touchdown = touchdown(this);
+        }
       }
     }
   }

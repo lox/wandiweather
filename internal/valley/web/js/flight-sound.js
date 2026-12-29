@@ -1,6 +1,6 @@
 import { landingSurface } from './landing-surface.js';
 import { clamp, lerp, smoothstep } from './maths.js';
-import { BANK, TRIM } from './paraglider.js';
+import { BANK, STEP_LENGTH, TRIM } from './paraglider.js';
 import { locate, settle, voice } from './sound-voice.js';
 import { relative } from './soundscape.js';
 
@@ -73,8 +73,12 @@ export function passingWing(viewer, p) {
   };
 }
 
-// Each foot or buckle occupies a separate slot in its recording. Schedule
-// them on the audio clock so a dropped frame doesn't change the gait.
+// Each boot has a 450 ms slot. Skip its lead-in so the strike coincides
+// with the foot planting, even on gravel where it can start 150 ms in.
+const leadIn = {
+  paddock: [0.1, 0.07, 0.08, 0.08], shingle: [0.07, 0.1, 0.08, 0.14],
+  boardwalk: [0.09, 0.12, 0.12, 0.06], splashdown: [0, 0, 0.16, 0.14],
+};
 const steps = { grass: 'paddock', gravel: 'shingle', water: 'splashdown', wood: 'boardwalk', hard: 'boardwalk' };
 const LAUNCH_WINDOW = 0.35; // seconds to allow for clips still decoding
 
@@ -128,10 +132,18 @@ export class FlightSound {
     }
   }
 
+  landingStep(step, amount, rate) {
+    const { surface } = this.landing;
+    const clip = steps[surface], slot = step % 4, skip = leadIn[clip][slot];
+    this.shot(clip, amount, step % 2 ? 0.2 : -0.2, surface === 'hard' ? 1.42 * rate : rate,
+      0, slot * 0.45 + skip, 0.45 - skip);
+  }
+
   transition(viewer, explorer) {
     const previous = this.pilot;
     const p = this.pilot = explorer?.pilot ?? null;
     this.mode = explorer?.mode;
+    this.landing = null;
     // An immediate mode switch or another launch cancels queued footfalls.
     const now = this.ctx.currentTime;
     for (const { source, level } of this.shots) {
@@ -154,7 +166,9 @@ export class FlightSound {
       this.run = p.groundStart && explorer.glideView.elapsed <= LAUNCH_WINDOW ? landingSurface(viewer, p.groundStart) : null;
     } else if (previous?.result === 'landed' && this.mode === 'walk') {
       const touchdown = previous.touchdown ?? previous;
-      this.footfalls(landingSurface(viewer, touchdown), touchdown.speed > 9 ? 4 : 3, 0.27);
+      const force = clamp((touchdown.impact ?? 1) / 5);
+      this.landing = { surface: landingSurface(viewer, touchdown), step: 0 };
+      this.landingStep(0, 0.27 + 0.72 * force, 1.08 - 0.34 * force);
       this.shot('settle', 0.74, 0.3, 0.94 + Math.random() * 0.1, 0.42);
     }
   }
@@ -280,6 +294,14 @@ export class FlightSound {
     const flight = explorer?.pilot?.result === 'landed' ? { mode: 'walk' } : explorer;
     if ((flight?.pilot ?? null) !== this.pilot || flight?.mode !== this.mode) this.transition(viewer, flight);
     if (this.pilot) this.fly(viewer, explorer, dt);
+    if (this.landing && explorer?.pilot) {
+      const step = Math.floor(explorer.pilot.stride / STEP_LENGTH);
+      if (step > this.landing.step) {
+        this.landing.step = step;
+        const pace = clamp(explorer.pilot.groundSpeed / 8);
+        this.landingStep(step, 0.26 + 0.35 * pace, 0.92 + 0.14 * pace);
+      }
+    }
     // Keep the distance history on the pilot. A launch can reuse a mesh.
     if (explorer) for (const wing of pilots) {
       const { p } = wing;

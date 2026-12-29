@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MATERIAL } from '../../internal/valley/web/js/solid.js';
-import { poseWing, wing } from '../../internal/valley/web/js/wing.js';
+import { STEP_LENGTH } from '../../internal/valley/web/js/paraglider.js';
+import { placeWing, poseWing, wing } from '../../internal/valley/web/js/wing.js';
 
 test('the chase camera sees an arched, metre-scale wing centred over the harness', () => {
   // A flipped or scaled model can put the pilot underground, or the wing
@@ -138,6 +139,56 @@ test('the returning foot lifts slightly and both boots settle when the run ends'
   assert.ok(lift > 0.08 && lift < 0.18);
   poseWing(mesh, { running: true, standing: 1, stride: 0.7, groundSpeed: 0 });
   assert.ok(left.equals(right));
+});
+
+// Transform the sole through the ankle and hip just as the vertex shader does.
+function sole(mesh, i) {
+  const { uLegs, uBootTilt, uHarness } = mesh.material.uniforms;
+  const leg = uLegs.value[i], tilt = uBootTilt.value.getComponent(i);
+  return mesh.position.clone().set(i ? 0.108 : -0.108,
+    leg.z - 0.38 - 0.085 * Math.cos(tilt), leg.w - 0.57 - 0.085 * Math.sin(tilt))
+    .applyMatrix4(uHarness.value).applyMatrix4(mesh.matrixWorld);
+}
+
+test('the pilot bends at the knees and stumbles forward without sinking through the ground', () => {
+  const mesh = wing();
+  const p = { x: 0, y: 0, z: 0, heading: 0, standing: 1, running: true, groundSpeed: 0, swing: 0.2, surge: -0.4,
+    result: 'landed', touchdown: { slope: [0, 0] } };
+  const { uHarness, uLegs } = mesh.material.uniforms;
+  const pose = (compression, stumble, inflation) => {
+    placeWing(mesh, { ...p, compression, stumble, inflation });
+    for (let i = 0; i < 2; i++) {
+      assert.ok(Math.abs(sole(mesh, i).y) < 0.002);
+      const { x, y, z, w } = uLegs.value[i];
+      assert.ok(Math.abs(Math.hypot(0.03 + x, -0.43 + y) - Math.hypot(0.03, 0.43)) < 1e-6);
+      assert.ok(Math.abs(Math.hypot(-0.41 + z - x, -0.14 + w - y) - Math.hypot(0.41, 0.14)) < 1e-6);
+    }
+    return mesh.position.clone().set(0, 0.7, 0).applyMatrix4(uHarness.value).applyMatrix4(mesh.matrixWorld);
+  };
+  const soft = pose(0.1, 0, 1);
+  const hard = pose(1, 0, 1);
+  const stumble = pose(0.7, 1, 0.86);
+  assert.ok(soft.y > hard.y + 0.15);
+  assert.ok(stumble.z < hard.z - 0.2, 'the pilot pitches forward as the wing settles');
+  assert.ok(pose(0, 0, 0).y > soft.y, 'recover to standing');
+});
+
+test('each boot plants for the first part of its step on a sloping landing field', () => {
+  const mesh = wing();
+  const slope = [0.09, -0.18];
+  const p = { x: 0, heading: 0, standing: 1, running: true, groundSpeed: 7, swing: 0, surge: 0,
+    result: 'landed', touchdown: { slope }, inflation: 0.6 };
+  for (let step = 0; step < 3; step++) {
+    let planted;
+    for (const travel of [0, 0.2, 0.4]) {
+      const stride = step * STEP_LENGTH + travel, z = -stride / Math.hypot(1, slope[1]);
+      placeWing(mesh, { ...p, y: z * slope[1], z, stride, compression: 1 - 2 * travel, stumble: travel });
+      const foot = sole(mesh, step % 2);
+      planted ??= foot;
+      assert.ok(foot.distanceTo(planted) < 0.001, 'the support foot stays planted as the body crosses it');
+      assert.ok(Math.abs(foot.y - slope[0] * foot.x - slope[1] * foot.z) < 0.002);
+    }
+  }
 });
 
 // The shape targets are baked once for both the sail and the upper

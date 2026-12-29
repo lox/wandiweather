@@ -183,6 +183,82 @@ test('touchdown anywhere stops the wing at ground level', () => {
   }
 });
 
+test('touchdown measures contact velocity across the slope before the pilot runs', () => {
+  // The pilot is crabbing. Wind adds 3 m/s east, while the wing carries
+  // the pilot north at 4 m/s and the harness drops at 2 m/s.
+  for (const slope of [-0.5, 0, 0.5, 3]) {
+    const p = pilot({ height: 0, heading: 0.4 }, { at: x => 300 + slope * x });
+    Object.assign(p, { course: 0, forwardSpeed: 4, wind: [3, 0], climb: -2 });
+    p.contact(300);
+    const hit = p.touchdown;
+    const impact = (2 + 3 * slope) / Math.hypot(1, slope);
+    assert.ok(Math.abs(hit.impact - impact) < 1e-8);
+    assert.ok(Math.abs(hit.groundSpeed ** 2 + impact ** 2 - 29) < 1e-8);
+    p.runOut(0.1);
+    assert.equal(p.climb, 0);
+    assert.equal(hit.speed, 4);
+    assert.deepEqual([hit.x, hit.y, hit.z], [0, 300, 0]);
+    assert.ok(Math.abs(p.touchdown.impact - impact) < 1e-8);
+    assert.ok(Math.abs(p.x / -p.z - (3 - 2 * slope) / (4 * (1 + slope ** 2))) < 1e-8);
+    assert.ok(Math.abs(p.stride - Math.hypot(p.x, p.y - 300, p.z)) < 1e-8);
+  }
+});
+
+test('the landing slope follows the bridge deck and the painted ground under it', () => {
+  const p = pilot({ height: 0 });
+  const { explorer } = p;
+  explorer.floor = Explorer.prototype.floor;
+  explorer.viewer.decks = [-4, 304, 0, 4, 306, 0, 1];
+  explorer.viewer.ground = { paint: { lift: (x, z) => 0.3 * z } };
+  for (const y of [305, 300]) {
+    const flight = new Paraglider(explorer, { x: 0, y, z: 1.15, heading: 0 });
+    const ground = explorer.floor(0, flight.z, y);
+    flight.y = ground;
+    flight.wind = [2, 0];
+    flight.climb = -4;
+    flight.contact(ground);
+    const expected = y === 305 ? 4.5 / Math.hypot(1, 0.25) : 1 / Math.hypot(1, 0.3);
+    assert.ok(Math.abs(flight.touchdown.impact - expected) < 1e-8);
+  }
+});
+
+test('runout follows the actual ground track, including backwards travel, and stops at obstacles', () => {
+  for (const hz of [15, 60, 120]) {
+    for (const forwardSpeed of [-2, 0, 8, 12]) {
+      const p = pilot({ height: 0 });
+      Object.assign(p, { forwardSpeed, wind: [0, 0], climb: -1 });
+      p.contact(300);
+      for (let i = 0; i < 2 * hz; i++) p.runOut(1 / hz);
+      assert.equal(p.groundSpeed, 0);
+      assert.equal(p.touchdown.groundSpeed, Math.abs(forwardSpeed));
+      assert.ok(Math.abs(p.stride - Math.abs(p.z)) < 1e-8);
+      const duration = Math.min(1, Math.abs(forwardSpeed) / 10);
+      assert.ok(Math.abs(p.z + 0.5 * forwardSpeed * duration) < 1e-8);
+    }
+  }
+  const blocked = pilot({ height: 0 });
+  blocked.contact(300);
+  blocked.explorer.viewer.trees.top = () => 304;
+  blocked.runOut(0.1);
+  assert.equal(blocked.groundSpeed, 0);
+  assert.equal(blocked.stride, 0);
+});
+
+test('a harder landing compresses the pilot more, then produces a temporary stumble', () => {
+  const soft = pilot({ height: 0.48 }), hard = pilot({ height: 3.9 });
+  for (const p of [soft, hard]) {
+    fly(p, 5, { bar: -1 });
+    assert.equal(p.result, 'landed');
+    p.runOut(0.1);
+  }
+  assert.ok(soft.compression > 0 && soft.compression < hard.compression && hard.compression <= 1);
+  for (const p of [soft, hard]) p.runOut(0.15);
+  assert.equal(soft.stumble, 0);
+  assert.ok(hard.stumble > 0 && hard.stumble <= 1);
+  for (let i = 0; i < 80; i++) hard.runOut(1 / 60);
+  assert.deepEqual([hard.compression, hard.stumble], [0, 0]);
+});
+
 test('crossing the edge stops at the limit and a new glide can face back into the valley', () => {
   const p = pilot({ z: -23999.8 });
   fly(p, 1, { hz: 10 });

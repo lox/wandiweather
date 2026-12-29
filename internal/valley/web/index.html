@@ -158,6 +158,25 @@ button { background: none; border: 0; cursor: pointer; }
 #practice { background: rgb(255 255 255 / 0.13); gap: 5px; padding: 0 10px; }
 #practice[aria-pressed="true"] { background: rgb(255 255 255 / 0.92); }
 #timeline { container-type: inline-size; }
+#landing, #lesson { background: rgb(255 255 255 / 0.13); padding: 0 10px; }
+#lesson { color: white; border: 0; border-radius: 16px; font: inherit; font-size: 0.83rem; font-weight: 600; height: 32px; cursor: pointer; }
+#lesson option { background: #18221f; }
+#timeline:not(.landing) .retry, .landing .approach, .landing #practice svg { display: none; }
+.landing #landing { background: var(--thermal); color: #351a07; }
+#practice-time.flare #lift-action { color: var(--thermal); font-size: 1.04rem; }
+@container (max-width: 480px) {
+  #landing .approach span, #landing svg { display: none; }
+  #landing, #lesson { font-size: 0.78rem; padding-inline: 8px; }
+  .landing .row { flex-wrap: wrap; gap: 6px; }
+  .landing #practice-time { order: -1; flex: 1 0 100%; min-height: 34px; }
+  .landing #landing { margin-left: auto; }
+}
+@container (max-width: 385px) {
+  #landing, #lesson { padding-inline: 6px; }
+  .time:not(.landing) #practice[aria-pressed="false"] { font-size: 0.76rem; padding-inline: 6px; }
+  .time:not(.landing) #practice[aria-pressed="false"] svg { display: none; }
+}
+
 #practice-time { flex: 1; display: flex; gap: 9px; align-items: center; line-height: 1.2; }
 #lift-arrow { flex: none; width: 24px; height: 24px; color: var(--thermal); }
 #lift-arrow.circle { color: var(--live); }
@@ -168,8 +187,8 @@ button { background: none; border: 0; cursor: pointer; }
 #follow-lift { padding: 0 12px; background: var(--thermal); color: #351a07; }
 #follow-lift[aria-pressed="true"] { color: white; background: rgb(255 255 255 / 0.16); box-shadow: inset 0 0 0 1px var(--thermal); }
 @container (max-width: 360px) {
-  #practice[aria-pressed="true"] :is(svg, span:last-child) { display: none; }
-  #practice[aria-pressed="true"] .exit { display: inline; }
+  .time:not(.landing) #practice[aria-pressed="true"] :is(svg, span:last-child) { display: none; }
+  .time:not(.landing) #practice[aria-pressed="true"] .exit { display: inline; }
   #practice-time { gap: 5px; }
   #lift-arrow { width: 19px; height: 19px; }
   #lift-action, #follow-lift { font-size: 0.78rem; }
@@ -450,6 +469,11 @@ dialog a { color: #a8d5ff; }
       <button class="button round" id="play" aria-pressed="false" aria-label="Play the day"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.500v13l11-6.500z"/></svg></button>
       <output id="clock"></output>
       <button class="button" id="live" hidden>Back to now</button>
+      <select id="lesson" aria-label="Landing lesson" title="Landing lesson" hidden>
+        <option>Flare</option>
+        <option>Approach</option>
+        <option>Full landing</option>
+      </select>
       <div id="practice-time" hidden>
         <svg id="lift-arrow" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path class="straight" d="M12 2 21 22 12 17 3 22Z" fill="currentColor"/>
@@ -458,6 +482,12 @@ dialog a { color: #a8d5ff; }
         <div><small id="lift-detail">Sunny practice</small><strong id="lift-action"></strong></div>
       </div>
       <button class="button" id="follow-lift" aria-pressed="false" title="Steer to rising air and circle. Steer manually to take over." hidden>Follow lift</button>
+      <button class="button" id="landing" aria-label="Landing practice" title="Landing practice" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path class="approach" d="m4 4 13 11M8 15h9V6M3 20h18"/>
+          <path class="retry" d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/>
+        </svg><span class="approach">Landing<span> practice</span></span><span class="retry">Try again</span>
+      </button>
       <button class="button" id="practice" aria-label="Sunny practice" title="Sunny practice" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><span class="exit">Exit</span><span>Sunny practice</span></button>
     </div>
     <div class="strip"><canvas id="strip"></canvas><input type="range" id="when" aria-label="Time" step="300000"></div>
@@ -578,8 +608,10 @@ dialog a { color: #a8d5ff; }
       <p>Tap the waveform beside Wind to toggle the variometer. Faster beeps mean stronger lift. A low tone warns of a steep descent.</p>
     </details>
     <details name="glide-tips">
-      <summary>Sunny practice</summary>
-      <p>Follow the orange arrow. At <strong>Gentle right</strong>, <span data-mouse>hold D or </span>drag partway right.</p>
+      <summary>Practice flights</summary>
+      <p>Choose <strong>Landing practice</strong> for a short final over the windsock paddock. At <strong>Flare now</strong>, <span data-mouse>hold Shift + S or </span>drag fully down until touchdown. Compare impact speeds with <strong>Try again</strong><span data-mouse> (R)</span>.</p>
+      <p>Choose Approach to line up from farther out, or Full landing to fly downwind first. Follow the arrow back to the field.</p>
+      <p>In <strong>Sunny practice</strong>, follow the orange arrow to lift. At <strong>Gentle right</strong>, <span data-mouse>hold D or </span>drag partway right.</p>
       <p>A hard turn tightens into a spiral after a few seconds. Release to level out.</p>
       <p>Light braking<span data-mouse> (S)</span> slows your descent. Holding full brakes<span data-mouse> (Shift + S)</span> stalls the wing. Keep the flare brief.</p>
       <p>Choose <strong>Follow lift</strong> to watch a climb. Steer to take over. Choose Valley weather to return to the time strip.</p>
