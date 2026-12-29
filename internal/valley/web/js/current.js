@@ -163,6 +163,9 @@ function disturb({ pixels, impact }, cx, cz, { radius, strength, submerged, seed
   const tail = spans ? Math.min(4.5, 0.4 + 2.4 * width) : wakeLength(width);
   const span = spans ? Math.ceil((half + tail) * SCALE) : rockSpan(radius, strength);
   const breaking = smoothstep(0.72, 1.36, speed);
+  // The same streamline wraps around a stone in a pool and in a rapid.
+  // Only the height and roughness of the wake follow the speed at contact.
+  const swell = 0.16 + 0.84 * smoothstep(0.35, 1.45, speed);
   for (let j = Math.max(clip.top, Math.floor(cz) - span); j < Math.min(clip.bottom, cz + span); j++) {
     for (let i = Math.max(clip.left, Math.floor(cx) - span); i < Math.min(clip.right, cx + span); i++) {
       const x = (i + 0.5 - cx) / SCALE, z = (j + 0.5 - cz) / SCALE;
@@ -207,9 +210,8 @@ function disturb({ pixels, impact }, cx, cz, { radius, strength, submerged, seed
       // Softer, diverging streaks shed off the shoulders into the lee.
       const trail = smoothstep(0, Math.max(r, 0.06), forward) * (1 - smoothstep(0.08, 1, forward / tail));
       const seam = 1 - smoothstep(0, 0.36 * width + 0.075 + 0.11 * Math.max(0, forward), Math.abs(Math.abs(side) - 0.82 * width - 0.18 * forward));
-      const bow = (0.32 + 0.68 * breaking) * front;
       const wake = (0.1 + 0.55 * seam) * trail;
-      const rough = Math.max(bow, wake, 0.25 * lip);
+      const rough = swell * Math.max(front, wake, 0.25 * lip);
       pixels[k + 2] = Math.max(pixels[k + 2], 255 * strength * rough * (spans ? 0.58 : 1));
     }
   }

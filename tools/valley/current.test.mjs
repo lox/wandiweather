@@ -98,6 +98,22 @@ test('only fast water breaks against the upstream face, whichever way the creek 
   assert.ok(slow.shared.uImpact.value.image.data.every((n) => !n));
 });
 
+test('a slow pool parts around the same obstacles as a rapid but raises much smaller waves behind them', () => {
+  const stone = [0, 19.92, 0, 0.46, 20, 0.34];
+  const snag = { ...bank, segments: [-0.4, -5, 0.06, 20, 0.4, -5, 0.06, 20] };
+  const pool = reach(stone, 0.45), rapid = reach(stone, 1.7);
+  pool.update(snag);
+  rapid.update(snag);
+  const [x, z,, rock] = sample(pool, 0.48, 0);
+  const [u, v,, fastRock] = sample(rapid, 0.48, 0);
+  assert.ok(x > 128 && rock > 0);
+  assert.deepEqual([x, z, rock], [u, v, fastRock], 'same streamline and submerged outline');
+  for (const [side, along] of [[0.6, 1.1], [0.48, -4.5]]) {
+    const slow = sample(pool, side, along)[2], fast = sample(rapid, side, along)[2];
+    assert.ok(slow > 0 && 2 * slow < fast, `wake at ${side}, ${along}: pool ${slow}, rapid ${fast}`);
+  }
+});
+
 test('the full wet span of a stick turns the current with spray only on the leading side', () => {
   const flow = reach([], 1.7);
   const span = [-0.72, 0, 0.05, 20, 0.72, 0, 0.05, 20];

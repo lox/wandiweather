@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Air } from '../../internal/valley/web/js/air.js';
+import { frame } from '../../internal/valley/web/js/frame.js';
 import { THREE, vec3 } from '../../internal/valley/web/js/gpu.js';
 import { Post } from '../../internal/valley/web/js/post.js';
 import { Quality } from '../../internal/valley/web/js/quality.js';
@@ -24,6 +25,14 @@ test('gravel shelves trade sides without damming the channel or moving the surve
       }
     }
     assert.equal(exposed.size, 2);
+  }
+});
+
+test('ponds and the close creek mesh follow the same moving gusts as the trees', () => {
+  const mesh = waterMesh({ data: new Float32Array(), bar: new Float32Array(), index: new Uint32Array() }, {}, {}, {});
+  for (const water of [mesh, mesh.children[0]]) {
+    assert.equal(water.material.uniforms.uWind, frame.uWind);
+    assert.equal(water.material.uniforms.uGusts, frame.uGusts);
   }
 });
 

@@ -8,6 +8,7 @@ import { TREETOP_GLSL } from './ground.js';
 import { BED_GLSL } from './ribbons.js';
 import { SHADOW_GLSL } from './shadows.js';
 import { SKYVIEW_GLSL } from './sky.js';
+import { WIND_GLSL } from './trees.js';
 
 const VERTEX = /* glsl */ `${HEADER}${CAMERA_GLSL}
 in vec3 position;
@@ -20,12 +21,7 @@ uniform vec4 uPaintWindow[4];
 uniform float uTime;
 out vec3 vWave;
 
-float swell(vec2 uv, vec2 p) {
-  // A low standing crest over the obstruction, broken by shorter moving
-  // waves. Its height and the normal below come from the same surface.
-  float broken = textureLod(uCurrent, uv, 0.0).b;
-  return broken * (0.042 + 0.016 * sin(p.x * 9.0 + p.y * 5.0 - uTime * 7.0));
-}
+float swell(vec2 uv) { return textureLod(uCurrent, uv, 0.0).b; }
 
 void main() {
   vec4 at = pointA * position.x + pointB * position.y + pointC * position.z;
@@ -37,10 +33,13 @@ void main() {
     vec2 xz = vWorld.xz, uv = 0.5 + (xz - uCurrentGrid.xy) * uCurrentGrid.z;
     float depth = textureLod(uPaintShape, (xz - uPaintWindow[0].xy) * uPaintWindow[0].z * 0.5, 0.0).b;
     float amount = close * smoothstep(0.025, 0.14, depth);
-    vec2 e = vec2(0.10, 0.0), du = e * uCurrentGrid.z;
-    vWave.x = (swell(uv - du, xz - e) - swell(uv + du, xz + e)) * 5.0;
-    vWave.z = (swell(uv - du.yx, xz - e.yx) - swell(uv + du.yx, xz + e.yx)) * 5.0;
-    vWave.y = swell(uv, xz);
+    // The bow stays attached. The smaller waves riding over it travel
+    // downstream with the same clock as the ripples and foam, even on bends.
+    vec2 du = vec2(0.10 * uCurrentGrid.z, 0.0);
+    vWave.x = (swell(uv - du) - swell(uv + du)) * 5.0;
+    vWave.z = (swell(uv - du.yx) - swell(uv + du.yx)) * 5.0;
+    vWave.y = swell(uv);
+    vWave *= 0.042 + 0.016 * sin(3.5 * vFlow.x + 7.0 * (vFlow.y - uTime));
     // A few millimetres of travelling swell between rocks on fast runs.
     float wave = sin(5.1 * vFlow.x + 8.3 * (vFlow.y - uTime)) * sin(3.7 * vFlow.x - 4.4 * (vFlow.y - uTime));
     vWave.y += 0.014 * smoothstep(0.8, 2.2, vFlow.w) * wave;
@@ -56,7 +55,7 @@ void main() {
   gl_Position = uViewProj * vec4(fromCamera(vWorld), 1.0);
 }`;
 
-const FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${LIGHT_GLSL}${SHADOW_GLSL}${SKYVIEW_GLSL}${BED_GLSL}${TREETOP_GLSL}${HEIGHT_GLSL}
+const FRAGMENT = /* glsl */ `${HEADER}${NOISE_GLSL}${WIND_GLSL}${LIGHT_GLSL}${SHADOW_GLSL}${SKYVIEW_GLSL}${BED_GLSL}${TREETOP_GLSL}${HEIGHT_GLSL}
 in vec3 vWorld; in vec4 vFlow; in float vBar;
 #ifdef WAVES
 in vec3 vWave;
@@ -66,8 +65,7 @@ uniform sampler2D uSkyView, uCurrent, uImpact, uPaintShape;
 uniform vec3 uCurrentGrid;
 uniform vec4 uPaintWindow[4];
 uniform vec3 uCamera, uGroundMean[8];
-uniform vec4 uWind;
-uniform float uFrame, uTime, uCloudy, uRain;
+uniform float uFrame, uCloudy, uRain;
 out vec4 o;
 uniform sampler2D uLastColour, uLastDistance;
 uniform vec4 uLastDistanceGrid;
@@ -165,13 +163,17 @@ void main() {
   vec2 grad = vec2(dx.y, -dx.x) * dFdy(vFlow.x) - vec2(dy.y, -dy.x) * dFdx(vFlow.x);
   vec2 across = length(grad) > 1e-7 ? normalize(grad) * sign(dx.y * dy.x - dx.x * dy.y) : vec2(1.0, 0.0);
   if (depth < 0.004 + 0.015 * noise) discard;
-  float breeze = clamp(uWind.z * 0.07, 0.02, 0.6);
+  // A wooded bank shelters the water and shades the bed. Neither changes
+  // when a ripple tips the reflected ray from a tree to the sky.
+  float shade = smoothstep(3.0, 14.0, treetop(xz, 3.0));
+  float breeze = min(0.8, windAt(xz) * 0.08) * (1.0 - 0.55 * shade);
   // The short waves disappear first. Retain longer swells when a
   // grazing pixel covers a long strip of the creek.
   float fade = 1.0 - smoothstep(0.16, 1.65, px);
   vec2 along = vec2(-across.y, across.x);
   float wake = 0.0, rock = 0.0, impact = 0.0;
-  vec2 p = xz + uWind.xy * (uTime * 0.22);
+  vec2 downwind = xz - 0.08 * uGusts;
+  vec2 p = downwind;
   if (!still) {
     // Move the thread of fastest flow off a sandbar. Bend the ripples
     // and the streaks of bubbles together where they pass a rock.
@@ -190,18 +192,23 @@ void main() {
   }
   float lane = 1.0 - smoothstep(0.12, 0.94, abs(p.x) / max(half_, 0.01));
   float fast = smoothstep(0.88, 2.15, speed) * lane;
-  float strong = still ? 0.021 + 0.11 * breeze : 0.011 + 0.033 * speed / (0.72 + 1.8 * depth) + 0.021 * fast + 0.086 * wake;
+  float strong = still ? 0.10 * breeze : 0.006 + 0.022 * speed / (0.72 + 1.8 * depth) + 0.030 * fast + 0.090 * wake;
   const mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
-  vec2 g = slope(p * vec2(2.4, 3.8)) + 0.81 * slope(turn * p * 7.3 + 0.41 * uTime) * turn;
-  g += 0.86 * slope(p * vec2(14.7, 24.0) - uTime) * (1.0 - smoothstep(0.012, 0.08, px));
+  vec2 g = slope(p * vec2(2.4, 3.8)) + 0.81 * slope(turn * p * 7.3) * turn;
+  float fine = 1.0 - smoothstep(0.012, 0.08, px);
+  g += 0.86 * slope(p * vec2(14.7, 24.0)) * fine;
   // Short, broken crests stand in front of a rock. Keep some ripples
   // independent of the distorted streamlines at the stagnation point.
   if (wake > 0.0) {
     vec2 crest = vec2(vFlow.x, arrived);
-    g = mix(g, 1.2 * slope(turn * crest * 9.0) + 0.88 * slope(crest * vec2(23.0, 37.0)), wake * 0.56);
+    g = mix(g, 1.2 * slope(turn * crest * 9.0) * turn + 0.88 * slope(crest * vec2(23.0, 37.0)) * fine, wake * 0.56);
   }
   g *= strong * fade;
-  if (!still) g = mat2(across, vec2(-across.y, across.x)) * g;
+  if (!still) {
+    g = mat2(across, along) * g;
+    // Wind crosses the channel independently of the downstream current.
+    if (breeze > 0.0 && px < 0.20) g += 0.046 * breeze * slope(downwind * 8.0) * (1.0 - smoothstep(0.05, 0.20, px));
+  }
   if (uRain > 0.0 && px < 0.05) {
     vec2 rings = drop(xz * 2.4, uTime * 1.6) + drop(turn * xz * 3.1 + 0.5, uTime * 2.1) * turn;
     g += 0.17 * uRain * (1.0 - smoothstep(0.007, 0.05, px)) * rings;
@@ -258,7 +265,7 @@ void main() {
   vec3 murk = pool ? vec3(0.35, 0.06, 0.035) : still ? vec3(1.9, 1.35, 1.9) : vec3(1.46, 1.12, 1.47);
   vec3 cloudy = pool ? vec3(0.01, 0.13, 0.16) : still ? vec3(0.035, 0.036, 0.018) : vec3(0.003, 0.005, 0.002);
   vec3 path = exp(-murk * depth * (1.0 + 1.0 / max(-into.y, 0.4)));
-  vec3 light = uSunLight / PI * max(0.0, uSunDir.y) * sun * 0.93 + skyLight(vec3(0.0, 1.0, 0.0)) * (1.0 - 0.55 * blocked);
+  vec3 light = uSunLight / PI * max(0.0, uSunDir.y) * sun * 0.93 + skyLight(vec3(0.0, 1.0, 0.0)) * (1.0 - 0.5 * shade);
   // Concentrate sunlight into fine moving seams over the pebbles.
   float caustic = valueNoise(bedAt * 7.0 + g * 3.0 + 0.30 * uTime);
   float net = 1.0 + sun * (0.72 * (1.0 - smoothstep(0.0, 0.15, abs(caustic - 0.5))) - 0.16) * (1.0 - smoothstep(0.015, 0.10, px));
@@ -276,7 +283,9 @@ void main() {
   if (impact + trail + run > 0.0 && px < 0.22) {
     vec2 f = p + 0.034 * slope(p * 3.7);
     float bubbles = valueNoise(f * vec2(29.0, 16.0)) * 0.6 + valueNoise(f * vec2(67.0, 45.0)) * 0.4;
-    float churn = valueNoise(f * vec2(9.2, 3.1)) * 0.29 + valueNoise(f * vec2(17.0, 6.0)) * 0.19 + bubbles * 0.52;
+    // Long broken threads separate at the shoulders. Keep the finer
+    // bubbles within them so they still read in motion at walking height.
+    float churn = valueNoise(f * vec2(10.5, 2.6)) * 0.43 + valueNoise(f * vec2(17.0, 6.0)) * 0.21 + bubbles * 0.36;
     // The standing wave boils more slowly than the water running past.
     // Sample in world space here to keep bubbles round at the split.
     float cap = 0.0;
@@ -285,7 +294,7 @@ void main() {
       float froth = 0.46 * valueNoise(lip) + 0.34 * valueNoise(lip * 3.2 + 0.83 * uTime) + 0.20 * churn;
       cap = impact * smoothstep(0.43, 0.64, froth + 0.18 * impact - 0.11) * (0.33 + 0.55 * bubbles);
     }
-    float flecks = smoothstep(0.60, 0.86, churn + 0.10 * trail) * (0.58 * trail + 0.16 * run);
+    float flecks = smoothstep(0.59, 0.82, churn + 0.14 * trail) * (0.74 * trail + 0.16 * run);
     float foam = max(cap, flecks) * smoothstep(0.008, 0.064, depth) * (1.0 - smoothstep(0.03, 0.22, px));
     vec3 scattered = light + 0.6 * skyLight(vec3(0.0, 1.0, 0.0));
     L = mix(L, vec3(0.65, 0.68, 0.69) * scattered, foam);
@@ -384,7 +393,7 @@ export function waterMesh({ data, index, bar }, shared, post, air) {
   g.setAttribute('bar', new THREE.BufferAttribute(bar, 1));
   g.setIndex(new THREE.BufferAttribute(index.slice(), 1).setUsage(THREE.DynamicDrawUsage));
   const mesh = new THREE.Mesh(g, new THREE.RawShaderMaterial(waterMaterial({
-    ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWind', 'uFrame', 'uTime', 'uCloudy'),
+    ...shared, ...pick('uViewProj', 'uCamera', 'uSunDir', 'uSunLight', 'uSH', 'uWind', 'uGusts', 'uFrame', 'uTime', 'uCloudy'),
     uReflect: uniform(false), uLastView: uniform(post.previous), uLastEye: uniform(post.lastCamera),
     uLastColour: uniform(null), uLastDistance: uniform(null), uLastDistanceGrid: uniform(air.distanceGrid),
   })));
